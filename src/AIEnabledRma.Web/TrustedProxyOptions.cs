@@ -32,6 +32,28 @@ public sealed class TrustedProxyOptions
     public bool IsConfigured => TrustedProxies.Any(entry => !string.IsNullOrWhiteSpace(entry));
 
     /// <summary>
+    /// Set by a deployment that is only ever reached through a proxy (the production pack sets it).
+    /// With it on and no proxy named, every customer would share the proxy's partition, so a
+    /// Production host refuses to start instead.
+    /// </summary>
+    public bool Required { get; set; }
+
+    /// <exception cref="InvalidOperationException">
+    /// Production, <see cref="Required"/> is set, and no proxy is named.
+    /// </exception>
+    public void EnsureStartupAllowed(bool isProduction)
+    {
+        if (isProduction && Required && !IsConfigured)
+        {
+            throw new InvalidOperationException(
+                $"{SectionName}:Required is set but {SectionName}:TrustedProxies names no proxy. Behind a "
+                + "reverse proxy every visitor would arrive from the proxy's address and share one "
+                + "rate-limit partition. Name the proxy's address in "
+                + $"{SectionName}:TrustedProxies.");
+        }
+    }
+
+    /// <summary>
     /// Translates the configured proxies into the middleware's options.
     /// </summary>
     /// <exception cref="InvalidOperationException">

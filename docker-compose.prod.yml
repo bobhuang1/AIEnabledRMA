@@ -49,6 +49,11 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    # A fixed address, so the web host can trust exactly this peer's X-Forwarded-For and nothing
+    # else (ReverseProxy:TrustedProxies takes addresses, not ranges).
+    networks:
+      default:
+        ipv4_address: 172.30.0.2
     depends_on:
       web:
         condition: service_healthy
@@ -95,6 +100,10 @@ services:
       <<: *app-env
       # Operator key for /health detail and the RAG admin endpoints (the owner's Rag:Admin:ApiKey).
       Rag__Admin__ApiKey: ${RMA_OPERATIONS_KEY:?set RMA_OPERATIONS_KEY}
+      # Every visitor arrives through the proxy above. Without this the wizard's rate limit would
+      # key every customer on the proxy's address, one shared 30-writes-a-minute bucket.
+      ReverseProxy__Required: "true"
+      ReverseProxy__TrustedProxies__0: 172.30.0.2
       OperatorAuth__Authority: ${OIDC_AUTHORITY:?set OIDC_AUTHORITY}
       OperatorAuth__ClientId: ${OIDC_OPERATOR_CLIENT_ID:?set OIDC_OPERATOR_CLIENT_ID}
       OperatorAuth__ClientSecret: ${OIDC_OPERATOR_CLIENT_SECRET:?set OIDC_OPERATOR_CLIENT_SECRET}
@@ -188,3 +197,10 @@ volumes:
   pgdata:
   caddy-data:
   caddy-config:
+
+# A fixed subnet, so the proxy's address (172.30.0.2) is known to the web host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

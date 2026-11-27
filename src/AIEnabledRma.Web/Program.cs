@@ -179,6 +179,7 @@ app.Use(async (context, next) =>
 // address, which is what stops the header becoming a way to evade the limit.
 var trustedProxies = new TrustedProxyOptions();
 builder.Configuration.GetSection(TrustedProxyOptions.SectionName).Bind(trustedProxies);
+trustedProxies.EnsureStartupAllowed(app.Environment.IsProduction());
 
 if (trustedProxies.IsConfigured)
 {
