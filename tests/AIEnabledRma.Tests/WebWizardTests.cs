@@ -1646,6 +1646,35 @@ public sealed class WebWizardTests : IAsyncLifetime
         return System.Net.WebUtility.HtmlDecode(await client.GetStringAsync("/Operator", ct));
     }
 
+    [Fact]
+    public async Task The_chooser_acts_on_the_units_the_visitor_typed_not_on_a_rewritten_form()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+        var start = await client.GetAsync("/RmaWizard/Start", ct);
+
+        var started = await PostStepAsync(
+            client,
+            "/RmaWizard/Start",
+            TokenOf(await start.Content.ReadAsStringAsync(ct)),
+            [("Customer", CustomerEmail), ("Identifiers", EligibleSerial), ("CurrencyCode", CurrencyCode)],
+            ct);
+        Assert.StartsWith("/RmaWizard/ChooseCustomer", started.Path, StringComparison.Ordinal);
+        var chooserHtml = await started.Page.Content.ReadAsStringAsync(ct);
+
+        // Plan S6: the posted identifier list is rewritten to an unknown unit plus padding. The
+        // offer holds what the visitor typed, so the return still opens for that unit.
+        var rewritten = string.Join('|', Enumerable.Range(0, 200).Select(i => $"NO-SUCH-SERIAL-{i:0000}"));
+        var chosen = await PostStepAsync(
+            client,
+            "/RmaWizard/ChooseCustomer",
+            TokenOf(chooserHtml),
+            [("customerId", string.Empty), ("identifiers", rewritten), ("offer", OfferOf(chooserHtml))],
+            ct);
+
+        Assert.StartsWith("/RmaWizard/Triage/", chosen.Path, StringComparison.Ordinal);
+    }
+
     private HttpClient CreateClient()
     {
         Assert.NotNull(_factory);

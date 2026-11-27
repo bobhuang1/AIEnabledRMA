@@ -112,7 +112,10 @@ builder.Services.Configure<WizardOptions>(builder.Configuration.GetSection(Wizar
 
 // Holds the account list a visitor was shown until they choose from it. Server-side, because
 // the POST validates the chosen id against it and the browser must not be able to add one.
-builder.Services.AddMemoryCache();
+// Bounded (plan S7): each chooser offer takes one unit of the size limit, and a full cache sends
+// the visitor back to Start rather than growing without end.
+builder.Services.AddMemoryCache(options =>
+    options.SizeLimit = builder.Configuration.GetValue<long?>("Wizard:OfferCacheSize") ?? 10_000);
 
 builder.Services.AddRateLimiter(options =>
 {

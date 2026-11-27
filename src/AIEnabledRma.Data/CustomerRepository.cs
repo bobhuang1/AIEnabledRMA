@@ -45,7 +45,7 @@ public sealed class CustomerRepository(
             return [];
         }
 
-        var q = _db.Customers.Include(c => c.Addresses).AsNoTracking();
+        var q = _db.Customers.Include(c => c.Addresses).AsNoTracking().AsSplitQuery();
 
         // Build a server-side prefilter from whatever the caller supplied. Each clause is
         // trigram-indexed; the OR keeps a partial match on any one field sufficient.
@@ -69,7 +69,7 @@ public sealed class CustomerRepository(
             .Take(_options.CandidatePoolSize)
             .ToListAsync(cancellationToken);
 
-        if (candidates.Count == 0 && _options.AllowFullScanFallback)
+        if (candidates.Count == 0 && query.AllowFullScan && _options.AllowFullScanFallback)
         {
             var total = await _db.Customers.CountAsync(cancellationToken);
             if (total <= _options.FullScanThreshold)

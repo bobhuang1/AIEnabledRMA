@@ -50,6 +50,24 @@ public interface IDeviceRepository
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// <see cref="LookupExactAsync"/> for several identifiers, results in input order. The
+    /// default runs them one by one; the database repository resolves serials in one query.
+    /// </summary>
+    async Task<IReadOnlyList<DeviceLookupResult>> LookupExactManyAsync(
+        IReadOnlyList<string> identifiers,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<DeviceLookupResult>(identifiers.Count);
+        foreach (var identifier in identifiers)
+        {
+            results.Add(await LookupExactAsync(identifier, today, cancellationToken));
+        }
+
+        return results;
+    }
+
+    /// <summary>
     /// Whether another return for this unit has reached the point where the unit is expected
     /// back — AwaitingShipment through Repaired — ignoring <paramref name="excludingRequestId"/>.
     /// </summary>
@@ -170,6 +188,14 @@ public sealed record CustomerSearchQuery
     public string? PhoneNumber { get; init; }
 
     public int Take { get; init; } = 25;
+
+    /// <summary>
+    /// Whether the repository may fall back to scoring every customer in memory when the indexed
+    /// prefilter finds nothing. Off by default: only an authenticated agent tool may ask for it.
+    /// The anonymous wizard never does, because a nonsense string would otherwise cost a full
+    /// customer scan per request (plan S2).
+    /// </summary>
+    public bool AllowFullScan { get; init; }
 }
 
 /// <summary>

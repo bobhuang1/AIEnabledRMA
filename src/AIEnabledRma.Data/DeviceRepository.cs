@@ -149,6 +149,46 @@ public sealed class DeviceRepository(
         return new DeviceLookupResult { MatchScore = 0d, Identifier = trimmed };
     }
 
+    /// <summary>
+    /// One query for every serial, then the alternate-identifier path only for the identifiers no
+    /// serial matched (rare). Same answers as calling <see cref="LookupExactAsync"/> per item.
+    /// </summary>
+    public async Task<IReadOnlyList<DeviceLookupResult>> LookupExactManyAsync(
+        IReadOnlyList<string> identifiers,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var trimmed = identifiers.Select(i => i.Trim()).ToList();
+        var uppers = trimmed.Select(i => i.ToUpperInvariant()).Distinct().ToList();
+
+        var bySerial = (await _db.Devices
+                .Include(d => d.Product)
+                .Include(d => d.Warranties)
+                .Include(d => d.AlternateIdentifiers)
+                .AsSplitQuery()
+                .Where(d => uppers.Contains(d.SerialNumber.ToUpper()))
+                .ToListAsync(cancellationToken))
+            .GroupBy(d => d.SerialNumber.ToUpperInvariant())
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var results = new List<DeviceLookupResult>(trimmed.Count);
+        foreach (var identifier in trimmed)
+        {
+            if (bySerial.TryGetValue(identifier.ToUpperInvariant(), out var device))
+            {
+                results.Add(BuildResult(device, today, identifier, "serial", 1d));
+                continue;
+            }
+
+            var alternates = await FindByIdentifierAsync(identifier, cancellationToken);
+            results.Add(alternates.Count > 0
+                ? BuildResult(alternates[0], today, identifier, "alternate-identifier", 0.98d)
+                : new DeviceLookupResult { MatchScore = 0d, Identifier = identifier });
+        }
+
+        return results;
+    }
+
     public async Task<DeviceLookupResult> LookupAsync(
         string identifier,
         DateOnly today,

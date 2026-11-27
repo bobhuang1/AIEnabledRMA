@@ -101,6 +101,9 @@ public sealed class CustomerLookupTools(
                     Email = emailQuery,
                     PhoneNumber = phoneQuery,
                     Take = Math.Clamp(take, 1, 25),
+
+                    // An authenticated, budgeted and audited agent may pay for the fuzzy fallback.
+                    AllowFullScan = true,
                 },
                 cancellationToken))
             // The repository is fuzzy on every field; the caller is not allowed to be.

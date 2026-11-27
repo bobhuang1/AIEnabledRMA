@@ -100,12 +100,17 @@ public sealed class RmaWizardController(
             // a cookie round trip, and a client that drops or rewrites the key gets the start
             // page rather than an account it was never offered.
             var offer = Guid.NewGuid().ToString("N");
+            // The identifiers travel with the offer, so the chooser acts on the units this visitor
+            // typed (at most 50) rather than on whatever a rewritten form posts back (plan S6).
+            // Size 1 per entry against the cache's SizeLimit bounds the memory a flood of starts
+            // can take (plan S7).
             chooserOffers.Set(
                 OfferKey(offer),
-                offers,
+                new ChooserOffer(offers, identifiers),
                 new Microsoft.Extensions.Caching.Memory.MemoryCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
+                    Size = 1,
                 });
 
             return RedirectToAction(nameof(ChooseCustomer), new
@@ -116,15 +121,11 @@ public sealed class RmaWizardController(
         }
 
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var lookups = new List<DeviceLookupResult>();
 
-        foreach (var identifier in identifiers)
-        {
-            // Exact only: see LookupExactAsync. Fuzzy matching here let an anonymous visitor
-            // walk the catalog a prefix at a time, and each hit opened a return against a unit
-            // the visitor did not have.
-            lookups.Add(await devices.LookupExactAsync(identifier, today, cancellationToken));
-        }
+        // Exact only: see LookupExactAsync. Fuzzy matching here let an anonymous visitor walk
+        // the catalog a prefix at a time, and each hit opened a return against a unit the visitor
+        // did not have. One query for all the serials rather than one per line (plan E3).
+        var lookups = await devices.LookupExactManyAsync(identifiers, today, cancellationToken);
 
         var result = await workflow.StartAsync(
             new StartRmaCommand
@@ -164,11 +165,21 @@ public sealed class RmaWizardController(
 
     private static string OfferKey(string offer) => $"rma-chooser:{offer}";
 
+    /// <summary>What a visitor was shown on the chooser: the accounts and the units they typed.</summary>
+    private sealed record ChooserOffer(IReadOnlyList<CustomerMatchView> Accounts, IReadOnlyList<string> Identifiers);
+
+    private IReadOnlyList<string>? OfferedIdentifiers(string? offer) =>
+        !string.IsNullOrWhiteSpace(offer)
+        && chooserOffers.TryGetValue(OfferKey(offer), out var cached)
+        && cached is ChooserOffer chosen
+            ? chosen.Identifiers
+            : null;
+
     private IReadOnlyList<CustomerMatchView>? OfferedAccounts(string? offer)
     {
         if (string.IsNullOrWhiteSpace(offer)
             || !chooserOffers.TryGetValue(OfferKey(offer), out var cached)
-            || cached is not IReadOnlyList<CustomerMatchView> matches)
+            || cached is not ChooserOffer { Accounts: var matches })
         {
             // An expired, unknown or tampered key is treated as "you were not offered
             // anything", which is the start page rather than an error.
@@ -208,20 +219,13 @@ public sealed class RmaWizardController(
             return RedirectToAction(nameof(Start));
         }
 
-        var identifierList = identifiers
-            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        // The units come from the offer, not from the form: the hidden field is for display, and
+        // a rewritten one must not widen the lookup or swap the devices after the visitor was
+        // shown accounts (plan S6).
+        var identifierList = OfferedIdentifiers(offer) ?? [];
 
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var lookups = new List<DeviceLookupResult>();
-
-        foreach (var identifier in identifierList)
-        {
-            // Exact only: see LookupExactAsync. Fuzzy matching here let an anonymous visitor
-            // walk the catalog a prefix at a time, and each hit opened a return against a unit
-            // the visitor did not have.
-            lookups.Add(await devices.LookupExactAsync(identifier, today, cancellationToken));
-        }
+        var lookups = await devices.LookupExactManyAsync(identifierList, today, cancellationToken);
 
         var result = await workflow.StartAsync(
             new StartRmaCommand
