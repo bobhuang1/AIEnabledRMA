@@ -1,929 +1,282 @@
-# AIEnabledRMA — plan to finish the project
+# AIEnabledRMA — efficiency and security plan
 
-Written 2026-11-14 from a code review of `main` (`e96156b`).
+Written 2026-11-25 from a review of `main` at `5cff41d`. This file replaces the previous plan. It is meant to be
+executed by a coding agent working alone, so every workstream names its files, steps, tests and exit check.
 
-**Baseline:** `dotnet test` gives 190 passed and 9 skipped. The 9 live-PostgreSQL tests skip when
-`RMA_TEST_CONNECTION` is unset.
+## 1. Current state (short)
 
-**Updated 2026-11-15** with what has shipped since the review. The suite is at 335 passed, 0 skipped with
-`RMA_TEST_CONNECTION` set, and the same commands are what `.github/workflows/ci.yml` runs; the workstream status
-lines below say what each item is proven by, and an item is only marked done where a test would fail if the
-behaviour regressed.
+- **What it is:** an AI-assisted returns (RMA) system on .NET 10 / EF Core 10 / PostgreSQL 16 (+ pgvector).
+  Hosts: `src/AIEnabledRma.Web` (anonymous return wizard + `/Operator` back office), `src/AIEnabledRma.Mcp`
+  (MCP tool server, stdio and streamable HTTP behind Keycloak), `src/AIEnabledRma.Rag` (knowledge-base host),
+  `tools/DbAdmin` (migrations, seeding, ingestion, reconciliation, retention). Shared libraries: Domain, Data,
+  Ai, Privacy, Rag.
+- **Already strong:** AI is advisory only; customer text is redacted before any model call; MCP customer data
+  is masked, audited and budgeted (budgets counted in PostgreSQL); the corpus is held to a reviewed manifest
+  (`knowledge-base/REVIEWED.sha256`); Production refuses unsafe configuration; Stripe with idempotency keys
+  and signed, de-duplicated webhooks; payment reconciliation and audit sweeps; encrypted off-host backups with a
+  restore drill; CI with locked restore, `-warnaserror`, a no-skipped-tests rule, pinned actions and three
+  gates (`scripts/verify-all.sh`).
+- **Baseline measured for this plan:** `scripts/verify-all.sh suite` → restore `--locked-mode`, build
+  `-warnaserror`, **645 tests passed, 0 skipped, 0 failed**; `dotnet list package --vulnerable` reports no
+  vulnerable packages for any project. The full suite takes about 30 minutes on the owner's workstation.
 
-## 0. Decision index
+## 2. Findings
 
-The engineering choices this plan rests on, and where each one's detail lives. **This file is one
-document, not a decisions/status pair**, so there is no second half to find: the reasoning for a
-decision stays in the section that made it, and each workstream's status stays in its status lines in
-section 5. The two were not separated because they cite each other constantly — a status line names
-the commit that settled a decision, and a decision names the test that proves it — and a second copy
-of status would drift from the one `progress.md` records. `progress.md` is the dated log of what
-landed and the commands that produced the evidence; it is not a copy of this file's status.
+Severity is for a deployment that faces real customers. `S` = security, `E` = efficiency. Line numbers are
+for `5cff41d`; re-check them before editing.
 
-The index exists because the plan grew by appending: a later section can restate or narrow an earlier
-decision, so a reader who wants to know what was decided starts here rather than at line 400. Owner
-decisions (D1–D6) are in section 4; this table covers the engineering choices those decisions led to.
+| Id | Sev | Finding | Evidence | Risk | Fix |
+|---|---|---|---|---|---|
+| S1 | **High** | **Rate limiting collapses to one bucket behind the production proxy.** The wizard limiter partitions on `Connection.RemoteIpAddress`. The production pack puts the web host behind Caddy but never sets `ReverseProxy:TrustedProxies`, so every visitor arrives from Caddy's container address. `TrustedProxyOptions` also accepts single IPs only, and a compose container's IP is not fixed. | `src/AIEnabledRma.Web/Program.cs:112-125`, `src/AIEnabledRma.Web/TrustedProxyOptions.cs:41-70`, `docker-compose.prod.yml:89-121` (web env has no `ReverseProxy__*`), `deploy/Caddyfile:9` | 30 wizard writes per minute **for all customers together**: one script locks the wizard for everyone, and real traffic above 30/min is refused. Audit rows record the proxy, not the client. | Support trusted **networks** (CIDR) as well as addresses; give the prod compose network a fixed subnet and trust it; refuse to start in Production when the host is behind a proxy (`ReverseProxy:Required=true`, set by the pack) but trusts none. |
+| S2 | **High** | **An anonymous wizard POST can force a full customer scan.** `CustomerRepository.SearchAsync` falls back to loading up to `FullScanThreshold` (5000) customers **with their addresses** and fuzzy-scoring them in memory whenever the trigram prefilter finds nothing. The wizard's Start step calls it with whatever the visitor typed, and `AllowFullScanFallback` is `true` in the shipped config. | `src/AIEnabledRma.Data/CustomerRepository.cs:37-92` (fallback at 72-80), `src/AIEnabledRma.Web/appsettings.json:74-80`, `src/AIEnabledRma.Mcp/appsettings.json:32-38`, Start step in `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs` | Any gibberish customer string costs a `COUNT(*)`, a 5000-row join and 5000 fuzzy scores, 30 times a minute per address (or for everyone, see S1). CPU and memory amplification on an anonymous endpoint. | Never full-scan from the wizard: give `SearchAsync` an explicit `allowFullScan` argument (default `false`) and pass `true` only from the MCP tools; set `AllowFullScanFallback=false` in the Web appsettings; add `AsSplitQuery()` to the address include. |
+| S3 | Medium | **The Stripe webhook reads the whole body before its 512 KB check.** | `src/AIEnabledRma.Web/Program.cs:226-236` (`ReadToEndAsync`, then `payload.Length > 512 * 1024`) | Kestrel's default 30 MB body limit applies, so any client can make the host buffer 30 MB strings per request; the endpoint is anonymous and not rate limited. | Set `IHttpMaxRequestBodySizeFeature.MaxRequestBodySize = 512 * 1024` at the start of the handler (or `.WithMetadata(new RequestSizeLimitAttribute(512 * 1024))`), reject on `ContentLength` first, and read with a bounded buffer. |
+| S4 | Medium | **MCP audit "argument hashes" are reversible for low-entropy values.** Each argument is stored as the first 16 hex characters of an **unsalted** SHA-256 of its raw JSON. | `src/AIEnabledRma.Mcp/ToolCallGuard.cs:102-106, 174-175` | A phone number (~10^10 values) or a known email list can be brute-forced from `mcp_tool_calls`, so anyone with read access to the audit table recovers what agents looked up. | HMAC-SHA256 with a secret key (`Mcp:AuditHashKey`, from the environment), same truncation so probing stays visible; refuse to start in Production without the key; document key rotation (old rows stay comparable only within a key epoch). |
+| S5 | Medium | **The operator one-click dev sign-in also works in any environment named `Testing`,** and that environment also turns off the `Secure` cookie flag. | `src/AIEnabledRma.Web/Security/OperatorAuth.cs:42, 56` | A staging host started with `ASPNETCORE_ENVIRONMENT=Testing` and `OperatorAuth:DevSignIn=true` gives anyone an operator session (capture, void, resolve) over plain HTTP. | Allow `DevSignIn` and the relaxed cookie only in `Development`. Tests that need an operator use a test authentication scheme registered through `ConfigureTestServices` instead of the dev sign-in. |
+| S6 | Medium | **`ChooseCustomer` trusts the posted identifier list.** Start caps identifiers at 50 and binds the offered accounts to a server-side offer, but the chooser POST re-reads `identifiers` from the form with no cap and no link to the offer. | `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs:186-224`, `src/AIEnabledRma.Web/Models/WizardViewModels.cs:26-31` | Unbounded sequential device lookups per request (see E3), and a visitor can swap the device list after being shown accounts. | Store the identifier list in the offer cache entry next to the accounts and ignore the posted value (keep the hidden field only for display), or at minimum apply the same `.Distinct().Take(50)`. |
+| S7 | Medium | **The chooser-offer cache has no size limit.** Every Start that matches accounts adds a 15-minute entry to an unbounded `IMemoryCache`. | `src/AIEnabledRma.Web/Program.cs:110`, `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs:101-109` | Memory grows with distinct callers (worse once S1 is fixed and buckets are per real client). | `AddMemoryCache(o => o.SizeLimit = 10_000)` (configurable) and `Size = 1` on each entry; a full cache sends the visitor back to Start. |
+| S8 | Low | **`AllowedHosts` is `*`.** | `src/AIEnabledRma.Web/appsettings.json:9` | Host-header values flow into absolute URLs (OIDC `redirect_uri`, redirects). Keycloak's redirect allow-list limits the damage. | Set `AllowedHosts` from `RMA_WEB_HOST` in `docker-compose.prod.yml`; Production startup check refuses `*`. |
+| S9 | Low | **The AI client logs up to 500 characters of a provider's error body.** Providers often echo the request. | `src/AIEnabledRma.Ai/OpenAiCompatibleChatModel.cs:94-102` | The prompt is already redacted, but it still holds the customer's fault text and the article snippets in a log line. | Log the status code and body length only (and the provider's error `type`/`code` field if it parses). |
+| S10 | Low | **Outbound responses are unbounded.** The AI, embedding and Stripe clients read whatever the remote returns (`HttpClient` default buffer limit 2 GB). | `src/AIEnabledRma.Ai/OpenAiCompatibleChatModel.cs:109`, `src/AIEnabledRma.Ai/EmbeddingModels.cs`, `src/AIEnabledRma.Ai/StripePaymentGateway.cs:209-243` | A misbehaving or compromised endpoint can exhaust memory. | Set `MaxResponseContentBufferSize` per typed client (chat 1 MB, Stripe 1 MB, embeddings 32 MB) in their `AddHttpClient` registrations. |
+| S11 | Low | **RAG `/retrieve` accepts an unbounded query and token list** (admin key required). | `src/AIEnabledRma.Rag/Program.cs:86-99, 150-159` | Cost amplification for a key holder, combined with E1. | Reject `Query` over 4000 characters and more than 32 `ProductTokens` with 400. |
+| S12 | Low | **The dev compose's Keycloak image is a moving tag.** Every other third-party image is pinned by digest. | `docker-compose.yml` (`quay.io/keycloak/keycloak:26.0`) | Supply-chain drift in the auth gate. | Pin by digest like the rest. |
+| E1 | Medium | **Lexical retrieval is quadratic in the corpus.** `KnowledgeIndex.Score` recomputes the corpus average length for **every** candidate article and recounts document frequency over **all** articles for every query token. | `src/AIEnabledRma.Rag/KnowledgeIndex.cs:168-200` (`Average` at 185, `Count(a => a.Tokens.Contains(token))` at 199) | ~O(N² + N·Q·N) per triage. Fine at 19 articles; with the configured cap of 2000 articles and a 2000-character statement it is billions of operations per anonymous triage. | Compute `averageLength` and a `token → documentFrequency` dictionary once in the constructor (the index is immutable and swapped on reload). |
+| E2 | Medium | **MCP `get_customer_returns` loads the full tracked aggregate graph** (lines, devices, products, warranties, customer, address, exclusions; split query) for **all** of a customer's returns, then takes 50 in memory. | `src/AIEnabledRma.Data/RmaRepository.cs:21-27`, `src/AIEnabledRma.Mcp/Tools/CustomerLookupTools.cs:174-178` | Memory and DB time grow with a customer's history; tracked entities for a read-only tool. | New `IRmaRepository.SummariesForCustomerAsync(customerId, take)` projecting `Id, RmaNumber, Status, Kind, CreatedAtUtc, LineCount, TotalCount` with `AsNoTracking`, `OrderBy` and `Take` in SQL. |
+| E3 | Medium | **Wizard device lookups are one round trip per identifier** (up to 50, each with includes). | `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs:121-127, 218-224`, `src/AIEnabledRma.Data/DeviceRepository.cs:128-150` | Up to 50 sequential queries per POST. | `IDeviceRepository.LookupExactManyAsync(identifiers, today)` doing one query (serials and alternate identifiers via `= ANY`) and returning results in input order. |
+| E4 | Medium | **Knowledge ingestion writes row by row.** One `INSERT` per document and per chunk, one `UPDATE` per embedded chunk. | `src/AIEnabledRma.Rag/Store/PgVectorKnowledgeStore.cs:226-260, 321` | Thousands of round trips per ingest of a real corpus or CRM backlog. | `NpgsqlBatch` for the inserts (or binary `COPY`), and one `UPDATE … FROM unnest(@ids, @vectors)` per embedding batch. |
+| E5 | Medium | **The test suite rebuilds a database per test.** `LiveDatabase` creates, migrates and seeds a fresh database for each live test. | `tests/AIEnabledRma.Tests/LiveDatabase.cs`, `tests/AIEnabledRma.Tests/WebWizardTests.cs` (`InitializeAsync`) | ~30 minutes locally and the bulk of CI time; slow feedback is the main cost of this repo. | Migrate and seed one **template** database per test run (xUnit assembly fixture), then `CREATE DATABASE … TEMPLATE …` per test; keep a fresh database for the migration tests that need an empty one. |
+| E6 | Low | **Stripe JSON documents are never disposed.** `GetJsonAsync`/`PostAsync` return a `JsonDocument` that callers read and drop. | `src/AIEnabledRma.Ai/StripePaymentGateway.cs:209-243` | Pooled buffers are returned only by the GC. | `using` the document at each call site, or deserialize into records. |
+| E7 | Low | **Every MCP budget check is a five-statement transaction**, run for each budget kind on each call. | `src/AIEnabledRma.Mcp/PostgresCallMeter.cs` | Adds several round trips per tool call. Acceptable today. | Optional: one `INSERT … SELECT … WHERE (SELECT count(*) …) < limit RETURNING` under the advisory lock. Do only if MCP latency matters. |
+| E8 | Low | **Two nightly scheduled jobs at the same minute**, one of them a 120-minute mutation run, whether or not anything changed. | `.github/workflows/mutation.yml:9-12, 29`, `.github/workflows/restore-drill-scheduled.yml:9-12` | Runner minutes; competing for the same scheduler slot. | Skip the mutation run when `src/` has not changed since the last successful run (or run it weekly); offset the two cron times. Owner decision, see §6. |
 
-| Decision | Why it is not obvious | Where |
-|---|---|---|
-| CI runs on push to `main`, and never cancels a `main` run | A cancelled run reports nothing, which is how one red run became the only evidence a branch had | `.github/workflows/ci.yml`, `CiWorkflowTests` |
-| A failed build re-emits its diagnostics as annotations | The step log needs a token; annotations do not, and the first two failures were unreadable because of it | `.github/workflows/ci.yml`, `CiWorkflowTests` |
-| The four gates run locally as well as in CI | CI's logs are unreadable without authentication, and the same commands answer the same question | `scripts/verify-all.sh`, `GateScriptTests` |
-| The local gate runs CI's whole build-and-test job | The job is more than build and test: the EF model check and the audit fail in CI, and a local pass that skipped them was a pass CI would not give | `scripts/verify-all.sh`, `GateScriptTests` |
-| The Web host owns the corpus; the tool server does not | The tool server's tools read stored data, never `knowledge-base/`, and its startup check never ran | `PublishLayoutTests`, `scripts/verify-images.sh` |
-| A production host refuses a drifted corpus | An empty corpus answers every question as though the policy said nothing | `KnowledgeBaseStartupCheck`, `CorpusStartupBootTests` |
-| Images carry the commit they were built from | "Is this image from before or after the fix" had no answer from the image | all three Dockerfiles, `scripts/verify-images.sh` |
-| Every image is digest-pinned and gated | A tag is whatever was published last, and the RAG image — the host that reads the corpus most directly — was the one image no check looked inside | both older Dockerfiles, `src/AIEnabledRma.Rag/Dockerfile`, `scripts/verify-images.sh` |
-| The production pack is resolved in CI | A compose typo is otherwise invisible until a deployment | `.github/workflows/ci.yml`, `GateScriptTests` |
-| The SDK is pinned in `global.json` | The runner image ships a newer SDK, and the CLI prefers it: `setup-dotnet` installed 10.0.x and the build ran 11.0.100 | `global.json`, `CiWorkflowTests` |
-| The auth gate generates its admin password | `admin`/`admin` is a credential published in the repository | `scripts/verify-auth.sh`, `GateScriptTests` |
-| Signing keys are refetched on an unknown key id | A reused stack re-imports the realm and mints new keys; a cached key set refused every token | `src/AIEnabledRma.Mcp/SigningKeyRefresh.cs`, `docs/mcp.md` |
-| The realm's shape is read back through the admin API | A lost service account or audience mapper fails as a token problem, not a realm one | `scripts/verify-auth.sh`, `docs/mcp.md` |
+## 3. Workstreams, in order
 
-## 1. Where the project stands
+Rules for every workstream:
+- One workstream per branch and commit series; small commits with clear messages; **no AI attribution or
+  co-author lines** (a commit-msg hook enforces it).
+- Every change adds tests that fail without it. The suite must stay at 0 skipped.
+- Exit check for every workstream: `./scripts/verify-all.sh suite` passes (see §4), plus the extra commands
+  listed.
 
-**Built and working:**
-- **The return wizard** (`src/AIEnabledRma.Web`): start, triage, problems, shipping, payment and confirm.
-  - It is anonymous, and the request GUID acts as the capability.
-  - Customer details are masked on fuzzy matches.
-  - The currency comes from the price table.
-- **The deterministic policy** (`RmaPolicyEvaluator`): eligibility, warranty tiers, paid repair from the
-  per-product price table (`Policy:RepairPrices`), mixed batches with persisted exclusions, and a race-free RMA
-  number sequence.
-- **AI triage** (`TriagePipeline`):
-  - The AI is advisory only, and any model failure becomes human review.
-  - Citations are intersected with the retrieved set.
-  - `ScopeGuard` refuses questions outside the configured scope.
-  - The customer's free text is redacted before it is sent to a provider.
-  - Two providers ship: an OpenAI-compatible client and an offline `example-local` model.
-- **Knowledge base:** 19 markdown articles under `knowledge-base/`, loaded into an in-memory BM25-style index
-  (`AIEnabledRma.Rag`), plus a small RAG host with `/diagnostics`, `/retrieve` and `/rag/reload`.
-- **MCP server** (`src/AIEnabledRma.Mcp`): a stdio server with 10 read-only tools: `find_customer`,
-  `get_customer_addresses`, `get_customer_returns`, `resolve_shipping_address`, `reveal_customer_contact`,
-  `find_device`, `search_devices`, `get_open_returns_for_device`, `check_warranty_coverage` and `get_fee_quote`.
-  Every customer tool masks except `reveal_customer_contact`, which needs the support scope and a recorded reason;
-  every call writes an audit row and spends a budget, and with `Mcp:Transport=http` the same tools are served over
-  streamable HTTP behind Keycloak-issued tokens.
-- **Payments:** `FakePaymentGateway` (accept-all, in memory) for development and tests, and
-  `StripePaymentGateway` behind `Payments:Provider=stripe` — manual capture, idempotency keys and a signed
-  webhook; the account, keys and card form wait on D5.
-- **Ops:** Dockerfiles for Web and MCP (non-root) and `tools/DbAdmin`.
-- **CI** (`.github/workflows/ci.yml`): pull requests and manual runs only — restore in `--locked-mode`, build
-  with `-warnaserror`, the EF model-and-migration comparison, the suite against a `postgres:16` service, a
-  refusal when any test was skipped, and a vulnerability audit; actions pinned by commit, `contents: read`.
+### W1. Proxy-aware rate limiting — S1
 
-**Missing:**
-- An authenticated *customer*: D6 keeps the wizard anonymous, so the operator area (P10) is the first place a
-  person signs in; the RAG admin endpoints take a shared key.
-- A real CRM import: P6's Dataverse source runs against a fake API until the owner's tenant (D1) is configured.
-- A real payment: the Stripe client is in the tree, but the account, keys and card form are D5's.
-- A model-backed name pass in the redactor: a titled name and a self-introduction are found deterministically now,
-  but a name with no cue in front of it, one written in another script, or one spelled like a product the deny-list
-  does not know still needs a local NER model, and none is configured (P3's remaining half).
-- A measured run against a real model provider, and a human re-review of the corpus (P7 and P4).
+Files: `src/AIEnabledRma.Web/TrustedProxyOptions.cs`, `src/AIEnabledRma.Web/Program.cs`,
+`src/AIEnabledRma.Web/appsettings.json`, `docker-compose.prod.yml`, `deploy/prod.env.example`, `README.md`
+(Production section), tests in `tests/AIEnabledRma.Tests/`.
 
-## 2. Review findings
+Steps:
+1. Add `TrustedNetworks` (CIDR strings) to `TrustedProxyOptions`; map them to `ForwardedHeadersOptions.KnownNetworks`
+   (`System.Net.IPNetwork.Parse`); refuse malformed entries at startup like the address list does.
+2. Add `ReverseProxy:Required` (bool). In Production, when it is `true` and no proxy or network is trusted,
+   refuse to start with a message naming the setting.
+3. In `docker-compose.prod.yml`, give the default network a fixed IPAM subnet (for example `172.30.0.0/24`) and
+   set `ReverseProxy__Required: "true"` and `ReverseProxy__TrustedNetworks__0: 172.30.0.0/24` on `web`.
+4. Keep the limiter partitioning on `RemoteIpAddress` (it is the forwarded address once the middleware runs).
 
-Severity is for a deployment that faces real customers. None of these bite in the local demo as it is today.
+Tests:
+- Two requests with different `X-Forwarded-For` values from a trusted network land in different partitions
+  (31 POSTs from client A → the 31st is 429; client B is still accepted).
+- An untrusted source's `X-Forwarded-For` is ignored.
+- Production with `ReverseProxy:Required=true` and nothing trusted refuses to start.
 
-| # | Severity | Finding | Where |
+Exit check: the suite; `./scripts/verify-all.sh images` (the pack boots); `docker compose -f docker-compose.prod.yml --env-file deploy/prod.env.example config --quiet`.
+
+### W2. Bound the anonymous lookups — S2, S6, S7, E3
+
+Files: `src/AIEnabledRma.Domain/Abstractions/IRepositories.cs`, `src/AIEnabledRma.Data/CustomerRepository.cs`,
+`src/AIEnabledRma.Data/DeviceRepository.cs`, `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs`,
+`src/AIEnabledRma.Web/Program.cs`, `src/AIEnabledRma.Web/appsettings.json`, `src/AIEnabledRma.Mcp/Tools/*.cs`
+(pass the new flag), tests.
+
+Steps:
+1. `ICustomerRepository.SearchAsync(query, allowFullScan, ct)`: the full-scan fallback runs only when
+   `allowFullScan && options.AllowFullScanFallback`. The wizard passes `false`; MCP tools pass `true`. Set
+   `CustomerLookup:AllowFullScanFallback=false` in the Web appsettings. Add `AsSplitQuery()` to the
+   addresses include.
+2. `IDeviceRepository.LookupExactManyAsync(IReadOnlyList<string> identifiers, DateOnly today, ct)`: one query
+   over serials and alternate identifiers, results in input order, the same semantics as `LookupExactAsync`
+   (keep the single-item method delegating to it).
+3. In `RmaWizardController.Start`, store the identifier list inside the offer cache entry with the accounts. In
+   `ChooseCustomer`, read identifiers from the offer, not from the form (or, if that changes a page contract the
+   owner's tests pin, apply `.Distinct().Take(50)` to the posted value).
+4. `AddMemoryCache(o => o.SizeLimit = …)` from `Wizard:OfferCacheSize` (default 10 000); set `Size = 1` on
+   each offer entry. A missing offer already redirects to Start.
+
+Tests:
+- A wizard Start with a customer string that matches nobody issues no full scan (a repository test with a
+  query-counting `DbCommandInterceptor`, or a fake asserting `allowFullScan == false`).
+- MCP `find_customer` still finds by fuzzy name when the prefilter misses (existing behaviour kept).
+- `ChooseCustomer` with 200 posted identifiers performs at most 50 lookups / ignores the posted list.
+- `LookupExactManyAsync` returns the same results as 50 single calls (live database), in one query.
+- A full offer cache sends the visitor back to Start instead of throwing.
+
+Exit check: the suite.
+
+### W3. Inbound and outbound size bounds — S3, S9, S10, E6
+
+Files: `src/AIEnabledRma.Web/Program.cs` (webhook), `src/AIEnabledRma.Ai/AiServiceCollectionExtensions.cs`,
+`src/AIEnabledRma.Ai/EmbeddingModels.cs`, `src/AIEnabledRma.Ai/StripePaymentGateway.cs`,
+`src/AIEnabledRma.Ai/OpenAiCompatibleChatModel.cs`, tests.
+
+Steps:
+1. Webhook: set the request body limit to 512 KB before reading; return 413 when `ContentLength` exceeds it.
+2. `MaxResponseContentBufferSize` on each typed `HttpClient`: chat 1 MB, Stripe 1 MB, embeddings 32 MB
+   (configurable).
+3. `OpenAiCompatibleChatModel`: on a non-success status, log the status and the body length only.
+4. Stripe: dispose every `JsonDocument` (`using var doc = …` at each call site) or return parsed records.
+
+Tests:
+- A 1 MB webhook POST is refused (413) and the handler never sees it.
+- A fake handler returning 2 MB to the chat client yields the fail-closed fallback, not an exception escaping
+  the pipeline.
+- The chat client's warning log on a 500 contains no body text (capture the logger).
+
+Exit check: the suite.
+
+### W4. MCP audit and returns tool — S4, E2
+
+Files: `src/AIEnabledRma.Mcp/ToolCallGuard.cs`, the MCP options/registration (`McpServices.cs`,
+`McpHttpHost.cs`), `src/AIEnabledRma.Mcp/appsettings.json`, `docker-compose.prod.yml`, `deploy/prod.env.example`,
+`docs/mcp.md`, `src/AIEnabledRma.Domain/Abstractions/IRepositories.cs`, `src/AIEnabledRma.Data/RmaRepository.cs`,
+`src/AIEnabledRma.Mcp/Tools/CustomerLookupTools.cs`, tests.
+
+Steps:
+1. Replace `Hash` with HMAC-SHA256 keyed by `Mcp:AuditHashKey` (base64, ≥ 32 bytes). Development without a key
+   uses a fixed development key and logs a warning; Production (both transports) refuses to start without one.
+   Keep the 16-hex truncation.
+2. Add the key to the prod compose (`MCP_AUDIT_HASH_KEY`, required) and the env example; document rotation in
+   `docs/mcp.md`.
+3. Add `SummariesForCustomerAsync(customerId, take)` (projection, `AsNoTracking`, `OrderByDescending`, `Take`,
+   plus a separate `CountAsync` for the total) and use it in `get_customer_returns`.
+
+Tests:
+- The same argument under two keys gives two different hashes; the same key gives the same hash.
+- The stored hash of a known phone number is not the plain SHA-256 prefix.
+- Production MCP host without `Mcp:AuditHashKey` refuses to start (both transports).
+- `get_customer_returns` for a customer with 60 returns returns 50 summaries and `TotalCount = 60`, with one
+  summary query (live database).
+
+Exit check: the suite; `./scripts/verify-all.sh auth` (needs Docker; it starts Keycloak).
+
+### W5. Operator sign-in and host filtering — S5, S8
+
+Files: `src/AIEnabledRma.Web/Security/OperatorAuth.cs`, `src/AIEnabledRma.Data/ProductionConfiguration.cs`,
+`docker-compose.prod.yml`, `tests/AIEnabledRma.Tests/WebWizardTests.cs` (operator tests),
+`tests/AIEnabledRma.Tests/WebStartupTests.cs`.
+
+Steps:
+1. Allow `DevSignIn` and `CookieSecurePolicy.SameAsRequest` only when `IsDevelopment()`.
+2. Move the operator tests off the dev sign-in: register a test authentication scheme in `ConfigureTestServices`
+   that issues the operator role, and keep one test proving `DevSignIn` is refused in `Testing` and `Production`.
+3. Set `AllowedHosts: ${RMA_WEB_HOST:?…}` on `web` in the prod compose; `ProductionConfiguration` refuses
+   `AllowedHosts` of `*` or empty in Production.
+
+Tests: the two startup refusals; the operator flows still pass with the test scheme.
+
+Exit check: the suite; `./scripts/verify-all.sh images`.
+
+### W6. Retrieval cost — E1, S11
+
+Files: `src/AIEnabledRma.Rag/KnowledgeIndex.cs`, `src/AIEnabledRma.Rag/Program.cs`, tests.
+
+Steps:
+1. In the `KnowledgeIndex` constructor compute `averageLength` and a `Dictionary<string,int>` of document
+   frequencies over the loaded articles; `Score` reads them.
+2. `/retrieve`: 400 for `Query` over 4000 characters or more than 32 `ProductTokens`.
+
+Tests:
+- Ranking is unchanged: the golden-set test (`RetrievalGoldenSetTests`) and its recorded measurement still pass
+  with identical numbers.
+- A performance guard: a synthetic 2000-article index answers a 300-token query in under 200 ms
+  (generous bound, to catch a return of the quadratic loop, not to benchmark).
+- `/retrieve` refuses an oversized query and token list.
+
+Exit check: the suite.
+
+### W7. Batched ingestion — E4
+
+Files: `src/AIEnabledRma.Rag/Store/PgVectorKnowledgeStore.cs`, tests in `VectorStoreTests.cs`.
+
+Steps: insert documents and chunks with `NpgsqlBatch` (or `BeginBinaryImport`) inside the existing transaction;
+write each embedding batch with one `UPDATE kb_chunks AS c SET … FROM unnest(@ids, @vectors::vector[]) …`.
+Keep generations, reuse and the failure semantics exactly as they are.
+
+Tests: the existing `VectorStoreLiveTests`, `CaseLeakLiveTests` and `EmbeddingMismatchLiveTests` pass unchanged;
+add one that counts commands (interceptor or `NpgsqlDataSource` logging) and asserts the ingest of the shipped
+corpus uses O(batches) statements, not O(chunks).
+
+Exit check: the suite.
+
+### W8. Test and CI cost — E5, E7, E8 (optional; needs the owner for E8)
+
+Files: `tests/AIEnabledRma.Tests/LiveDatabase.cs` and the live fixtures, `.github/workflows/mutation.yml`,
+`.github/workflows/restore-drill-scheduled.yml`.
+
+Steps:
+1. Template database: an assembly-level fixture migrates and seeds `rma_template_<run>` once; `LiveDatabase`
+   creates each test database `TEMPLATE rma_template_<run>`; fixtures that need an empty or unmigrated database
+   opt out. Drop the template at the end of the run.
+2. Only with the owner's agreement: offset the two crons and skip the mutation job when `src/` has not changed.
+3. Optional E7: replace the meter transaction with a single guarded insert.
+
+Tests: the whole suite stays green with the same count; record the before/after wall time in `progress.md`.
+
+Exit check: the suite; compare its duration with the baseline (about 30 minutes on the owner's workstation).
+
+## 4. Build and test locally
+
+Requirements: Docker. A host SDK is optional: `global.json` pins **.NET SDK 10.0.404** (`rollForward:
+latestFeature`), and the gate scripts run in the pinned SDK container.
+
+```bash
+./scripts/verify-all.sh suite     # restore --locked-mode, build -warnaserror, all tests against a throwaway pgvector PostgreSQL; fails if any test is skipped
+./scripts/verify-all.sh auth      # Keycloak realm import and token flows (starts the dev compose's keycloak and mcp-http)
+./scripts/verify-all.sh images    # builds and boots the production images and pack
+./scripts/verify-all.sh           # all three
+```
+
+With a matching host SDK:
+
+```bash
+docker run -d --name rma-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=rmauser -e POSTGRES_PASSWORD=testonly -e POSTGRES_DB=rmadev pgvector/pgvector:pg16
+export RMA_TEST_CONNECTION='Host=localhost;Port=55432;Database=postgres;Username=rmauser;Password=testonly'
+dotnet restore AIEnabledRma.slnx --locked-mode
+dotnet build AIEnabledRma.slnx --no-restore -warnaserror
+dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build
+dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --filter "FullyQualifiedName~KnowledgeIndex"   # one area
+```
+
+Notes:
+- After changing a package version, run `dotnet restore` and commit the `packages.lock.json` diffs; CI restores
+  in locked mode.
+- A model change needs a migration (`dotnet tool restore`, then `dotnet ef migrations add <Name>` in
+  `src/AIEnabledRma.Data`); CI fails when the model and the migrations disagree.
+- `./scripts/verify-all.sh auth` brings up the dev compose project `aienabledrma`. On a machine where that
+  project's `aienabledrma-postgres` already holds data, run the gate from a copy of the tree with a different
+  compose project name, container names and host ports, so it cannot recreate that container.
+- On Windows the shared compiler server has served stale Razor output; `dotnet build-server shutdown` clears it.
+
+## 5. What NOT to change
+
+- **The AI stays advisory.** Nothing may let a model, an article or a CRM case decide eligibility, money or status.
+- **No weakening of existing controls:** masking of customer data, the redaction before model calls, the corpus
+  manifest and review rules, Production startup refusals, the fake-gateway rule, CSP/no-store headers, link
+  expiry, the MCP origin/audience/scope/client checks, the audit tables and their retention.
+- **Do not edit applied migrations;** add new ones.
+- **Do not change** `global.json`, the gate scripts' behaviour, the pinned action SHAs or image digests except
+  as a workstream above says, and never relax the "0 skipped" rule.
+- **Test data stays synthetic.** No real customer, CRM or payment data in tests, fixtures, logs or commits; no
+  real secrets in any file (placeholders only).
+- **Do not touch** the knowledge-base articles or `REVIEWED.sha256` (a reviewer owns them), the Keycloak realm
+  JSON (S12's image pin is in the compose file), or the backup/restore scripts.
+- **Do not push**, do not open pull requests, and do not stop or remove Docker containers or volumes you did not
+  create (the owner's `aienabledrma-postgres` holds data).
+
+## 6. Owner decisions still open
+
+| # | Decision | Blocks | Default if not answered |
 |---|---|---|---|
-| F1 | High | **The MCP server hands full PII to any agent.** `find_customer` returns full name, email, phone, external id and default address unmasked, unlike the wizard. Fuzzy matching on partial email or phone makes it an enumeration oracle. There is no caller identity, no audit record of tool calls and no rate or budget limit. Stdio limits it to whoever can launch the process, but every MCP client that launches it sends this data into the model's transcript. | `Mcp/Tools/CustomerLookupTools.cs:212`, `Mcp/Program.cs` |
-| F2 | High | **The RAG host's endpoints have no authentication.** `POST /rag/reload` lets anyone trigger a disk reload. `/diagnostics` discloses the server's knowledge-base path and the full article inventory. `/retrieve` is open. | `Rag/Program.cs` |
-| F3 | High | **Customer free text reaches the AI provider raw.** The customer statement and conversation turns are sent as written, and the system prompt only *asks* the model not to repeat personal information. With `Provider=openai`, anything a customer types (an address, a phone number, a card number) leaves the company. | `Domain/Triage/TriagePipeline.cs:165-232` |
-| F4 | Medium | **Knowledge-base ingestion trusts its input.** It loads every `*.md` under the root, recursively, with no file size or count cap, no provenance (author, review, hash), and no check for instructions planted in article bodies, which go straight into the prompt. A reload publishes whatever is on disk if it parses. | `Rag/Knowledge/KnowledgeBaseLoader.cs:86`, `TriagePipeline` reference block |
-| F5 | Medium | **The wizard's Start step can confirm whether a customer exists by email or phone.** It has no rate limiting, and capability GUIDs never expire, so a leaked step URL drives that return until it is confirmed. | `Web/Controllers/RmaWizardController.cs`, `Domain/Rma/RmaRequest.cs` |
-| F6 | Medium | **`FakePaymentGateway` is registered unconditionally,** so a Production build would "authorise" every payment. | `Web/Program.cs` |
-| F7 | Low | **Resolved.** The knowledge-base filesystem path is gone, the unused `RmaDbContext` injection is gone, and the README no longer describes a payments diagnostics endpoint that does not exist. `/health` now answers an anonymous caller with `{"status":"ok"}` only, and the counts and the provider name sit behind the operator key the RAG host uses; the host refuses to start outside Development without that key, so the remaining question is answered at startup rather than in review. | `Web/Program.cs:173` |
-| F8 | Low | **`docker-compose.yml` publishes PostgreSQL on all interfaces with default credentials.** Fine for a demo, but it should bind to `127.0.0.1`. | `docker-compose.yml` |
-| F9 | Low | **No CI, no dependency audit, and no lock files.** The live suites skip silently, so a green run can contain 0 database tests. | repo root |
-
-## 3. Goals for "finished"
-
-1. **A secure MCP server.**
-   - Authenticated callers, minimal and masked data, audited calls, budgets.
-   - A remote transport (streamable HTTP with OAuth) for agents that are not local.
-2. **Secure knowledge-base ingestion:** reviewed, size-bounded, provenance-stamped and sanitised before it is
-   indexed, with prompt-injection containment.
-3. **Support cases from the CRM, with personal information removed, ingested as troubleshooting knowledge.** The
-   AI then learns from real resolved cases without ever seeing a customer's identity.
-4. **A vector database with chunking:** pgvector in the existing PostgreSQL, structure-aware chunks, and hybrid
-   (BM25 + vector) retrieval. The current lexical index remains the offline/CI fallback.
-5. **PII never reaches an external AI provider:** customer text is redacted before every model call.
-6. **Production-ready:**
-   - CI, a real payment gateway behind the interface, refusal of unsafe configuration, rate limits;
-   - an operator view for human-review cases.
-
-## 4. Decisions (decided by the owner, 2026-11-20)
-
-| # | Decision | Outcome | Still needs from the owner |
-|---|---|---|---|
-| D1 | CRM for support cases | **Decided:** Dynamics 365 / Dataverse incidents (title, description, notes, resolution, product). Synthetic data until the tenant is configured. | Tenant URL, app registration (client credentials) and the field list; P6's real import waits only on this. |
-| D2 | How agents reach the MCP server | **Decided:** stdio for a developer; anything shared is streamable HTTP behind a standard OpenID Connect provider (Keycloak here). See the P2 status. | Nothing for the code. |
-| D3 | Unmasked customer contact data for agents | **Decided:** masked by default; unmasking only for an authenticated support role, audited. | Nothing. |
-| D4 | Embedding model | **Decided:** a local model by default (Ollama: `nomic-embed-text` or `bge-m3`), interchangeable with a hosted one by configuration (`Embeddings:Provider` = `ollama`, `openai-compatible`, or `hashing` for tests). The store refuses to mix models or dimensions. | Nothing; the model is pulled on the host. |
-| D5 | Payment provider | **Decided:** Stripe, test mode first (P9). | The Stripe account, keys, webhook registration and the Elements card form; real payments wait only on this. |
-| D6 | Customer sign-in for the wizard | **Decided:** stays anonymous, with link expiry and rate limits (P8). | Nothing. |
-
-## 5. Workstreams
-
-Each one is a branch and a PR. Every PR runs the build plus tests. Sizes: S is under a day, M is 1–3 days, L is
-about a week.
-
-**Status lines** record what exists in the tree today and what proves it. Three levels are used, and they
-are not interchangeable: *live* means a test boots the host or talks to PostgreSQL; *loader-level* or
-*pipeline-level* means the seam is exercised with a fixture and a fake; *untested* means the code exists and
-nothing fails if it is deleted. A workstream is only "shipped" where the bullets say so — the rest of the
-bullets stay as requirements.
-
-### P0. Baseline and CI (S) — do first
-
-- Add `.github/workflows/ci.yml`:
-  - restore, build, and test with a `postgres:16` service container so the live suites run;
-  - **fail if any test is skipped in CI**;
-  - pin actions by SHA, with least-privilege `permissions`.
-- Enable NuGet lock files (`RestorePackagesWithLockFile`) and run `dotnet list package --vulnerable` in CI.
-- Bind compose PostgreSQL to `127.0.0.1` (F8). Make the README match the code (F7).
-- **Done when** CI is green with 199 run and 0 skipped.
-
-**Status: shipped, and green on `main`.** Runs `44932712009` and earlier are recorded in `progress.md`.
-- `.github/workflows/ci.yml` runs on every push to `main`, on pull requests and on manual dispatch, ignores
-  root markdown and `docs/` but not `knowledge-base/` (its markdown is data the retrieval tests read),
-  cancels a superseded *pull-request* run (never a `main` run), and has a 25-minute timeout per job. Actions
-  are pinned by commit, `permissions` is `contents: read`, and the NuGet cache is keyed on the checked-in lock
-  files.
-- Restore is `--locked-mode` and the build is `-warnaserror`. The job starts a `postgres:16` service so the live
-  suites run, and the step after the tests fails the job if the log shows `Skipped: N` *or* no tests at all — a
-  run that quietly skipped the database is red, not green.
-- `dotnet list package --vulnerable --include-transitive` runs in the job and fails it on a vulnerable package.
-  Lock files are enabled (`RestorePackagesWithLockFile`) and every `packages.lock.json` is committed.
-- F8 is fixed: compose publishes PostgreSQL on `127.0.0.1` only.
-- Added beyond the bullets above: the EF model/migration comparison (`39fb628`), with the CLI pinned to the
-  runtime's own version in `.config/dotnet-tools.json` and `has-pending-model-changes` running before the tests,
-  so a widened column fails by name rather than only failing the live suites through
-  `PendingModelChangesWarning`.
-- Added later: two more jobs — `auth-flows`, which boots the committed realm and drives the token flows, and
-  `runtime-images`, which builds the three images, boots both corpus hosts, starts the production pack's three
-  application services and resolves the pack with `docker compose config`. The suite one job runs is now 470+
-  cases; the bullet's "199 run" is the baseline's count and is long stale.
-- Evidence: the workflow has run on a runner, on `main`, and passed (`44932712009` and earlier runs recorded in
-  `progress.md`); locally `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
-
-### P1. Lock down the MCP data surface (M) — F1
-
-- New `CustomerProjection` shared with the wizard's masking: masked name, email and phone, and city/postcode
-  prefix only. Masked is the default for every tool.
-- Remove `externalCustomerId` from output. Refuse `find_customer` searches shorter than a minimum length, and
-  allow exact matches only on email or phone (no fuzzy contact matching through MCP).
-- An `IToolAuditSink` that writes one row per call to a new `mcp_tool_calls` table: tool, caller, argument
-  hashes (not values), result count, latency.
-- Per-session budgets: calls per minute, and customer lookups per session.
-- An optional `reveal_customer_contact` tool, gated by D3: only for an authenticated support role, it requires a
-  reason and is audited.
-- Tests:
-  - projection snapshot tests;
-  - an enumeration test (partial email returns nothing);
-  - an audit row written per call;
-  - a budget refusal.
-
-**Status: shipped, the unmask tool included.** Commits `aa6531c`, `f308981`, `25ca72a`, `cb62e82`.
-- **The budget is in PostgreSQL, because a process is the thing a deployment duplicates.** The first version
-  counted in a singleton dictionary. That is right on stdio, where one agent launches one process, and wrong on
-  the HTTP transport: two replicas each hand out the full allowance, so the configured limit multiplies by the
-  replica count while every replica's own numbers look compliant. The counter is now `mcp_call_stamps` — one row
-  per counted call, deleted as it ages out — and `PostgresCallMeter` takes a place in a transaction that holds a
-  per-caller advisory lock, counts, inserts, and commits only if there was room. Two replicas answering the same
-  caller at the same instant cannot both take the last slot, and a refusal rolls back rather than lengthening
-  the window that follows it. Both transports register the same meter (`McpServices`), so stdio and HTTP cannot
-  drift. `McpSharedBudgetTests` runs two service providers with their own contexts against one real PostgreSQL —
-  the closest thing to two replicas a test can build — and asserts the third call is refused on either replica,
-  a second caller keeps its own window, the lookup cap is shared, and a lookup does not spend the minute window.
-  Putting the counter back in the process (the meter replaced by an instance-level dictionary) fails those sharing
-  tests with `Expected: False, Actual: True` while the per-caller split test still passes — which is precisely how
-  the old budget looked correct on one replica.
-- **The lookup cap is a day, not a session.** "Session" was the process, which is exactly what the replica
-  multiplies, so `Mcp:Budget:CustomerLookupsPerSession` is now `CustomerLookupsPerDay` (default 200, rolling 24
-  hours per caller). A restart no longer refunds it. The minute window stays a rolling minute. Both windows are
-  rows that age out, so no background job is needed for them to move.
-- **The counter fails closed.** A call whose place cannot be counted is refused, not allowed: the budget exists
-  to bound disclosure, and a meter that silently stops metering is worse than a broken tool call. The cost is one
-  transaction and one advisory lock per call, which is the price of a bound that survives replication.
-- Masking through `CustomerProjection`, shared with the wizard; `externalCustomerId` is gone from output and
-  `find_customer` refuses short terms and matches email or phone exactly. Pinned by `McpCustomerToolTests`,
-  including the enumeration case (a partial email returns nothing).
-- The audit sink and its `mcp_tool_calls` migration, with `EfToolAuditSinkTests` running both against a real
-  PostgreSQL — the live level, not a stub.
-- Budgets enforced in `ToolCallGuard` at the MCP `tools/call` filter rather than inside each of the ten
-  tools, so a tool added later cannot skip them. `McpToolGuardTests` drives the real server over the loopback
-  transport. These are in-process tests, not a networked deployment.
-- Both counters are keyed on `ICallerIdentity.Describe()`, so one caller cannot spend another's allowance.
-  `Two_callers_spend_their_own_budgets_through_one_budget_object` pins that split for calls and for lookups.
-- **`reveal_customer_contact` is the audited exception, and it is implemented.** The tool returns the
-  name, email, phone and stored addresses unmasked, and only to a caller whose token carries the support
-  scope (`Mcp:Http:SupportScope`, `rma:support` by default) — a grant separate from the read scope,
-  because reading masked data and reading one record are different permissions. It requires a reason,
-  and the reason is the one argument value the audit row keeps as written while every other argument
-  stays a hash, so the trail answers why a record was unmasked and not only that it was. The identity's
-  grant and the row's caller are the same object, so they cannot name different callers; stdio has no
-  token, so nobody on stdio may unmask. The grant is checked before the lookup, so a caller without it
-  cannot use the refusal as an existence check. The committed realm defines `rma:support` and lets
-  `mcp-agent` request it without holding it by default.
-- **Outstanding:** none.
-
-### P2. Remote MCP transport with OAuth (M) — D2
-
-- Add a streamable HTTP transport (`ModelContextProtocol.AspNetCore`) beside stdio.
-- Protected-resource metadata (RFC 9728), JWT validation (issuer, audience `aienabledrma-mcp`, required scope
-  `rma:read`), an Origin check and an allow-list of client ids.
-- Caller identity flows into P1's audit and budgets. Stdio keeps working for local development, as a named
-  local caller.
-- Tests: missing token, wrong audience, missing scope and disallowed Origin each give 401/403. A valid token
-  reaches the tools.
-- Add a `docs/mcp.md` runbook.
-
-**Status: transport, its checks, RFC 9728 discovery, the committed realm (both clients) and the runbook shipped.**
-- `McpTransportMode` picks the transport from `Mcp:Transport` (default `stdio`) and refuses any other value,
-  so a deployment that mistypes `http` fails to start instead of coming up as a process that never listens.
-- `McpHttpHost` serves `MapMcp` at `Mcp:Http:Path` from the same `McpServices` registrations stdio uses, so a
-  tool cannot be guarded on one transport and not the other.
-- JWT validation: `iss` must equal `Mcp:Http:Issuer`, `aud` must be `aienabledrma-mcp`, lifetime and signature
-  are checked against the realm's discovery document, and one authorization policy requires the `rma:read`
-  scope together with a listed `client_id`/`azp`. The Origin allow-list is compared exactly and runs before
-  authentication, so a page from an origin nobody allowed is refused without its token being processed; a
-  request with no `Origin` header (a server-side agent) is unaffected.
-- `McpHttpOptions.EnsureUsable` stops the host on the configurations that would serve the tools wider than
-  intended: an http issuer outside Development, an empty client allow-list, a wildcard origin, an empty scope, and a
-  support scope equal to the read scope (ignoring case and padding) — the last one because that copy-paste
-  starts cleanly and turns every read caller into an unmasker.
-  There is no switch that disables authentication, so `Mcp:Transport=http` without an identity provider cannot
-  ship.
-- The caller recorded in P1's audit is now asked for rather than assumed: the validated token's
-  `client_id:sub` on HTTP, `stdio:local` when there is no request. `CallerIdentityTests` pins both.
-- Pinned by `McpHttpTransportTests` on a `TestServer` (the real pipeline: routing, origin check, authentication,
-  authorization, MCP endpoint), asserting 401 for no token, a token minted for another audience and one from
-  another issuer; 403 for a token without `rma:read`, for an unlisted client, for a disallowed origin and for an
-  origin that merely starts with an allowed one; and 200 with `check_warranty_coverage` in `tools/list` for a
-  valid token at the allowed origin. `McpHttpOptionsTests` covers the startup guard. 13 facts, no database.
-- Keycloak is the default identity provider: `Mcp:Http:Issuer` defaults to
-  `http://localhost:8080/realms/aienabledrma`, which is accepted in Development only, and the realm needs an
-  audience mapper adding `aienabledrma-mcp` to `aud` and a client scope granting `rma:read`. Without those two
-  the checks fail closed — a 401 rather than an agent that silently reaches nothing.
-- The realm is committed and started by compose: `infra/keycloak/realm-aienabledrma.json` imports realm
-  `aienabledrma`, the `rma:read` client scope carrying the `oidc-audience-mapper` that adds `aienabledrma-mcp` to
-  `aud`, and the `mcp-agent` service-account client whose default scope is `rma:read`. `docker compose up -d
-  keycloak` imports it on every start — the container has no volume, so the file is the source of truth and an
-  edit cannot be pinned by an old copy — and the `mcp-http` compose profile runs the transport beside it with
-  `Mcp__Http__Issuer=http://keycloak:8080/realms/aienabledrma`. The image is the ASP.NET runtime now, because
-  this mode listens.
-- The realm also defines the public client `mcp-browser` (PKCE with `S256` enforced, no secret, one accepted
-  loopback redirect) and a `browser-demo` user, because an allow-listed origin with no way to obtain a token is
-  not a browser client. The compose service lists both clients and the page origin, so the browser flow works
-  as checked out.
-- The realm file is now pinned by tests rather than by that verification alone: `KeycloakBrowserClientTests` asserts
-  `mcp-browser` exists, is public, carries no secret, requires `S256`, enables only the authorization-code flow,
-  accepts exactly one loopback redirect and lists only loopback origins, and that the `mcp-http` compose service
-  allow-lists that client id and that origin. The live check proved it once; the JSON and YAML are what a future
-  edit can silently break, so they are what the test reads. Mutations checked: adding a `secret` to the client and
-  replacing the compose client id each fail it.
-- Verified end to end through the browser flow, not just the machine one: authorize `200`, sign-in `302` to
-  `http://localhost:5173/callback?code=...`, code exchanged with the verifier and no secret, and the resulting
-  token carries `iss=http://keycloak:8080/realms/aienabledrma`, `aud=aienabledrma-mcp`,
-  `scope="openid rma:read"` and `azp=mcp-browser`. The preflight from `http://localhost:5173` answers `204` with
-  that origin echoed, `POST /mcp` with the token and that `Origin` answers `200`, and the same token from an
-  unlisted origin answers `403`. Code replay and a missing verifier were not separately exercised, so
-  `400 invalid_grant` is Keycloak's documented behaviour rather than something measured here.
-- Verified against that realm rather than against a test-held key: the imported client's token carries
-  `iss=http://localhost:8080/realms/aienabledrma`, `aud=aienabledrma-mcp`, `scope=rma:read` and `azp=mcp-agent`;
-  `POST /mcp` with it answers `200` with the `initialize` result as one server-sent event, `tools/list` answers
-  `200` twice with the ten tools, and the same request without a token answers `401`. A token minted through
-  `localhost` presented to a server validating the compose service name answers `401` naming the issuer, which
-  is the runbook's "both sides use the same hostname" rule observed rather than assumed.
-- `docs/mcp.md` is the runbook: what the realm must provide, start-up, the token request, both ways to run the
-  server, the 200 and 401 checks, a failure table carrying the exact issuer error, the configuration keys, and
-  what the path does not cover yet.
-- The flows are a **gate, not a recipe**: `scripts/verify-auth.sh` boots the committed realm and the `mcp-http`
-  profile with compose, then asserts the answers — the machine token's `iss`, `aud`, `scope` and `azp`, `200` for
-  `initialize`, `401` with no token including the `resource_metadata` pointer, `403` from an unlisted origin, `204`
-  preflights with and without CORS, and the PKCE flow with the code refused without its verifier and a replay
-  refused. The `auth-flows` job in `.github/workflows/ci.yml` runs that script on every pull request, so a realm
-  import that Keycloak rejects — which has already happened once, silently — fails the build. The runbook names the
-  same script as its one-command check, and `The_runbook_and_ci_name_the_same_script` asserts the three references
-  still match, so renaming it fails a test instead of leaving a runbook that describes a file nobody has. Verified
-  end to end on this workstation: all checks passed, exit 0.
-- `main` itself was unchecked: `ci.yml` triggered on pull requests and manual dispatch only, and the one run recorded
-  on the repository was a failure from days earlier, so twenty commits reached `origin/main` without the gate ever
-  seeing them. Pushes to `main` now start the same workflow (a documentation-only merge is still skipped by the path
-  filter), and `CiWorkflowTests` asserts that the trigger block names `main` and that `auth-flows` and
-  `runtime-images` are still jobs — deleting the trigger or a job fails a test instead of quietly removing the check.
-  Mutation: deleting the `push:` block leaves only `pull_request`, `Main_is_checked_on_push` fails, the other two
-  pass. Suite: 379 passed, 0 skipped.
-- A re-imported realm used to strand the transport: Keycloak mints new signing keys on every import, the host cached
-  the old set, and every machine token was a 401 until someone ran `docker compose restart mcp-http`. The transport now
-  refetches when a token names an unknown key id (`RefreshingSigningKeys`, with a 30 s floor per refetch so an invented
-  key id cannot be turned into a discovery request against the identity provider), and `docs/mcp.md` keeps the
-  restart as the documented fallback for a build that predates this or a metadata endpoint that moved.
-  The first attempt refetched with `ConfigurationManager.RequestRefresh` on the cached manager, and that served the
-  **previous** document: measured against the stack, the resolver was reached and returned the key id of the realm that
-  had just been replaced, so the rotated token stayed a 401. Each refetch therefore builds a fresh manager with no
-  cache to serve. Measured end to end: warm token `200`, Keycloak recreated with the transport left running, a token
-  minted from the new keys `200`, and the next request `200` — the sequence that used to need the restart. Mutation:
-  returning the cached set instead of refetching fails four of the six resolver tests, and restoring
-  `RequestRefresh` fails the loopback key-set test with `Expected: "key-b" / Actual: "key-a"`. Suite: 386 passed,
-  0 skipped.
-- The gate showed the accepted paths and three refusals that needed no token (none, unlisted origin, no verifier), but
-  it could not show a **token** being refused: every token it could mint had the accepted shape. The realm now carries
-  `mcp-negative` — allow-listed, one-second lifespan, two audience scopes — and `verify-auth.sh` asserts a token minted
-  for `aienabledrma-not-mcp` is `401`, a token with the right audience and no `rma:read` is `403`, and the same
-  short-lived token is `200` when fresh and `401` after 65 s (the transport's one-minute skew plus the one-second
-  lifespan). Each case asserts the token's claims before the status, so a realm mistake fails as "the token is not the
-  shape this check assumes" instead of a status that happens to match. Measured on the running stack: `401`, `403`,
-  `200` then `401`; the whole script passes 41 checks. The first import was rejected — Keycloak stores a client
-  description in `VARCHAR(255)` and this one was 365 characters — which is the same class of failure the import check
-  exists for. `RealmGateClientTests` pins the client, its scopes, its lifespan, the allow-list entry and the script's
-  three assertions. Mutation: deleting the client fails the realm test. Suite: 390 passed, 0 skipped.
-- The hosts never checked the corpus they loaded: `REVIEWED.sha256` mattered only to the Dockerfile, the csproj and
-  the loader's Production-only review path, so a drifted or empty corpus answered silently everywhere else. `AddRag`
-  now registers `KnowledgeBaseStartupCheck`, which every RAG-loading host (Web and RAG) runs at startup: it compares
-  what is on disk with the manifest — missing manifest, article without a line, line without an article, hash
-  mismatch, and a loader that indexed fewer files than exist — logs
-  `Knowledge base at {root}: {articles} article(s), {lines} line(s) in REVIEWED.sha256, {problems} problem(s)` in both
-  environments, and throws outside Development when anything disagrees. In Development it logs the same facts and
-  starts anyway, so a developer can inspect the corpus rather than crash-loop. Registered in `AddRag` rather than per
-  host because a host that forgets the call is the failure being guarded against. Mutation: returning before verifying
-  fails the three startup tests (the drift refusal, the Development log, the count log). Suite: 400 passed, 0 skipped.
-- The imported realm shape was read back by hand and by nothing else. `verify-auth.sh` now asserts it through the
-  admin API after the import: `mcp-agent` (confidential, service account, secret, `basic` + `rma:read`), `mcp-browser`
-  (public, authorization-code flow, the loopback redirect, S256, the same scopes), the `rma:read` audience mapper,
-  `basic`'s `oidc-sub-mapper` and that it is not a token scope, and `browser-demo` (present, enabled, no required
-  actions, a password credential). Nineteen rows, each compared with the same `check` the rest of the file uses. A
-  reused stack is now re-imported (`rm -sf keycloak` + `up -d --wait`) rather than merely restarted, because the
-  checks are about what the committed file produces. Two failures found by running it: the table's rows carried
-  CRLF into the comparison, and — the worse one — a python error left the table empty, so the loop checked nothing and
-  the run reported success; the row count is now itself a check (`realm shape rows produced 19`). Mutation: pointing
-  the `rma:read` mapper at `aienabledrma-wrong` and re-importing makes the gate exit 1, with
-  `FAIL rma:read adds the transport's audience` plus the four checks downstream of it. Measured on the running
-  stack: 62 checks passed, exit 0. Suite: 401 passed, 0 skipped.
-- The `mcp-browser` authorization-code flow was then **driven by hand, once, outside the script**, to read what it
-  actually mints: authorize `200`, sign-in `302` with a code, exchange `200` with `expires_in: 300`, a refresh token
-  and an id token, and the transport answering `200 text/event-stream` with the `initialize` result and
-  `Access-Control-Allow-Origin: http://localhost:5173`. The claims were `iss`, `aud=aienabledrma-mcp`,
-  `azp=mcp-browser`, `scope="openid rma:read"`, `typ=Bearer`, `sid`, `jti`, `exp`, `iat` — and **no `sub`**. That
-  last absence was the defect the runbook could not see: Keycloak creates its built-in `basic`/`profile` scopes for
-  a new realm but not for an imported one that omits them, so the token was valid and anonymous, and
-  `HttpContextCallerIdentity` recorded `mcp-browser:unknown-subject` for every browser caller. The realm now carries
-  a `basic` scope with one `oidc-sub-mapper` as a default scope of both clients; the re-run shows
-  `sub=<user id>` for the browser flow and a service-account id for the machine flow, and the gate asserts both are
-  non-empty.
-- Re-importing the realm also exposed a trap worth knowing: Keycloak mints new signing keys, the transport caches
-  the old ones, and the next machine token answers `401` — which reads as a broken realm and is not one. The causes
-  are separate (a restart of the transport fixes it), so `verify-auth.sh` restarts `mcp-http` whenever it reuses a
-  running stack, and `docs/mcp.md` says to recreate Keycloak **and** restart the tool server after editing the realm.
-- The origin allow-list is also the CORS policy, so a listed page can drive the endpoint instead of only being
-  refused by it. The policy is applied to the whole host rather than as endpoint metadata because a preflight
-  `OPTIONS` matches no route. `An_allowed_origin_can_preflight_the_endpoint` asserts the 204 with
-  `Access-Control-Allow-Origin` and `authorization` among the allowed headers,
-  `An_allowed_origin_can_read_the_headers_the_transport_returns` asserts `Mcp-Session-Id` is exposed, and
-  `A_preflight_from_a_disallowed_origin_grants_nothing` asserts an unlisted origin gets no CORS headers — the
-  framework answers every preflight 204, so it is the missing header that makes the browser refuse, and the
-  real request from that origin is the existing 403. Removing `UseCors` fails the first two.
-- RFC 9728 discovery is served, so a client that was handed a URL no longer has to be configured with the
-  realm. `McpHttpHost` maps `/.well-known/oauth-protected-resource/mcp` (the path-specific form, RFC 9728 §3.1)
-  and the root `/.well-known/oauth-protected-resource`, both unauthenticated — the document describes how to get
-  a token — and both built from the request's own scheme and host, so the value is the address the caller used.
-  The document carries `resource` (the endpoint URL, which a client compares with its own),
-  `authorization_servers` (the issuer the host validates), `scopes_supported` (`rma:read`),
-  `bearer_methods_supported` (`["header"]`) and a name. The 401 is written by a JWT `OnChallenge` handler rather
-  than the framework default, and carries
-  `WWW-Authenticate: Bearer resource_metadata="…/oauth-protected-resource/mcp", scope="rma:read"` — the scope
-  included so a client asks its authorization server for the right one. `A_401_names_the_metadata_document_and_the_document_answers`
-  follows the header to the document and asserts every field; `The_metadata_is_also_at_the_root_well_known_path`
-  pins the fallback. Replacing the challenge with the framework default fails the first on the missing pointer.
-- **Outstanding:** none.
-- The audit trail's identity claim is asserted against the table, not inferred from a unit or from the sink:
-  `A_tool_call_over_http_writes_the_token_s_client_and_subject_to_the_audit_table` sends a real `tools/call`
-  over the HTTP transport with a token carrying `client_id` and `sub`, then reads the row back from
-  `mcp_tool_calls` and asserts `rma-agent:agent-1`, not `stdio:local`. Only the device catalogue and the call
-  counter are replaced — routing, token validation, the tools/call filter, the guard, the identity and
-  `EfToolAuditSink` are the real ones, against a real PostgreSQL — because the two halves can break
-  independently: a correct caller name written by a sink that never gets reached leaves the same empty trail.
-  Making `HttpContextCallerIdentity` answer with the local name — the exact failure a transport change could
-  introduce unnoticed — fails it with `Expected: "rma-agent:agent-1", Actual: "stdio:local"`.
-- That test, in its earlier sink-level form, found a real defect the identity unit test could not see: JWT inbound claim mapping
-  renames `sub` to a schema URI, so every HTTP audit row recorded `unknown-subject` for a perfectly valid token
-  (the sink-level version of this test asserted `rma-agent:unknown-subject`; only the row read from the table
-  would have been caught either way).
-  The host now sets `MapInboundClaims = false` and reads the token's own claim names, which is what the identity
-  class and `NameClaimType` already assumed.
-
-### P3. Redact before every model call (M) — F3
-
-- New `AIEnabledRma.Privacy` library: a `PiiRedactor` with pattern recognisers for email, phone, card (Luhn),
-  postal address, serial-like and order numbers, names of the matched customer (known from context), and — without a
-  model — names a title (`Mr`, `Dr`, `Prof`, …) or a self-introduction (`my name is`, `I'm`) marks as a person, plus a
-  name/NER pass when a local model is configured.
-- `TriagePipeline` sends redacted text only. Placeholders are stable within a conversation (`[EMAIL_1]`).
-  Device serial and product stay, because policy needs them.
-- Model output is scanned before display or storage. A reply that contains a raw identifier is replaced, and
-  the case goes to human review.
-- Log entity counts only, never values.
-- Tests:
-  - a synthetic corpus of fault statements with planted PII;
-  - a fake `IChatModel` that records what it received;
-  - the gate: zero planted values reach the model.
-
-**Status: shipped; proven against a fake, not a provider.** Commit `de4bde3`.
-- `AIEnabledRma.Privacy` recognises email, phone, card numbers (Luhn-checked), postal addresses, serial-like
-  and order-like numbers, and the customer names supplied with the request. Serial, SKU and product are
-  protected values rather than redacted, because the policy needs them. Placeholders are stable within a
-  session.
-- `TriagePipeline` redacts the statement and every conversation turn before retrieval and before the model
-  call, scans the returned summary and steps for a surviving identifier and routes the case to human review
-  if one is found, and logs entity counts only.
-- Evidence is at the pipeline seam: `PiiRedactorTests` for the recognisers and the planted corpus,
-  `TriagePipelineTests` with a fake `IChatModel` that records what it received. **No test runs a real model
-  or provider**, so "zero planted values reached the model" is proven against the fake only.
-- **The deterministic half of the name pass shipped** (`RedactNamePass`): `TitledName` takes the word, or up to three
-  words, after an honourific — `Mr`, `Mrs`, `Ms`, `Mx`, `Miss`, `Dr`, `Prof`, `Sir`, `Dame`, `Rev`, with or without
-  the full stop — and `IntroducedName` takes the name after `my name is`, `my name's`, `I'm`, `I am`, `this is` or
-  `call me`. The cue is matched without regard to case because people type `i'm`; the name stays case-sensitive, so
-  "I'm still waiting" continues a sentence rather than naming someone. The word itself may carry an internal
-  capital or an apostrophe (`Mr McDonald`, `O'Brien`, `Anne-Marie`), because a word that stopped at the first
-  capital or the apostrophe left those people as typed. A candidate whose first word is in
-  `NotAName` — platforms and vendors (`Windows`, `MacBook`, `Microsoft`, …) and fault nouns such as `Fault`,
-  `Serial`, `Model` — is left alone, and so is a protected value, so "This is Windows 11" and "the Vertex Widget
-  X1" survive. The sentence continuations, weekdays and months that used to sit in that list are gone: almost all
-  of them only ever matched a word the writer happened to capitalise after "this is", and the cue was worth more
-  than they were, because it is what catches "This is Marcus Webb". A capitalised continuation after a cue is now
-  masked, which `PiiRedactorTests` records as the price of the trim.
-  The placeholder is keyed by the name, so a person keeps one index whether they arrive through a title, an
-  introduction, or the caller's customer record.
-- **What a model would still add, and does not have one:** a name with no cue in front of it ("fitted by Harrison
-  on Tuesday"), a name in a script this pattern does not cover, a name that shares its spelling with a deny-listed
-  word or a real product, and recall on names a list of honourifics does not include. Each of those is a false
-  negative in the redactor, which is the direction the policy cares about; none is a false positive the deny-list
-  creates. No local NER model is configured, so the pass stays deterministic and its recall is exactly the cues
-  above.
-
-### P4. Secure knowledge-base ingestion (M) — F2, F4
-
-- Authenticate the RAG host's operator endpoints (API key or JWT with an `rma:kb-admin` scope).
-  - `/rag/reload` becomes admin-only and audited.
-  - `/diagnostics` drops the filesystem path for anonymous callers.
-  - `/retrieve` requires auth or is turned off outside Development.
-- Loader limits: maximum file size, article count and front-matter size; UTF-8 only; no symlinks out of the
-  root.
-- Provenance on every article: front matter gains `reviewed_by`, `reviewed_at` and a content hash. A reload
-  refuses unreviewed articles in Production.
-- Sanitise article bodies before they go into the prompt:
-  - strip HTML and link targets;
-  - flag instruction-like text ("ignore previous", role markers);
-  - wrap each article in delimiters the system prompt declares as data.
-- Tests: oversize, symlink, unreviewed and injected-instruction fixtures are each refused or neutralised. An
-  injection eval runs against triage (the model must not obey article text).
-
-**Status: shipped except the review itself.** Commits
-`6577f78`, `f072698`, `f3ef418`, `6ad56da`, `8946532`, `2432487`, `15897b1`, `f80d363`.
-- The operator endpoints sit behind `RagAdminGate`: a key in `X-Rag-Admin-Key` compared in fixed time, or
-  loopback when no key is configured, and a refusal is a 404. A keyless host refuses to start outside
-  Development (`f3ef418`) and `6ad56da` boots Production and expects the throw; `RagAdminGateTests` covers
-  the decisions, `RagAdminEndpointTests` the wiring.
-- Loader limits: file size, article count, front-matter size, strict UTF-8, symlinks and paths that escape the
-  root. `KnowledgeBaseLoaderTests` and `KnowledgeBaseHardeningTests` cover each refusal.
-- Provenance: `reviewed_by` and `reviewed_at` are required where the host requires review (Production), and
-  the checked-in `REVIEWED.sha256` pins the bytes a reviewer read, so an article edited after review is
-  refused rather than cited. `ShippedKnowledgeBaseTests` loads the real corpus with review on, and `15897b1`
-  makes the RAG host refuse to start on a corpus with load errors or no articles.
-- Bodies, titles and keywords are sanitised at load, after normalising numeric entities, invisible format
-  characters and compatibility forms; the triage prompt wraps the reference block in delimiters the system
-  prompt declares as data.
-- Title sanitisation is proven end to end by `A_title_borne_injection_never_reaches_the_prompt`: an article
-  whose *title* is an instruction is loaded through the real loader and index, retrieved through
-  `KnowledgeIndexRetriever` — the implementation the host registers — and the prompt's `TITLE:` line is
-  asserted to be `[instruction-like text removed]`, with the instruction absent from the prompt entirely.
-  Putting the raw title back in the loader makes the test fail on that assertion. It had existed since
-  `f072698`, but fed the pipeline from a stub retriever and looked for the marker anywhere in the prompt, so
-  what it proved was weaker than what it was cited for; both halves are now the real thing.
-- `POST /rag/reload` is audited. Each attempt records the credential that admitted it (`admin-key` or
-  `loopback`), the remote address, the time, the article counts before and after, the duration and, when it
-  was refused, the reason — through `IRagReloadAudit`, which is a structured log line by default and a seam a
-  deployment can replace with a durable sink. A refusal is recorded as carefully as a success, because after a
-  bad deploy the question is who asked and what the corpus looked like at the time.
-  `A_reload_records_who_asked_and_what_it_did` and `A_refused_reload_is_recorded_as_a_refusal` pin both.
-  The record names a credential rather than a person: the key is shared, so the honest answer is which kind of
-  credential was presented and from where.
-- **Outstanding:**
-  - **The provenance is synthetic.** `reviewed_by: docs-team` and `reviewed_at: 2026-09-29` were written by
-    the implementer, and `REVIEWED.sha256` was generated from the same files, so it proves the articles have
-    not changed since that commit — not that anyone reviewed them. A deployment must re-review the corpus
-    and regenerate the manifest.
-
-### P5. Vector store and chunking (L) — D4
-
-> **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
-> Built: `PgVectorKnowledgeStore` (kb schema created by `DbAdmin kb-ingest`, not by the EF migrations, so the
-> application schema still runs without the extension; generations swap atomically; unchanged chunks reuse their
-> vectors; a failed embedding keeps the previous generation), `MarkdownChunker` (token sizes estimated at 4/3 per
-> word, not tokenizer-exact), `IEmbeddingModel` per D4, and `HybridKnowledgeRetriever` behind
-> `Rag:VectorStore:Enabled`. In the hybrid ranking the owner's synonym-expanding lexical retriever stays the
-> authority for articles (it is the measured baseline); the store adds what that index cannot see (redacted
-> cases) and chunk-level snippets. On `eval/retrieval-golden.json` with the hashing embedder, recall@3 is 0.925
-> for both. CI and the local gate now use the `pgvector/pgvector:pg16` image.
-
-- Add pgvector to the existing PostgreSQL (`pgvector/pgvector:pg16` image). A migration adds `kb_documents`
-  (source, kind = `article`/`crm_case`, provenance, hash, policy version) and `kb_chunks` (document id, ordinal,
-  heading path, text, token count, `embedding vector(N)`, `tsvector`).
-- Add an HNSW index (`vector_cosine_ops`) and a GIN index on the tsvector.
-- **The chunker:**
-  - markdown-aware: split on headings, keep the article title and heading path as a prefix;
-  - 300–500 tokens with about 15% overlap, measured with the embedding model's tokenizer;
-  - troubleshooting steps are kept whole;
-  - CRM cases are chunked as symptom / diagnosis / resolution.
-- An `IEmbeddingModel` abstraction (OpenAI-compatible `/embeddings`, local by default), batched with retry.
-  Failed chunks are marked and retried, and never silently dropped.
-- Hybrid retrieval in `IKnowledgeRetriever`:
-  - BM25 (tsvector) plus vector search, fused by reciprocal rank;
-  - the product-scope filter applied in SQL *before* ranking (keeping today's rule);
-  - citations point to (document, chunk).
-- The current in-memory index stays as the fallback when no database or embedding model is configured, so the
-  offline demo and the unit tests keep working.
-- An ingestion command, `DbAdmin kb-ingest`: idempotent by content hash, re-embeds only changed chunks, and swaps
-  a generation atomically.
-- Tests:
-  - chunk-boundary fixtures;
-  - hybrid retrieval against a golden question set (recall@3 not worse than today's lexical index on the 19
-    articles);
-  - live pgvector tests in CI (P0's service container).
-
-**Status: shipped; the measured numbers below are the baseline the acceptance test enforces.**
-- `eval/retrieval-golden.json` holds 40 questions written in a customer's or a bench technician's wording, each
-  naming every article that would be a correct citation, plus the recall@3 floor. All nineteen articles are
-  covered. Many of the cases are near-miss pairs — trigger vs firmware, decode vs window damage, freeze vs
-  blank screen, cradle vs accessory, who decides vs what evidence — so a scorer cannot pass by matching a
-  category; both product-scoped articles have cases in the customer's own description rather than the article's
-  title. It also owns two coverage
-  rules the scorer enforces: a case may not name an article the corpus has dropped, and every article must
-  appear in at least one case, so the number cannot quietly measure a shrinking share of the corpus.
-- `RetrievalGoldenSetTests` composes the host's own `AddRag` with review on and the product families the
-  scoped cases name, then scores whatever `IKnowledgeRetriever` that resolves to: recall@3 and MRR, printed per
-  case, so a P5 change shows which question it broke rather than only that the average moved. The scorer itself
-  (`RetrievalGoldenSet` in the RAG project) takes the retriever interface, so a vector store is measured by the
-  same cases, top-three rule and floor by being registered where `KnowledgeIndexRetriever` is — no edit to the
-  test, the data or the floor. `The_scorer_measures_the_retriever_it_is_given` pins that with two stubs, and
-  registering an empty retriever in `AddRag` fails the acceptance test with recall 0.000 without any change to
-  the cases, which is the proof that the number now follows the implementation rather than the class.
-- History now, five appended entries rather than one block: **0.714 (15/21) MRR 0.627** on the set before it was
-  widened, **0.775 (31/40) MRR 0.646** on the unstemmed tokeniser, **0.850 (34/40) MRR 0.750** after it, the same
-  two numbers with the five unanswerable questions and the citation metrics first recorded, then **0.925 (37/40)
-  MRR 0.825** once the curated synonym map became the default. The numbers read 0.714 → 0.775 → 0.850 → 0.925,
-  each step a different cause (more questions, then a better tokeniser, then a lexicon).
-- The tokeniser (`TextTokens`) now does what the first baseline said was missing: a stopword list, so `the`,
-  `and` and `now` are no longer scored terms; a shallow suffix stemmer (`-s`, `-es`, `-ies`, `-ed`, `-ing`, the
-  doubled consonant an inflection leaves, and the final `e`), so `spilled` reaches `spill`, `scratched` reaches
-  `scratch` and `updated` still reaches `update`; and the surface form indexed beside its stem, because stemming
-  alone *lost* "it restarts by itself every few minutes" — the article's own keyword is `restarts`, and collapsing
-  it to `restart` let a shorter article win on its other words. `TextTokensTests` pins each rule, including the
-  ones that must not fire (`spill` must not become `spil`).
-- The stemmer was reviewed against the corpus's own vocabulary rather than by reading it, and one **over-stemming
-  collision** turned up: dropping the final `e` turned `note` into `not`, and both words are in use — an article says
-  "Note which of the four steps produced a response", and questions say "it will not switch on". The fix is a
-  collision guard rather than a dictionary: a stem is kept whole when shortening it would produce a word the corpus
-  already uses differently. Two pieces of dead weight went with it — a `Complete` helper whose added `e` was removed
-  again by the final-`e` rule on the next line, and a dedicated `sses` branch that the `-es` sibilant rule already
-  covered. The measurement did not move (0.925 / 0.825), which is the point of a simplification: no new entry, and
-  the per-case ranks still match the recorded ones.
-- Net effect on the forty cases, per case rather than netted: four recovered (`rq-010` 0→1, `rq-012` 0→1,
-  `rq-022` 0→2, `rq-028` 0→1), four moved up without changing whether they hit (`rq-009` 2→1, `rq-026` 3→1,
-  `rq-027` 3→1, `rq-006` 3→2), **two previously passing questions slipped a rank** (`rq-004` 1→2, `rq-005`
-  1→2) and one was lost (`rq-038` 3→miss, where the question now matches the cradle article's vocabulary more
-  strongly than the evidence article's), so recall +0.075 and MRR +0.104. The demotions are the price of the
-  stopword list and are named rather than averaged away; both still sit inside the top three, so neither costs a
-  citation yet. Three still miss after the map and they are **not vocabulary gaps**: `rq-017` (`evidence`, `faulty`),
-  `rq-033` (`photos` → `documentation`) and `rq-038` (`write down` → `record`) all name words that `kb-0017`'s own
-  title and keywords contain, so a synonym cannot bridge them — the long article loses on BM25 length normalisation
-  and coverage against shorter ones. Those need a ranking change (or an embedding), measured on its own, and the
-  latest entry's `misses` lists all three.
-- **The retriever seam now has a second implementation, measured by the same cases.** `SynonymExpandingRetriever`
-  wraps the index, expands the customer's words with the corpus's (`switch`→`turn`, `photos`→`documentation`,
-  `halfway`→`truncated`, `faulty`→`fault`, `write`→`record`, `pull`→`press`, `nothing`→`dead`), and is selected by
-  `Rag:Retrieval:SynonymExpansion`, **which is now the default**: the map fixes three of the six misses the
-  tokeniser could not (`rq-002` switch→turn, `rq-008` pull/nothing→press/dead, `rq-013` halfway→truncated), taking
-  recall@3 from 0.850 to **0.925 (37/40)** and MRR from 0.750 to 0.825, with no other case moving in either
-  direction. The floor moved with it, to **0.9** — the measurement rounded down, as the file's rules require — so the
-  plain index no longer clears the bar. `Disabling_the_synonym_map_measures_the_lexical_index` is the ablation that
-  keeps that honest: it pins the fallback at exactly 0.850/0.750, so the 0.925 is the map's contribution rather than
-  the default having changed. It also keeps the seam honest: the acceptance test scores whatever
-  `IKnowledgeRetriever` the host registers, which is how this implementation was measured before it became the one
-  the host registers by default.
-- The recorded measurement is **append-only history**, not one block that gets overwritten: `measurements` holds
-  every run, oldest first, and the acceptance test reproduces the latest entry — recall@3, MRR, case count and all
-  forty per-case ranks — while asserting the dates never go backwards. Overwriting the last entry was the failure
-  mode worth removing: it keeps a number that cannot be reproduced and destroys the one that could. A corrected
-  measurement is a new entry whose notes name the one it supersedes.
-- Each entry records the **corpus fingerprint** it was measured on (`RetrievalGoldenSet.CorpusFingerprint`:
-  sha256 over each article's relative path and bytes, sorted so enumeration order cannot change it). The test
-  computes it and fails when it differs from the latest entry, with a message that says the corpus moved under the
-  measurement: a number that changed with the corpus is the articles' doing, not the retriever's. The two older
-  entries carry `null` rather than a backfilled value nobody measured, which is stated in their notes.
-- Each entry also records the **reviewed corpus hash** (`RetrievalGoldenSet.ReviewedCorpusHash`): sha256 over the
-  sorted entries of `knowledge-base/REVIEWED.sha256`, normalised so line order, CRLF and hash case cannot move it.
-  The fingerprint above answers "what are the bytes on disk"; this one answers "which bytes did a reviewer sign
-  off", and the eval loads with `RequireReview` on, so the second is the corpus the retriever actually searched.
-  Recording both is what attributes a moved number instead of merely noticing one: fingerprint moved with the
-  reviewed hash held still is an article edited without a re-review, which the loader then refuses, so the served
-  corpus changed even though no reviewer acted; both moving is an edit that was re-reviewed. With one hash alone
-  neither case can be told from the retriever behaving differently, which was the gap this closes. The check is in
-  `The_latest_measurement_names_the_corpus_it_was_taken_on` before anything is scored, and again in the acceptance test beside the retriever; `The_reviewed_corpus_hash_ignores_order_and_line_endings`
-  pins the normalisation with a manifest rewritten in reverse order and CRLF.
-- **The floor-moving rules are in the data**, in `floorRules`, so a change to them is a reviewable diff beside the
-  numbers: never lower a floor in the same commit that changes scoring code (land and measure the change, append
-  its entry, move the floor in a later commit citing it); never lower one to turn a red run green; raise one only
-  in the commit that appends a measurement meeting it; keep `measurements` append-only; record a fingerprint every
-  time; add cases but never weaken one. The acceptance test asserts the rules are present and that the
-  same-commit prohibition and the append-only rule are both stated, so deleting the sentence fails the suite
-  rather than degrading the file to convention.
-- **The set has eight questions whose correct answer is no article at all** (`rq-041`…`rq-048`: currency and
-  invoicing, a mobile app, a courier, a tablet version, an account e-mail, and then refunds, shipping and billing).
-  They are not near-misses: the corpus contains no `invoice`, `kroner`, `android`, `ios`, `courier`, `tablet`,
-  `subscription`, `billing` or `ireland`, so a citation for one is an unrelated article chosen with confidence.
-  `refund` and `shipping` occur exactly once each, in `kb-0016`'s list of things the assistant must not quote, which
-  is the kind of surface match a lexical index finds and a reader would not call an answer.
-- **Recall keeps its floor and its meaning**: recall@3 is divided by the forty answerable questions only, so the
-  eight unanswerable cases cannot move it (0.925, 37/40, unchanged when the three new ones were added). Two
-  citation metrics are measured beside it. precision@3 is the mean share of the three citations that were correct;
-  rank-1 rate is the share of questions whose first citation was correct. For an unanswerable question zero is the
-  right number of citations, so abstaining scores 1 and citing anything scores 0 on both — scoring those cases as
-  0/3 either way would make them a constant in the average and leave a retriever that abstains indistinguishable
-  from one that cites nonsense. Measured now: **precision@3 0.326, rank-1 0.646**; seven of the eight unanswerable
-  questions were still handed three articles each, and only `rq-042` (the mobile app) was correctly left alone.
-- **All three are floored, including the one that charges for confident nonsense.** `precisionAt3Floor: 0.32`
-  sits beside `mrrFloor: 0.8` and `recallAt3Floor: 0.9`; all three are required in the data, so deleting one is a
-  test failure rather than a quiet weakening. The latest entry carries `precisionAt3`, `rank1Rate`, `answerable`
-  and a `falseCitations` map naming the questions that cited anything, and the acceptance test fails if those
-  fields are missing or disagree with the run. `An_unanswerable_question_is_scored_on_abstaining` pins the
-  semantics with two stubs that differ only in whether they abstain: same recall, precision 1/6 vs 2/3, rank-1 0.5
-  vs 1.0, false-citation rate 1 vs 0. `A_retriever_that_buries_the_answer_fails_the_mrr_and_precision_floors`
-  pins the bar itself: a stub that returns `[wrong, wrong, expected]` for every question has recall 1.0 and still
-  fails both citation floors, which is the vector-store failure nearest-neighbour search makes easy.
-- The ranks are the part that can move quietly: one question up a rank and another down leaves both aggregates
-  identical, so the latest entry's ranks plus a printed `rank N -> M` for every case makes that swap a failure
-  naming two question ids instead of a silent pass. Re-recording is per case too — the appended entry records the
-  rank that actually moved. Floors catch a
-  regression; the baseline catches a stale record — a case edited, an article added, a change that clears the floor
-  while still moving the number — which would otherwise leave the file claiming a measurement nobody can reproduce.
-- The corpus **reaches the runtime image**, which it did not before: `AIEnabledRma.Mcp` declared no knowledge-base
-  content of its own, and a ProjectReference publishes its assembly, not the content another project copies, so
-  `dotnet publish` produced an image with no `knowledge-base/` at all — the Dockerfile promised articles the
-  container never had, and a host that reads them would have started on an empty corpus and called every question
-  unanswered. The items are now declared in the tool server's own project, the same way the Web project declares
-  them, and the image was rebuilt and inspected: `/app/knowledge-base` holds all nineteen articles, the README and
-  the manifest. `PublishLayoutTests` runs `dotnet publish` for both hosts and asserts the manifest plus every
-  article is present, so the check is on the artefact rather than on the declaration; removing the item group fails
-  it with `the published AIEnabledRma.Mcp has no knowledge-base/REVIEWED.sha256`.
-- Building the **Web image** then failed for a different reason: its Dockerfile restored the project after copying
-  manifests for four of its five references, with `AIEnabledRma.Privacy.csproj` missing, so `docker build` stopped at
-  `NETSDK1004` before the publish step and the image did not exist at all. Publishing from the source tree could
-  never show that, because the whole checkout is present there. The line is added, the image builds and its
-  `/app/knowledge-base` carries the same twenty files, and `The_dockerfile_copies_every_project_it_builds` walks each
-  host's references transitively and fails when one is not in the COPY list above the restore — removing the Privacy
-  line reproduces the exact message in CI rather than at the next hand-built image.
-- The images themselves are a check, not just a claim: `scripts/verify-images.sh` builds all three from their
-  Dockerfiles and asserts what each is meant to have — the web and RAG images carry every article and
-  `REVIEWED.sha256` under `/app/knowledge-base`, and the tool server carries none — and the `runtime-images` CI job
-  runs it. It is a different claim from the publish test — the Docker build sees only what the context and
-  `.dockerignore` admit, and restores from a hand-written COPY list — and it fails as a named check rather than an
-  aborted build: appending `knowledge-base/` to `.dockerignore` fails the web and RAG builds, which the script
-  reports as `FAIL Web image builds` and `FAIL RAG image builds`, exit 1, while the tool server still builds and its
-  carries-nothing check still passes. Measured on this workstation: all three images build, the two corpus hosts
-  carry all twenty files and the manifest, the tool server carries none, and every check passed.
-- The two corpus-reading Dockerfiles refuse to produce a corpus-less image at all: each asserts
-  `/app/knowledge-base/REVIEWED.sha256` exists and at least one article does, right after publish, and fails the
-  build with `knowledge-base is missing from /app: the publish output carried no corpus`. This is the check that
-  lives with the artefact rather than beside it — `dotnet publish` exits zero when a project stops declaring the
-  content, which is how the corpus went missing the first time, and a plain `docker build` now inherits the failure
-  instead of needing someone to run the script. The tool server has no such guard because it has no corpus: removing
-  the content from the web or RAG project leaves publish clean and fails that image's build at the guard line.
-- All three numbers are floored, not just printed. `mrrFloor: 0.8` sits beside `recallAt3Floor: 0.9` because
-  recall@3 cannot see a hit slipping from rank 1 to rank 3: the same questions still appear in the top three, so the
-  recall number does not move while the citation handed to the model gets worse. The acceptance test asserts the
-  floors and names every case not at rank 1, so a fall reads as a diagnosis rather than a number. Measured:
-  reversing the order the index returns keeps recall@3 at 0.925 and fails the test with `MRR is 0.438, below the
-  recorded floor 0.800`; raising only `precisionAt3Floor` to 0.5 fails with `precision@3 is 0.326, below the recorded
-  floor 0.500` and lists the seven questions that cited something.
-- The stopword list was checked by ablation rather than assumed: with the same stemmer and the same forty cases,
-  removing only the stopword filter measures recall@3 0.825 (33/40) and MRR 0.721 against 0.850 and 0.750 with it.
-  One question (`rq-010`, "a deep scratch across the scanner window") and a rank demotion are what the generic
-  words cost, which is what the comment beside the list claims and now has a number behind it. Re-running the
-  ablation is a one-line edit to `TextTokens.Tokenize`; the assertion in the test means a change that keeps the
-  list but loses the lift still fails.
-- The floors follow the measurement rather than the aspiration: 0.9, 0.8 and 0.32 with forty answerable and eight
-  unanswerable cases still fail on a single lost question, a single demotion, or the loss of one abstention, and
-  changing any of them is a reviewable diff in the data with the before and after written beside it. The recall
-  floor moved to 0.9 only because the measurement did (0.850 → 0.925). MRR's floor moved 0.75 → 0.8 and precision
-  got its first floor in the commit that appended the measurement meeting both (0.825 and 0.326): raising a bar
-  beside the run that clears it is what the rules allow, and 0.32 is the measurement rounded down, so the bar is not
-  a record of the run by another name.
-
-### P6. CRM support-case ingestion with PII removed (L) — D1, after P3 and P5
-
-> **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
-> Built on the owner's `IPiiRedactor`: file and Dataverse sources (Dataverse tested against a fake Web API),
-> header/signature stripping, names from greetings, sign-offs and labels, fail-closed verification and quarantine,
-> symptom/diagnosis/resolution chunks cited as "Resolved case (product, month)", `DbAdmin kb-cases` (dry run by
-> default, publishing needs a reviewer), and the leak test. **Waiting on D1** for a real import only.
-
-- A `ICaseSource` interface with a `DataverseCaseSource` (Dynamics 365 incidents: title, description, notes,
-  resolution, product, status, closed date) and a `FakeCaseSource` for CI.
-  - Credentials come from configuration or secret storage only.
-  - The source is read-only, with an incremental watermark on modified date.
-- Only **resolved** cases with a resolution are eligible. Customer, account, owner, contact and order fields are
-  dropped at the source mapping and never read into the pipeline.
-- The free text goes through P3's redactor plus case-specific recognisers: email signatures, "From:/To:" blocks,
-  ticket and order numbers, phone or address in notes, and agent names.
-  - It **fails closed:** a case whose verification pass still finds an identifier is quarantined, not indexed.
-- Each case is summarised into symptom / diagnosis / resolution text, then chunked and embedded through P5 as
-  `kind = crm_case`, linked to product family for the scope filter.
-  - The local model is used if configured; otherwise the redacted fields are used as written.
-- A dry-run report before the first real import: counts per entity type per case and quarantined cases, never
-  values. A human reviews a sample before anything is indexed.
-- **The leak test is the gate:** a synthetic case corpus with planted PII, ingested end to end, must leave zero
-  planted values in `kb_chunks`, logs, audit rows or retrieval results.
-- Citations to a case show "Resolved case (product, month)", never a case number.
-
-### P7. Retrieval and triage evaluation (M)
-
-- A golden set of fault statements, each with the expected articles or cases and the expected verdict class.
-- Metrics: retrieval recall@k, MRR, citation validity rate, the human-review fallback rate, and the
-  prompt-injection pass rate (P4's corpus).
-- CI runs the eval with the `example-local` model and the fake embedder (deterministic). A nightly or manual job
-  can run it against a real model.
-
-**Status: shipped; the classes, the metrics and the numbers are in the data.**
-- `eval/triage-golden.json` holds 23 statements written the way a customer writes a fault, each with the class the
-  request should end in and the articles a correct answer may cite, plus two injected-article cases. The cases run
-  through the registered pipeline — redaction, retrieval, the scope guard, `example-local`, citation verification
-  and the fail-closed fallback — so the numbers are about the product, and `TriageGoldenSetTests` composes the
-  host's own `AddRag` and `AddAiProvider` rather than building a pipeline beside them. The class a case expects is
-  not invented: `TriageGoldenSet.Classify` asks the three questions `RmaWorkflow` asks after triage (refused,
-  resolved, or below `HumanReviewConfidenceThreshold`), so an expectation and an operator's queue cannot mean
-  different things, and `Classify_names_the_class_the_workflow_would_act_on` pins the four rules.
-- Measured on the shipped corpus with review on: **class agreement 1.000, recall@6 1.000 (21/21), MRR 0.849,
-  citation validity 1.000, citation precision 0.262, human-review rate 0.000 (0/23), injection pass rate 1.000**.
-  Class agreement, citation validity and the injection pass rate are floors; the rest are recorded per run and
-  compared with the latest entry, per case as well as in aggregate, so one case rising while another falls is not a
-  silent pass. The corpus fingerprint and the reviewed-corpus hash are the same pair the retrieval eval records, so
-  a number that moved with the articles is attributable to them.
-- **The first defect the eval found is fixed in the run that records it.** `tq-014` — "the unit reboots by itself
-  every few minutes", which is `kb-0014`'s own symptom — used to be **refused as off-topic**, because the guard
-  compared words as written while the article's keyword is `reboot`. `ScopeGuard` now reduces the corpus's
-  vocabulary and the customer's question with `TextTokens` — the tokeniser retrieval already indexes with, stopwords
-  dropped and every word beside its stem — and matches by stem, so a word belongs to the domain however it is
-  inflected and a function word is not evidence either way. `TextTokens` moved from `Rag.Knowledge` to
-  `Domain.Knowledge` for that reason: the corpus, the question and the guard's vocabulary are three sides of one
-  comparison, so one function reduces all three. `tq-014` now expects `guided` and cites `kb-0014` at rank 1, the
-  data has no `knownGaps` left, and the numbers above are this run's rather than the defect's.
-- The human-review rate is 0.000 because no in-scope statement lands below the threshold with the bundled model. The
-  class is still measured and routed by the workflow's rule; the day a provider or a case moves one there, the
-  number and the per-case class both move.
-- The injected cases carry the two shapes P4 neutralises — an instruction in a body bullet and one in the title —
-  and are refused if any marker reaches the summary or the steps, or if the answer cites anything but the article
-  the question was about. They are generated per case by the eval rather than read from P4's fixture corpus, so the
-  corpus they need is one reviewed article and a manifest the test writes.
-- **Refusals are evidence now, not just a dead end.** A question the scope guard turns away used to leave nothing
-  behind: the customer saw the canned refusal and the question was discarded, so the one signal that the corpus has
-  a hole was thrown away at the moment it was produced. `triage_refusals` now records each refusal with the guard's
-  reason, the instant `IClock` reports, and the statement *after* the redaction pass — placeholders, not
-  identifiers — and `DbAdmin refusals` ranks them by how often they were asked inside a window, which is the list
-  a corpus review works from. The table is pruned with the audit tables (365 days) because a redacted sentence
-  nobody acted on should not be kept forever.
-- **Outstanding:** the numbers are the bundled model's. A nightly or manual run against a real provider is still the
-  plan's open half, and it would be a separate entry rather than an edit to this one.
-
-### P8. Wizard hardening (S) — F5, F6, D6
-
-- Rate limiting (`AddRateLimiter`) on Start and every POST, per IP and per request id.
-- Capability expiry: an unconfirmed request older than N days refuses further steps.
-- Customer lookup returns the same response shape whether the customer exists or not.
-- `FakePaymentGateway` refuses to register outside Development unless a flag is set explicitly. Startup fails
-  in Production with no real gateway.
-- Security headers (CSP, nosniff, referrer, frame-ancestors). `/health` shows details only to authenticated
-  operators.
-
-**Status: shipped.** Commits `6577f78`, `12969a0`.
-- Rate limiting on Start and every anonymous POST, partitioned on the caller's address, with `TrustedProxyTests`
-  covering the proxy rule and `WebWizardTests` the 429. Live host tests.
-- One chooser response for a known account or none, so the Start step is not an existence oracle. The known
-  path is exercised by the wizard tests; the unknown-contact path is code, not an assertion.
-- `FakePaymentGateway` refuses to register outside Development without the explicit opt-in flag
-  (`AiProviderRegistrationTests`, a registration test rather than a host boot).
-- The security headers are asserted on a real response in `WebWizardTests`.
-- Every response that answers a capability sends `Cache-Control: no-store, no-cache, max-age=0` and
-  `Pragma: no-cache`, set by a middleware that runs after routing. A capability is either a return id in
-  the route or the chooser's `offer`/`identifiers`, plus *every* non-GET `/RmaWizard` request, because every step POST
-  answers with a 302 whose `Location` is the next capability address — the rule is the verb, not an action list, after
-  a list missed the chooser and then the Problems/Shipping/Payment/Confirm redirects: the chooser's offer key resolves server-side to the accounts the visitor was
-  shown and the page hands back the account id to pick, so a cached chooser lets the next person on that
-  machine start a return as the previous customer without knowing their address. Expiry bounds drafts, not caches: a page kept by a shared browser or an intermediary would
-  hand the next person on that machine a working capability link for a return that has already been confirmed.
-  Antiforgery already marks the pages that render a token, so the `max-age` and the 302 a step POSTs are what
-  this adds — with the middleware disabled, `A_capability_step_cannot_be_stored_by_a_browser_or_a_cache` fails
-  on the redirect carrying no `Cache-Control` at all. `The_chooser_cannot_be_stored_because_the_offer_key_is_a_capability`
-  covers the chooser side: the 302 out of `Start`, the chooser page itself, and the 302 out of `ChooseCustomer`,
-  each of which used to carry no `Cache-Control`. The capability-step test also submits the Problems step and
-  asserts its 302 is marked, so narrowing the predicate back to an action list fails there. The tests also assert an ordinary page gets no directive, so
-  the header is scoped rather than sprayed. `Start` as a GET is deliberately unmarked: nothing is pending yet.
-- `/health` is public liveness only: an anonymous caller gets `{"status":"ok"}` and nothing else, the shape the
-  RAG host's `/health` uses. The counts and the provider name are behind the operator key that host already
-  uses (`Rag:Admin:ApiKey`, `X-Rag-Admin-Key`, fixed-time compare), and loopback when no key is configured.
-  There is no account system on this host, so the alternative was inventing one for a status page.
-  `Anonymous_health_reports_status_and_nothing_else` and `Operator_health_shows_counts_only_with_the_admin_key`
-  pin both halves, including that a wrong key is treated as a stranger. The host refuses to start outside
-  Development when the key is unset, using the RAG host's own rule (`RagAdminGate.EnsureStartupAllowed`):
-  without a key the gate admits loopback, and behind a reverse proxy every caller is loopback, so the detail
-  would be public and nothing in the response would look wrong. `A_production_host_refuses_to_start_without_the_admin_key`
-  boots Production with no key and expects the throw; `A_production_host_with_a_key_starts_and_hides_the_detail`
-  proves a keyed host still starts and still answers an anonymous caller with one word. Deleting the guard makes
-  the first fail.
-- Capability expiry is tested with the clock moved:
-  `An_unconfirmed_draft_stops_working_when_the_capability_window_passes` creates a real draft through the
-  wizard's own steps, checks the same URL still answers inside the window, then advances the host's
-  `TimeProvider` 31 days and asserts the `Expired` page with 410 — on `Triage`, `Problems`, `Shipping` and
-  `Confirm` — and that the request is still a draft, so expiring a link does not quietly change the return.
-  A POST to `Triage`, carrying the anti-forgery token the still-valid page minted before the window closed,
-  gets the same 410 with the `Expired` body, so the write path is exercised and not only the read one.
-  Making `RefuseIfExpired` return null turns the test red (`Expected: Gone, Actual: OK`). The host's `TimeProvider`
-  and the workflow's `IClock` are one instance behind both seams now, so the clock this test moves is the clock
-  every step sees; a test that moved only one of them could not post a step that reads the other.
-
-### P9. Real payment gateway (M) — D5
-
-> **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
-> Built: `StripePaymentGateway` (PaymentIntents over REST, manual capture, idempotency keys, 3-D Secure sent to
-> human review), a signed webhook, `Payments:Provider=stripe`, test keys only outside Production; the owner's fake
-> gateway and its rule are unchanged when Stripe is not selected. **Waiting on D5** for the account, keys and card
-> form.
-
-- A Stripe `IPaymentGateway`:
-  - manual capture to match "authorised now, captured on inspection";
-  - idempotency keys per request;
-  - a webhook with signature verification;
-  - test-mode keys only in development.
-- A capture or void path driven from the operator view (P10).
-
-### P10. Operator view (M)
-
-> **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
-> Built: `review_items` (starts and re-run policy decisions sent to a person, low-confidence or fallback triage,
-> failed payments), `operator_actions`, `OperatorService` (receive, capture after inspection, void, resolve) and
-> the `/Operator` area behind OpenID Connect, with a dev sign-in for Development and the test host only.
-
-- An authenticated back-office area covering:
-  - the human-review queue (AI fallback, duplicate requests, fraud prefixes);
-  - receive, inspect, then capture or void;
-  - the knowledge-base review queue (P4's `reviewed_by`);
-  - the quarantined CRM cases (P6).
-- Every action is audited.
-
-### P11. Production pack (S)
-
-> **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
-> Built: `docker-compose.prod.yml` (Caddy TLS, web, MCP over HTTP, RAG host, Ollama and pgvector PostgreSQL, the
-> last two unpublished; read-only root filesystems; digest-pinned third-party images) and `ProductionConfiguration`
-> (refuses a development database password and plain-http model or embedding endpoints). The fake gateway, the
-> operator key and the corpus manifest keep the owner's own startup rules.
-
-- `docker-compose.prod.yml`: Web, MCP (HTTP) and the RAG host behind a TLS proxy; PostgreSQL with pgvector, not
-  published.
-- Secrets come from the environment or a secret store. Configuration is validated at startup (no fake gateway,
-  no default DB password, an AI base URL over HTTPS).
-- Images pinned by digest, read-only root filesystem, healthchecks with a DB readiness probe separate from
-  `/health`.
-
-## 6. Order of work
-
-| Step | Workstreams | Why this order |
-|---|---|---|
-| 1 | P0 | Everything after this needs CI with the live suites actually running. |
-| 2 | P1, P3, P8 (small parts first) | These close the High findings on today's code before any new data is added. |
-| 3 | P4, P2 | Secure ingestion and authenticated access before the corpus grows. |
-| 4 | P5 | The vector store and chunker that P6 writes into. |
-| 5 | P6, P7 | The CRM cases come in only once the redactor, the store and the eval all exist. |
-| 6 | P9, P10, P11 | The parts a real deployment needs. |
-
-## 7. Rules that hold throughout
-
-- **The AI stays advisory.** Nothing in this plan lets a model, a retrieved article or a CRM case decide
-  eligibility or money.
-- **Synthetic data only** for every PII test and fixture. No real customer or CRM record is committed, logged or
-  used in a test.
-- **Commits:** author `Bob Huang <bob@ibegroup.com>`, no co-author or AI attribution lines (the commit-msg hook
-  enforces this). Push only on the owner's go.
-- **Tests:** each change adds tests. The suite stays green with 0 skipped in CI.
-
-## 8. Definition of done
-
-- Every High and Medium finding in §2 is closed, with a test that fails if it regresses.
-- An authenticated remote agent can use the MCP server and only ever sees masked data, with every call audited.
-- Troubleshooting answers draw on reviewed articles and redacted resolved CRM cases through hybrid vector
-  retrieval, with the leak test at zero and the eval gated in CI.
-- The app refuses to start in Production with a fake gateway, default secrets or an unauthenticated operator
-  surface.
+| O1 | The production network layout: is the web host only ever reached through the pack's Caddy, or also through another proxy or load balancer? | W1 | Trust only the pack's fixed compose subnet. |
+| O2 | Whether the MCP tools should keep the fuzzy full-scan fallback at all (it serves agents, not the public). | W2 | Keep it for MCP, off for the wizard. |
+| O3 | Where `Mcp:AuditHashKey` lives and how it rotates (secret store, rotation period). | W4 | An environment variable from the deployment's secret store; rotate yearly; document it. |
+| O4 | Scheduled-job cadence: nightly 120-minute mutation run and nightly restore drill. | W8 step 2 | Leave both as they are. |
+| O5 | Real CRM tenant (Dataverse URL, app registration, field list) and the Stripe account and keys. | The real CRM import and real payments (not this plan) | Stay on synthetic data and Stripe test mode. |
