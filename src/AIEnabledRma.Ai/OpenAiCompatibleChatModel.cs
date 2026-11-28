@@ -95,11 +95,12 @@ public sealed class OpenAiCompatibleChatModel(
 
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            // The status and the size only. Providers echo the request in their error bodies, and
+            // the request holds the customer's (redacted) fault text and the article snippets.
             logger.LogWarning(
-                "AI provider returned {StatusCode}. Body (truncated): {Body}",
+                "AI provider returned {StatusCode} with a {Length}-byte body.",
                 (int)response.StatusCode,
-                Truncate(body, 500));
+                response.Content.Headers.ContentLength ?? -1);
 
             // Thrown rather than returned, so TriagePipeline's catch produces the
             // fail-closed fallback rather than an unverified verdict.
@@ -131,9 +132,6 @@ public sealed class OpenAiCompatibleChatModel(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
     };
-
-    private static string Truncate(string value, int max) =>
-        value.Length <= max ? value : string.Concat(value.AsSpan(0, max), "…");
 }
 
 public sealed class OpenAiCompatibleOptions

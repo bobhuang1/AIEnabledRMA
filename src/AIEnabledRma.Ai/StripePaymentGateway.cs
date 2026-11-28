@@ -92,7 +92,9 @@ public sealed class StripePaymentGateway(
             return Result<PaymentReceipt>.Failure("stripe_error", error);
         }
 
-        var intent = body!.RootElement;
+        // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
+        using var owned = body!;
+        var intent = owned.RootElement;
         var id = intent.GetProperty("id").GetString()!;
         var status = intent.GetProperty("status").GetString();
 
@@ -121,7 +123,9 @@ public sealed class StripePaymentGateway(
             return Result<PaymentReceipt>.Failure("stripe_error", error);
         }
 
-        var intent = body!.RootElement;
+        // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
+        using var owned = body!;
+        var intent = owned.RootElement;
         var currency = intent.GetProperty("currency").GetString()!.ToUpperInvariant();
         var amount = FromMinorUnits(intent.GetProperty("amount_received").GetInt64(), currency);
 
@@ -150,7 +154,9 @@ public sealed class StripePaymentGateway(
             return Result<PaymentReceipt>.Failure("stripe_error", error);
         }
 
-        var intent = body!.RootElement;
+        // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
+        using var owned = body!;
+        var intent = owned.RootElement;
         var currency = intent.GetProperty("currency").GetString()!.ToUpperInvariant();
 
         return Result<PaymentReceipt>.Success(new PaymentReceipt
@@ -362,6 +368,7 @@ public static class PaymentGatewayServiceCollectionExtensions
         {
             client.BaseAddress = new Uri(stripe.BaseUrl);
             client.Timeout = TimeSpan.FromSeconds(30);
+            client.MaxResponseContentBufferSize = OutboundLimits.PaymentResponseBytes;
         });
         return services;
     }

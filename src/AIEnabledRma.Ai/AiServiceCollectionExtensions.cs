@@ -70,6 +70,10 @@ public static class AiServiceCollectionExtensions
                 {
                     var options = sp.GetRequiredService<IOptions<OpenAiCompatibleOptions>>().Value;
                     http.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+
+                    // A verdict is a few kilobytes; a provider answering with megabytes is broken
+                    // or hostile, and buffering it is how it would exhaust memory (plan S10).
+                    http.MaxResponseContentBufferSize = OutboundLimits.ChatResponseBytes;
                 });
                 break;
 

@@ -239,10 +239,15 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
         TimeProvider time,
         ILogger<StripeOptions> log) =>
     {
-        using var reader = new StreamReader(context.Request.Body);
-        var payload = await reader.ReadToEndAsync(context.RequestAborted);
-        if (payload.Length > 512 * 1024
-            || !StripeWebhookSignature.IsValid(
+        // Bounded before it is read: the endpoint is anonymous, and reading first and measuring
+        // after let any client make this host buffer whatever Kestrel's 30 MB limit allowed.
+        var payload = await ReadBoundedAsync(context, StripeWebhookMaxBytes);
+        if (payload is null)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
+        if (!StripeWebhookSignature.IsValid(
                 payload,
                 context.Request.Headers["Stripe-Signature"],
                 stripe.Value.WebhookSecret!,
@@ -448,6 +453,25 @@ static async Task<SweepHealthDetails> ReconciliationHealthAsync(
 // accounts the visitor was shown, and the chooser hands back the account id to pick — so a cached
 // chooser lets the next person on that machine start a return as the previous customer without ever
 // knowing their address.
+static async Task<string?> ReadBoundedAsync(HttpContext context, int maxBytes)
+{
+    if (context.Request.ContentLength > maxBytes)
+    {
+        return null;
+    }
+
+    var buffer = new byte[maxBytes + 1];
+    var total = 0;
+    int read;
+    while (total <= maxBytes
+           && (read = await context.Request.Body.ReadAsync(buffer.AsMemory(total, buffer.Length - total), context.RequestAborted)) > 0)
+    {
+        total += read;
+    }
+
+    return total > maxBytes ? null : System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+}
+
 static bool AnswersWithACapability(HttpContext context)
 {
     if (!context.Request.Path.StartsWithSegments("/RmaWizard", StringComparison.OrdinalIgnoreCase))
@@ -479,6 +503,9 @@ app.Run();
 /// <summary>Exposed so the test project can boot the host with WebApplicationFactory.</summary>
 public partial class Program
 {
+    /// <summary>The largest Stripe webhook delivery this host reads (Stripe's events are a few KB).</summary>
+    internal const int StripeWebhookMaxBytes = 512 * 1024;
+
     protected Program() { }
 }
 

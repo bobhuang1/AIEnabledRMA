@@ -241,6 +241,9 @@ public static class EmbeddingServiceCollectionExtensions
             var o = sp.GetRequiredService<IOptions<EmbeddingOptions>>().Value;
             client.BaseAddress = new Uri(o.EffectiveBaseUrl.TrimEnd('/') + "/");
             client.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
+
+            // A batch of vectors is large but bounded; nothing legitimate is bigger than this.
+            client.MaxResponseContentBufferSize = OutboundLimits.EmbeddingResponseBytes;
         }
 
         switch (settings.NormalisedProvider)
