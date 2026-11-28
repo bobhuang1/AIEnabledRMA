@@ -398,6 +398,20 @@ Bound from `Mcp:Http`; environment variables use `__` as the separator.
 The JWT checks read `scope` or `scp` for the scope claim and accept `client_id` or `azp` for the
 client, because issuers differ in which they mint.
 
+### Audit argument fingerprints
+
+Each `mcp_tool_calls` row stores the arguments as short fingerprints, so repeated probing with one
+value is visible without storing the value. The fingerprint is HMAC-SHA256 keyed with
+`Mcp:AuditHashKey` (env `Mcp__AuditHashKey`, base64, at least 32 bytes; the production pack reads
+`MCP_AUDIT_HASH_KEY`). An unkeyed hash would not hide a phone number: there are few enough of them to
+hash every one and read the lookups back from the table.
+
+- Production refuses to start without the key, on both transports. Development and the tests use a
+  built-in key that is public in the source.
+- Generate one with `openssl rand -base64 32` and keep it out of the database and its backups.
+- Rotating it starts a new epoch: rows written under the old key compare only with each other. Rotate
+  when the key may have leaked, and expect probing patterns to restart from the rotation.
+
 ## What this does not cover
 
 - **The metadata names the issuer as the host reached it.** `authorization_servers` is

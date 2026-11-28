@@ -254,6 +254,10 @@ public sealed class ProductionConfigurationTests
     public void The_tool_server_does_not_require_a_model_provider_in_production()
     {
         var builder = ToolServerBuilder("Production", SafeConnection);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [AIEnabledRma.Mcp.AuditArgumentHasher.ConfigurationKey] = Convert.ToBase64String(new byte[32]),
+        });
 
         builder.Services.AddRmaMcpServices(builder.Configuration, builder.Environment);
 

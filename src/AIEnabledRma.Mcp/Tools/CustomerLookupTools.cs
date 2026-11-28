@@ -274,18 +274,15 @@ public sealed class CustomerLookupTools(
             return RefusedReturns(customerId, budgetDecision.Refusal!);
         }
 
-        var all = await rmas.GetForCustomerAsync(customerId, cancellationToken);
-
-        var page = all
-            .OrderByDescending(r => r.CreatedAtUtc)
-            .Take(Math.Clamp(take, 1, 50))
-            .ToList();
+        // Projected and paged in SQL: the listing needs numbers and statuses, not every return's
+        // lines, devices and warranties (plan E2).
+        var (page, total) = await rmas.SummariesForCustomerAsync(customerId, Math.Clamp(take, 1, 50), cancellationToken);
 
         return new CustomerReturnsResponse
         {
             CustomerId = customerId,
             Count = page.Count,
-            TotalCount = all.Count,
+            TotalCount = total,
             Returns = page.Select(r => new CustomerReturnSummary
             {
                 Id = r.Id,
@@ -293,7 +290,7 @@ public sealed class CustomerLookupTools(
                 Status = r.Status.ToString(),
                 Kind = r.Kind.ToString(),
                 CreatedAtUtc = r.CreatedAtUtc,
-                LineCount = r.Lines.Count,
+                LineCount = r.LineCount,
             }).ToList(),
         };
     }

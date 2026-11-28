@@ -30,6 +30,23 @@ public sealed class RmaRepository(RmaDbContext db) : IRmaRepository
     /// Untracked on purpose: reconciliation reports on the row and files its own review item, so a
     /// tracked aggregate would invite a status write from a run that is only supposed to look.
     /// </summary>
+    public async Task<(IReadOnlyList<RmaRequestSummary> Page, int Total)> SummariesForCustomerAsync(
+        Guid customerId,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        var mine = _db.RmaRequests.AsNoTracking().Where(r => r.CustomerId == customerId);
+
+        var page = await mine
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .ThenBy(r => r.Id)
+            .Take(take)
+            .Select(r => new RmaRequestSummary(r.Id, r.RmaNumber, r.Status, r.Kind, r.CreatedAtUtc, r.Lines.Count))
+            .ToListAsync(cancellationToken);
+
+        return (page, await mine.CountAsync(cancellationToken));
+    }
+
     public async Task<IReadOnlyList<RmaRequest>> StalePaymentAuthorisationsAsync(
         DateTimeOffset unchangedSince,
         int take,

@@ -5,6 +5,7 @@ using System.Text.Json;
 using AIEnabledRma.Domain.Abstractions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
@@ -31,6 +32,7 @@ public sealed class ToolCallGuard(
     CallBudget budget,
     TimeProvider clock,
     ICallerIdentity caller,
+    AuditArgumentHasher hasher,
     ILogger<ToolCallGuard> logger)
 {
     /// <summary>A stdio session has no identity provider and is recorded as one local caller.</summary>
@@ -112,7 +114,7 @@ public sealed class ToolCallGuard(
                 ? []
                 : arguments
                     .OrderBy(a => a.Key, StringComparer.Ordinal)
-                    .Select(a => $"{a.Key}:{Hash(a.Value.GetRawText())}")
+                    .Select(a => $"{a.Key}:{hasher.Hash(a.Value.GetRawText())}")
                     .ToList(),
             Reason = reason,
             ResultCount = resultCount,
@@ -181,8 +183,6 @@ public sealed class ToolCallGuard(
     /// Argument name and a truncated hash, never the value: an audit trail that keeps the
     /// arguments becomes a second copy of the customer data it exists to protect.
     /// </summary>
-    private static string Hash(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16].ToLowerInvariant();
 
     /// <summary>
     /// The one argument value a row keeps as written, because it is the row's own subject: why a
@@ -236,6 +236,10 @@ public static class ToolCallGuardRegistration
             sp.GetRequiredService<IHttpContextAccessor>(),
             supportScope));
         services.AddSingleton<ToolCallGuard>();
+
+        // The host registers the configured key first (AddRmaMcpServer); this default only serves
+        // a container built without it, such as a unit test.
+        services.TryAddSingleton(new AuditArgumentHasher(AuditArgumentHasher.DevelopmentKey));
 
         // Configured through the options pipeline rather than a filter instance, so the guard
         // is resolved from the container and shares the session's single CallBudget.

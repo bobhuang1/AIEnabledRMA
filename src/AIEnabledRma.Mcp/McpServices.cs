@@ -46,6 +46,12 @@ public static class McpServices
             ProductionConfiguration.EnsureSafe(configuration, checkAiProvider: false);
         }
 
+        // Keyed audit fingerprints (plan S4). Resolved now so Production without a key refuses to
+        // start while the host is being composed, on both transports.
+        services.AddSingleton(AuditArgumentHasher.FromConfiguration(
+            configuration[AuditArgumentHasher.ConfigurationKey],
+            environment));
+
         services.AddRmaDbContext(configuration);
         services.AddRmaData(configuration);
 

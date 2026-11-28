@@ -217,6 +217,26 @@ public interface IRmaRepository
 
     Task<IReadOnlyList<RmaRequest>> GetForCustomerAsync(Guid customerId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The newest <paramref name="take"/> returns of a customer as summaries, and how many there are
+    /// in all. A read-only listing must not load every return's whole aggregate to show a page of
+    /// numbers (plan E2); the database repository projects and pages in SQL. The default exists so
+    /// a store without its own implementation still answers.
+    /// </summary>
+    async Task<(IReadOnlyList<RmaRequestSummary> Page, int Total)> SummariesForCustomerAsync(
+        Guid customerId,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        var all = await GetForCustomerAsync(customerId, cancellationToken);
+        return (all
+                .OrderByDescending(r => r.CreatedAtUtc)
+                .Take(take)
+                .Select(r => new RmaRequestSummary(r.Id, r.RmaNumber, r.Status, r.Kind, r.CreatedAtUtc, r.Lines.Count))
+                .ToList(),
+            all.Count);
+    }
+
     Task<IReadOnlyList<RmaRequest>> GetOpenForDeviceAsync(Guid deviceId, CancellationToken cancellationToken);
 
     /// <summary>Allocates the next human-facing reference. Implementations must be retry-safe.</summary>
@@ -275,3 +295,12 @@ public interface IEligibilityService
 {
     RmaEligibilityDecision Evaluate(RmaPolicyRequest request);
 }
+
+/// <summary>One return in a listing: no lines, devices or customer, only what a list shows.</summary>
+public sealed record RmaRequestSummary(
+    Guid Id,
+    string RmaNumber,
+    RmaRequestStatus Status,
+    RmaRequestKind Kind,
+    DateTimeOffset CreatedAtUtc,
+    int LineCount);

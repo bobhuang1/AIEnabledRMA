@@ -144,6 +144,9 @@ services:
       Mcp__Http__Audience: aienabledrma-mcp
       Mcp__Http__RequiredScope: rma:read
       Mcp__Http__AllowedClientIds__0: ${MCP_CLIENT_ID:?set MCP_CLIENT_ID}
+      # Keys the audit trail's argument fingerprints (base64, 32+ bytes). Without it the table alone
+      # is enough to recover a phone number an agent looked up; Production refuses to start.
+      Mcp__AuditHashKey: ${MCP_AUDIT_HASH_KEY:?set MCP_AUDIT_HASH_KEY}
     depends_on:
       postgres:
         condition: service_healthy
