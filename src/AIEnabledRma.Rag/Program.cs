@@ -3,6 +3,18 @@ using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Knowledge;
 
+// The container readiness probe, answered before the builder exists: a probe must not open the
+// database, read the corpus or bind a port to report that the host is ready. The image has no shell
+// for the shared bash probe the other services use, so this host asks itself the same question with
+// its own runtime - HealthProbe.cs says why that is better than shipping a busybox to ask it.
+if (args is ["--health-check"])
+{
+    // Set through ExitCode rather than `return n`: a top-level `return 0` here would oblige every
+    // other path in this file, up to the host's own blocking Run, to return an int as well.
+    Environment.ExitCode = await HealthProbe.RunAsync();
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // The same rule the web and tool-server hosts apply, from the same place: a Production deployment

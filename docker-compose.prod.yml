@@ -156,7 +156,19 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Rag__Admin__ApiKey: ${RAG_ADMIN_KEY:?set RAG_ADMIN_KEY}
-    healthcheck: *http-readiness
+    # The one service that cannot use the anchor. Its image is chiseled — no shell — so the shared
+    # bash probe never started there: every exec failed with `exec: "bash": executable file not
+    # found`, and the container read `unhealthy` for eleven hours while /health answered 200 in
+    # milliseconds. This host asks itself instead, with the runtime already in its image: the probe
+    # is the host's own binary with `--health-check`, which sends the GET and returns 200 as exit 0
+    # and anything else - refusal, timeout, 503 - as 1. The timings are the anchor's, so all three
+    # application services are still probed alike.
+    healthcheck:
+      test: ["CMD", "dotnet", "AIEnabledRma.Rag.dll", "--health-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   # Payments reconciliation, one-shot. A lost webhook is the quiet failure this exists for: the
   # provider holds the money and the return still says authorised, and nothing records that anybody

@@ -11,10 +11,17 @@ namespace AIEnabledRma.Tests;
 /// mcp and rag — a host still loading its corpus, or one that started and immediately failed to
 /// bind, was indistinguishable from a serving one to anything that reads compose.
 ///
-/// The probe is asserted at the level of what it does rather than how compose spells it: the same
-/// anchor on all three services, an HTTP 200 from <c>/health</c>, and no dependency on a package
-/// these images do not carry. curl is not in the Debian ASP.NET image, and installing it into three
-/// production images to answer one question is a cost this repository already declined once.
+/// The probe is asserted at the level of what it does rather than how compose spells it: an HTTP 200
+/// from <c>/health</c>, and no dependency on a package these images do not carry. curl is not in the
+/// Debian ASP.NET image, and installing it into three production images to answer one question is a
+/// cost this repository already declined once.
+///
+/// Two of the three can share one anchor because they run on the Debian base, where bash's
+/// <c>/dev/tcp</c> exists. The RAG host cannot: its image is chiseled, with no shell at all, so the
+/// anchor was a command that never started — the container read <c>unhealthy</c> for eleven hours
+/// while <c>/health</c> answered in half a millisecond, and nothing waited on the status, which is
+/// why it lasted. That test used to assert the anchor on all three, which was asserting a config
+/// that could not work; it now asserts what each image can actually run.
 /// </remarks>
 public sealed class ProductionPackReadinessTests
 {
@@ -23,12 +30,52 @@ public sealed class ProductionPackReadinessTests
     [Theory]
     [InlineData("web")]
     [InlineData("mcp")]
-    [InlineData("rag")]
-    public void Every_application_service_has_the_readiness_probe(string service)
+    public void Every_service_that_can_run_a_shell_uses_the_shared_probe(string service)
     {
         var block = ServiceBlock(RepositoryFile(Pack), service);
 
         Assert.Contains("healthcheck: *http-readiness", block, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The RAG host asks itself, with the runtime already in its image.
+    /// </summary>
+    /// <remarks>
+    /// Its anchor could only ever have been a declaration: the base is chiseled, so <c>bash</c> is not
+    /// in it and every check failed with <c>exec: "bash": executable file not found</c>. The fix has
+    /// to answer the same question without a shell, and this pins that it does - the host's own
+    /// binary with <c>--health-check</c>, not a bash, a curl or a busybox put back into the image to
+    /// ask it, which is the trade the chiseled base exists to avoid.
+    /// </remarks>
+    [Fact]
+    public void The_chiseled_host_asks_itself_with_its_own_runtime()
+    {
+        var block = ServiceBlock(RepositoryFile(Pack), "rag");
+
+        // The test list alone, not the block: the comment above it explains why bash is absent by
+        // quoting the error bash produced, and a search of the whole block would find that prose.
+        var probe = block
+            .Split('\n')
+            .Select(line => line.Trim())
+            .FirstOrDefault(line => line.StartsWith("test:", StringComparison.Ordinal));
+
+        Assert.False(string.IsNullOrEmpty(probe), "the rag service declares no healthcheck test");
+        Assert.Contains("healthcheck:", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("*http-readiness", block, StringComparison.Ordinal);
+        Assert.Contains("--health-check", probe, StringComparison.Ordinal);
+        Assert.Contains("dotnet", probe, StringComparison.Ordinal);
+        Assert.Contains("AIEnabledRma.Rag.dll", probe, StringComparison.Ordinal);
+
+        // Nothing the image does not have: no shell, and no downloader installed to answer one
+        // question. The same assertion the anchor gets, for the same reason.
+        Assert.DoesNotContain("bash", probe, StringComparison.Ordinal);
+        Assert.DoesNotContain("curl", probe, StringComparison.Ordinal);
+        Assert.DoesNotContain("wget", probe, StringComparison.Ordinal);
+
+        // The anchor's timings, so all three services are still probed alike.
+        Assert.Contains("interval:", block, StringComparison.Ordinal);
+        Assert.Contains("retries:", block, StringComparison.Ordinal);
+        Assert.Contains("start_period:", block, StringComparison.Ordinal);
     }
 
     [Fact]

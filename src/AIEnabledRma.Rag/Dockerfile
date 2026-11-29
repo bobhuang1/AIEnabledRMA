@@ -39,6 +39,8 @@ COPY --from=build /app ./
 ARG GIT_REVISION=unknown
 LABEL org.opencontainers.image.revision=$GIT_REVISION
 
+# The readiness probe is the image's own runtime — `dotnet AIEnabledRma.Rag.dll --health-check` —
+# rather than a shell, so nothing above is added back to answer it. See HealthProbe.cs.
 USER $APP_UID
 EXPOSE 8080
 ENV ASPNETCORE_HTTP_PORTS=8080
