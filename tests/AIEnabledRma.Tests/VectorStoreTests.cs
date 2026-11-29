@@ -173,6 +173,75 @@ public sealed class VectorStoreLiveTests : IAsyncLifetime
         Assert.Equal(1, await ScalarAsync("SELECT count(DISTINCT generation) FROM kb_documents"));
     }
 
+    /// <summary>
+    /// Plan E4: ingesting the shipped corpus costs a fixed number of statements plus one per
+    /// embedding batch, not one per document and chunk. Counted from Npgsql's own command log, so
+    /// a batch counts once and a command inside it is not counted again.
+    /// </summary>
+    [Fact]
+    public async Task Ingest_issues_a_statement_per_batch_not_per_chunk()
+    {
+        var log = new CommandLog();
+        var builder = new NpgsqlDataSourceBuilder(_db.ConnectionString);
+        builder.UseLoggerFactory(LoggerFactory.Create(b => b.AddProvider(log).SetMinimumLevel(LogLevel.Debug)));
+        await using var counted = builder.Build();
+
+        var store = new PgVectorKnowledgeStore(counted, new HashingEmbeddingModel());
+        await store.EnsureSchemaAsync(rebuild: false, Ct);
+        var documents = ArticleDocuments.From(ShippedArticles());
+
+        log.Reset();
+        var report = await store.IngestAsync(KbKinds.Article, documents, Ct);
+
+        Assert.True(report.Activated);
+        Assert.True(report.Chunks > documents.Count, "the shipped corpus should have more chunks than documents");
+
+        var batches = (report.Chunks + 31) / 32;
+
+        // Model check, active-generation read, next generation, the document batch, the chunk insert,
+        // reuse, the missing-chunk read, then one update per embedding batch, then the activation
+        // transaction (meta upsert and prune) and the BEGIN/COMMITs around them. A generous ceiling
+        // on the fixed part, so the assertion is about the shape and not an exact count.
+        Assert.True(
+            log.Count <= 20 + batches,
+            $"ingesting {documents.Count} documents and {report.Chunks} chunks ran {log.Count} commands");
+        Assert.True(log.Count > 0, "the Npgsql command log recorded nothing, so the count proves nothing");
+        Assert.True(log.Count < report.Chunks, $"{log.Count} commands for {report.Chunks} chunks");
+    }
+
+    private sealed class CommandLog : ILoggerProvider
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void Reset() => Interlocked.Exchange(ref _count, 0);
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Logger(CommandLog owner, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => category.StartsWith("Npgsql.Command", StringComparison.Ordinal);
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                var message = formatter(state, exception);
+                if (category.StartsWith("Npgsql.Command", StringComparison.Ordinal)
+                    && message.Contains("execution completed", StringComparison.OrdinalIgnoreCase))
+                {
+                    Interlocked.Increment(ref owner._count);
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task A_failed_embedding_keeps_the_previous_generation_and_is_retried()
     {

@@ -219,53 +219,66 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
             generation = Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
         }
 
-        // Rows for the new generation, inactive until every chunk has a vector.
+        // Rows for the new generation, inactive until every chunk has a vector. Written in two round
+        // trips whatever the corpus size (plan E4): the documents as one batch, because each carries
+        // its own scope array, and every chunk in one INSERT over unnest.
         var pending = new List<(Guid Id, string Hash, string IndexText)>();
+        var chunkRows = new List<(Guid Id, Guid Document, int Ordinal, string Path, string Text, int Tokens, string Hash)>();
         await using (var tx = await connection.BeginTransactionAsync(cancellationToken))
         {
-            foreach (var document in documents)
+            await using (var batch = new NpgsqlBatch(connection, tx))
             {
-                var documentId = Guid.NewGuid();
-                await using (var insert = new NpgsqlCommand("""
-                    INSERT INTO kb_documents (id, generation, source_id, kind, title, category, product_scope,
-                        reviewed_by, reviewed_at, content_hash, policy_version, citation_label)
-                    VALUES (@id, @generation, @source, @kind, @title, @category, @scope, @reviewedBy, @reviewedAt,
-                        @hash, @policy, @label)
-                    """, connection, tx))
+                foreach (var document in documents)
                 {
-                    insert.Parameters.AddWithValue("id", documentId);
-                    insert.Parameters.AddWithValue("generation", generation);
-                    insert.Parameters.AddWithValue("source", document.SourceId);
-                    insert.Parameters.AddWithValue("kind", kind);
-                    insert.Parameters.AddWithValue("title", document.Title);
-                    insert.Parameters.AddWithValue("category", document.Category);
-                    insert.Parameters.AddWithValue("scope", document.ProductScope.Select(NormaliseScope).ToArray());
-                    insert.Parameters.AddWithValue("reviewedBy", (object?)document.ReviewedBy ?? DBNull.Value);
-                    insert.Parameters.AddWithValue("reviewedAt", NpgsqlDbType.Date, (object?)document.ReviewedAt ?? DBNull.Value);
-                    insert.Parameters.AddWithValue("hash", document.ContentHash);
-                    insert.Parameters.AddWithValue("policy", (object?)document.PolicyVersion ?? DBNull.Value);
-                    insert.Parameters.AddWithValue("label", (object?)document.CitationLabel ?? DBNull.Value);
-                    await insert.ExecuteNonQueryAsync(cancellationToken);
+                    var documentId = Guid.NewGuid();
+                    var insert = new NpgsqlBatchCommand("""
+                        INSERT INTO kb_documents (id, generation, source_id, kind, title, category, product_scope,
+                            reviewed_by, reviewed_at, content_hash, policy_version, citation_label)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                        """);
+                    insert.Parameters.Add(new NpgsqlParameter { Value = documentId });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = generation });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = document.SourceId });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = kind });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = document.Title });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = document.Category });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = document.ProductScope.Select(NormaliseScope).ToArray() });
+                    insert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)document.ReviewedBy ?? DBNull.Value });
+                    insert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Date, Value = (object?)document.ReviewedAt ?? DBNull.Value });
+                    insert.Parameters.Add(new NpgsqlParameter { Value = document.ContentHash });
+                    insert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)document.PolicyVersion ?? DBNull.Value });
+                    insert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)document.CitationLabel ?? DBNull.Value });
+                    batch.BatchCommands.Add(insert);
+
+                    foreach (var chunk in document.Chunks)
+                    {
+                        var chunkId = Guid.NewGuid();
+                        var hash = ChunkHash(chunk.IndexText, embedder.Name);
+                        chunkRows.Add((chunkId, documentId, chunk.Ordinal, chunk.HeadingPath, chunk.Text, chunk.TokenCount, hash));
+                        pending.Add((chunkId, hash, chunk.IndexText));
+                    }
                 }
 
-                foreach (var chunk in document.Chunks)
+                if (batch.BatchCommands.Count > 0)
                 {
-                    var chunkId = Guid.NewGuid();
-                    var hash = ChunkHash(chunk.IndexText, embedder.Name);
-                    await using var insert = new NpgsqlCommand("""
-                        INSERT INTO kb_chunks (id, document_id, ordinal, heading_path, text, token_count, chunk_hash)
-                        VALUES (@id, @document, @ordinal, @path, @text, @tokens, @hash)
-                        """, connection, tx);
-                    insert.Parameters.AddWithValue("id", chunkId);
-                    insert.Parameters.AddWithValue("document", documentId);
-                    insert.Parameters.AddWithValue("ordinal", chunk.Ordinal);
-                    insert.Parameters.AddWithValue("path", chunk.HeadingPath);
-                    insert.Parameters.AddWithValue("text", chunk.Text);
-                    insert.Parameters.AddWithValue("tokens", chunk.TokenCount);
-                    insert.Parameters.AddWithValue("hash", hash);
-                    await insert.ExecuteNonQueryAsync(cancellationToken);
-                    pending.Add((chunkId, hash, chunk.IndexText));
+                    await batch.ExecuteNonQueryAsync(cancellationToken);
                 }
+            }
+
+            if (chunkRows.Count > 0)
+            {
+                await using var insert = new NpgsqlCommand("""
+                    INSERT INTO kb_chunks (id, document_id, ordinal, heading_path, text, token_count, chunk_hash)
+                    SELECT * FROM unnest(@ids, @documents, @ordinals, @paths, @texts, @tokens, @hashes)
+                    """, connection, tx);
+                insert.Parameters.AddWithValue("ids", chunkRows.Select(c => c.Id).ToArray());
+                insert.Parameters.AddWithValue("documents", chunkRows.Select(c => c.Document).ToArray());
+                insert.Parameters.AddWithValue("ordinals", chunkRows.Select(c => c.Ordinal).ToArray());
+                insert.Parameters.AddWithValue("paths", chunkRows.Select(c => c.Path).ToArray());
+                insert.Parameters.AddWithValue("texts", chunkRows.Select(c => c.Text).ToArray());
+                insert.Parameters.AddWithValue("tokens", chunkRows.Select(c => c.Tokens).ToArray());
+                insert.Parameters.AddWithValue("hashes", chunkRows.Select(c => c.Hash).ToArray());
+                await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
             await tx.CommitAsync(cancellationToken);
@@ -318,17 +331,22 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
                 vectors = null;
             }
 
-            for (var i = 0; i < batch.Length; i++)
+            // One statement per embedding batch, not one per chunk (plan E4).
+            await using (var update = new NpgsqlCommand(
+                vectors is null
+                    ? "UPDATE kb_chunks SET embedding_status = 'failed' WHERE id = ANY(@ids)"
+                    : """
+                      UPDATE kb_chunks AS c
+                      SET embedding = v.vector::vector, embedding_status = 'ok', embedding_model = @model
+                      FROM unnest(@ids, @vectors) AS v(id, vector)
+                      WHERE c.id = v.id
+                      """,
+                connection))
             {
-                await using var update = new NpgsqlCommand(
-                    vectors is null
-                        ? "UPDATE kb_chunks SET embedding_status = 'failed' WHERE id = @id"
-                        : "UPDATE kb_chunks SET embedding = @vector::vector, embedding_status = 'ok', embedding_model = @model WHERE id = @id",
-                    connection);
-                update.Parameters.AddWithValue("id", batch[i].Id);
+                update.Parameters.AddWithValue("ids", batch.Select(b => b.Id).ToArray());
                 if (vectors is not null)
                 {
-                    update.Parameters.AddWithValue("vector", VectorLiteral(vectors[i]));
+                    update.Parameters.AddWithValue("vectors", batch.Select((_, i) => VectorLiteral(vectors[i])).ToArray());
                     update.Parameters.AddWithValue("model", embedder.Name);
                 }
 
