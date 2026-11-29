@@ -52,13 +52,21 @@ public sealed class RetrievalCostTests
         // Warm-up, so JIT and the first allocation are not what is measured.
         Assert.NotEmpty(index.Search(query).Articles);
 
-        var watch = Stopwatch.StartNew();
-        var result = index.Search(query);
-        watch.Stop();
+        // The fastest of five, so a run that shares the machine with the rest of the suite measures
+        // the search and not the scheduler. The quadratic scan this guards against took seconds.
+        var fastest = long.MaxValue;
+        for (var run = 0; run < 5; run++)
+        {
+            var watch = Stopwatch.StartNew();
+            var result = index.Search(query);
+            watch.Stop();
 
-        Assert.NotEmpty(result.Articles);
+            Assert.NotEmpty(result.Articles);
+            fastest = Math.Min(fastest, watch.ElapsedMilliseconds);
+        }
+
         Assert.True(
-            watch.ElapsedMilliseconds < 200,
-            $"A 300-term query over 2000 articles took {watch.ElapsedMilliseconds} ms.");
+            fastest < 200,
+            $"A 300-term query over 2000 articles took {fastest} ms at best of five.");
     }
 }
