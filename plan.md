@@ -3,11 +3,34 @@
 Written 2026-11-25 from a review of `main` at `5cff41d`. This file replaces the previous plan. It is meant to be
 executed by a coding agent working alone, so every workstream names its files, steps, tests and exit check.
 
+## 0. Decision index
+
+The engineering choices this plan rests on and where each one lives. The first rows are the previous plan's
+decisions, which still hold; the rest are this plan's. Status per workstream is in section 3 and the dated log in
+`progress.md`.
+
+| Decision | Why it is not obvious | Where |
+|---|---|---|
+| CI runs on push to `main`, and never cancels a `main` run | A cancelled run reports nothing | `.github/workflows/ci.yml`, `CiWorkflowTests` |
+| The gates run locally as well as in CI | CI's logs need authentication; the same commands answer the same question | `scripts/verify-all.sh`, `GateScriptTests` |
+| A production host refuses a drifted corpus | An empty corpus answers every question as though the policy said nothing | `knowledge-base/REVIEWED.sha256`, `CorpusStartupBootTests` |
+| Every image is digest-pinned and gated | A tag is whatever was published last | `src/AIEnabledRma.Rag/Dockerfile`, `scripts/verify-images.sh` |
+| The SDK is pinned in `global.json` | The CLI prefers the newest SDK installed | `global.json`, `CiWorkflowTests` |
+| Signing keys are refetched on an unknown key id | A re-imported realm mints new keys | `src/AIEnabledRma.Mcp/SigningKeyRefresh.cs`, `docs/mcp.md` |
+| Production requires the trusted proxy (W1) | Without it every visitor shares the proxy's rate-limit bucket | `src/AIEnabledRma.Web/TrustedProxyOptions.cs`, `docker-compose.prod.yml` |
+| Anonymous lookups never fall back to a full scan (W2) | The fallback is for agents that opt in, not for every wizard miss | `src/AIEnabledRma.Data/CustomerRepository.cs`, `AnonymousLookupBoundsTests` |
+| The chooser acts on what the visitor typed (W2) | A posted form can be rewritten; the cached offer cannot | `src/AIEnabledRma.Web/Controllers/RmaWizardController.cs` |
+| Outbound responses and the webhook body are size-bounded (W3) | A provider or a caller can otherwise make the host buffer anything | `src/AIEnabledRma.Ai/OutboundLimits.cs`, `SizeBoundsTests` |
+| Audit fingerprints are keyed (W4) | An unkeyed hash of a phone number is reversible by enumeration | `src/AIEnabledRma.Mcp/AuditArgumentHasher.cs`, `docs/mcp.md` |
+| The dev sign-in is Development only; Production filters the Host header (W5) | A host named Testing is not a test host | `src/AIEnabledRma.Web/Security/OperatorAuth.cs`, `WebStartupTests` |
+| Corpus statistics are computed once per load (W6) | Recomputing them per term made a search quadratic in the corpus | `src/AIEnabledRma.Rag/KnowledgeIndex.cs`, `RetrievalCostTests` |
+| Ingestion writes a statement per batch (W7) | Per-row writes cost a round trip per chunk | `src/AIEnabledRma.Rag/Store/PgVectorKnowledgeStore.cs`, `VectorStoreTests` |
+
 ## 1. Current state (short)
 
 - **What it is:** an AI-assisted returns (RMA) system on .NET 10 / EF Core 10 / PostgreSQL 16 (+ pgvector).
   Hosts: `src/AIEnabledRma.Web` (anonymous return wizard + `/Operator` back office), `src/AIEnabledRma.Mcp`
-  (MCP tool server, stdio and streamable HTTP behind Keycloak), `src/AIEnabledRma.Rag` (knowledge-base host),
+  (MCP tool server with 10 read-only tools, stdio and streamable HTTP behind Keycloak), `src/AIEnabledRma.Rag` (knowledge-base host),
   `tools/DbAdmin` (migrations, seeding, ingestion, reconciliation, retention). Shared libraries: Domain, Data,
   Ai, Privacy, Rag.
 - **Already strong:** AI is advisory only; customer text is redacted before any model call; MCP customer data

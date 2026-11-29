@@ -28,8 +28,9 @@ public sealed class CorpusStartupBootTests
 
             // Unrelated Production guards that would fail the boot first, which would make the
             // assertion below pass for the wrong reason: the database credentials, the model
-            // provider, the operator key, the fake gateway, and the operator identity provider the
-            // host now requires in Production.
+            // provider, the operator key, the fake gateway, the operator identity provider the
+            // host now requires in Production, and a named host list rather than '*'.
+            builder.UseSetting("AllowedHosts", "localhost");
             builder.UseSetting(
                 "ConnectionStrings:Rma",
                 "Host=db;Database=rmaprod;Username=rma_app;Password=corpus-boot-synthetic-password");
