@@ -370,6 +370,47 @@ public sealed class GateScriptTests
         Assert.Contains("prod_compose ps -q rag", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The images a deployment runs are built by compose, whose build arguments were never set: web,
+    /// mcp and rag all said `unknown`, so "which commit is this" had no answer from the pack. The
+    /// pack passes the revision now, and the gate reads back both places it lands - the image label
+    /// and the RAG host's first log line - because a container is what an operator can ask.
+    /// </summary>
+    [Fact]
+    public void The_pack_builds_every_image_with_the_commit_it_was_built_from()
+    {
+        var pack = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"));
+
+        // One build definition, used by every service the pack builds. A service that grew its own
+        // context block would quietly drop the argument, which is the state this replaces.
+        Assert.Contains("x-app-build: &app-build", pack, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION: ${GIT_REVISION:-unknown}", pack, StringComparison.Ordinal);
+        Assert.Equal(4, pack.Split("<<: *app-build").Length - 1);
+
+        foreach (var dockerfile in new[]
+                 {
+                     "src/AIEnabledRma.Web/Dockerfile",
+                     "src/AIEnabledRma.Mcp/Dockerfile",
+                     "src/AIEnabledRma.Rag/Dockerfile",
+                     "tools/DbAdmin/Dockerfile",
+                 })
+        {
+            Assert.Contains(dockerfile, pack, StringComparison.Ordinal);
+        }
+
+        // The label alone is not what a deployment can read: the RAG host publishes the same value
+        // into its assembly and logs it, and the gate asserts the pack's build says so.
+        var rag = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "src", "AIEnabledRma.Rag", "Dockerfile"));
+
+        Assert.Contains("-p:GitRevision=$GIT_REVISION", rag, StringComparison.Ordinal);
+
+        var gate = Script("verify-images.sh");
+
+        Assert.Contains("AIEnabledRma.Rag revision $REVISION", gate, StringComparison.Ordinal);
+        Assert.Contains("prod compose rag image is labelled with $REVISION", gate, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_auth_gate_generates_its_admin_password()
     {

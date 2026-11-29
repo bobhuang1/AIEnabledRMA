@@ -14,7 +14,12 @@ COPY src/AIEnabledRma.Rag/AIEnabledRma.Rag.csproj src/AIEnabledRma.Rag/packages.
 RUN dotnet restore src/AIEnabledRma.Rag/AIEnabledRma.Rag.csproj --locked-mode
 
 COPY . .
-RUN dotnet publish src/AIEnabledRma.Rag -c Release -o /app --no-restore
+# The revision is published into the assembly, not only written as a label: the host logs it at
+# startup, and the log is what an operator has when the image is all they can reach. It travels as an
+# MSBuild property because that is what the csproj's AssemblyMetadata item reads; a build that was
+# given nothing keeps the project's own `unknown`.
+ARG GIT_REVISION=unknown
+RUN dotnet publish src/AIEnabledRma.Rag -c Release -o /app --no-restore -p:GitRevision=$GIT_REVISION
 
 # This host reads the corpus from its content root, so a publish that lost it starts cleanly and
 # answers "no evidence" forever. The web image has had this guard since the corpus first went

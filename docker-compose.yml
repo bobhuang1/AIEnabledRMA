@@ -97,6 +97,10 @@ services:
     build:
       context: .
       dockerfile: src/AIEnabledRma.Mcp/Dockerfile
+      # The same revision the production pack passes. Unset, this image says `unknown`, exactly as a
+      # deployment that ran `up --build` without GIT_REVISION does.
+      args:
+        GIT_REVISION: ${GIT_REVISION:-unknown}
     container_name: aienabledrma-mcp-http
     depends_on:
       postgres:

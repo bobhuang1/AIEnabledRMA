@@ -38,6 +38,12 @@ builder.Services.AddRag(builder.Configuration);
 
 var app = builder.Build();
 
+// Which commit this process is, before any guard can refuse to start: the container that dies on a
+// drifted corpus is the one whose log is read afterwards, and it should name itself in the first
+// lines. The value is the build's - the one the image label also carries - not a guess from a
+// working tree that, inside the image, has no history in it.
+app.Logger.LogInformation("AIEnabledRma.Rag revision {Revision}", BuildRevision.Value);
+
 // Stays open: a liveness probe that says nothing about the corpus. Everything else below is
 // operational, and sits behind RagAdminGate.
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));

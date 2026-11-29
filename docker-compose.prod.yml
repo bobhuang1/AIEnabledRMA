@@ -2,7 +2,7 @@
 # environment (an .env file kept out of git, or the orchestrator's secret store); every one marked
 # :? must be set or compose refuses to start. Nothing but the TLS proxy is published.
 #
-#   docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build
+#   GIT_REVISION=$(git rev-parse HEAD) docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build
 #
 name: aienabledrma-prod
 
@@ -18,6 +18,17 @@ x-hardening: &hardening
 x-app-env: &app-env
   ASPNETCORE_ENVIRONMENT: Production
   ConnectionStrings__Rma: Host=postgres;Port=5432;Database=${POSTGRES_DB:-rmaprod};Username=${POSTGRES_USER:?set POSTGRES_USER};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+
+# Every image this pack builds names the commit it was built from: the label is on the image, and
+# the RAG host logs the same value in its first line, because a deployment has only the container to
+# ask. Compose does not run git, so the value is passed in - the command at the top of this file sets
+# it - and the default is `unknown` rather than a required value. A developer's `up --build` is not a
+# release, and a sha copied into prod.env would outlive the checkout it named while still looking
+# like an answer. `unknown` is a claim nobody can misread as "this commit".
+x-app-build: &app-build
+  context: .
+  args:
+    GIT_REVISION: ${GIT_REVISION:-unknown}
 
 # Readiness for the three application services: an HTTP 200 from /health, not "the container is
 # running". A process that is alive but still loading, or one stuck on a dependency, is exactly the
@@ -89,7 +100,7 @@ services:
   web:
     <<: *hardening
     build:
-      context: .
+      <<: *app-build
       dockerfile: src/AIEnabledRma.Web/Dockerfile
     environment:
       <<: *app-env
@@ -122,7 +133,7 @@ services:
   mcp:
     <<: *hardening
     build:
-      context: .
+      <<: *app-build
       dockerfile: src/AIEnabledRma.Mcp/Dockerfile
     environment:
       <<: *app-env
@@ -151,7 +162,7 @@ services:
   rag:
     <<: *hardening
     build:
-      context: .
+      <<: *app-build
       dockerfile: src/AIEnabledRma.Rag/Dockerfile
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -181,7 +192,7 @@ services:
     <<: *hardening
     restart: "no"
     build:
-      context: .
+      <<: *app-build
       dockerfile: tools/DbAdmin/Dockerfile
     profiles: ["ops"]
     environment:

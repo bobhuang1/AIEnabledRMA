@@ -261,7 +261,10 @@ PROD_OPERATIONS_KEY=image-smoke-operator-key
 PROD_AI_BASE_URL=https://llm.example.com/v1
 
 prod_compose() {
-    POSTGRES_PASSWORD="$PROD_PASSWORD" \
+    # The pack passes this to every image it builds; the deployment's own command sets it the same
+    # way. Without it the images say `unknown`, which is what all three said while the gate's buildx
+    # path was the only one passing it.
+    GIT_REVISION="$REVISION"     POSTGRES_PASSWORD="$PROD_PASSWORD" \
     OIDC_OPERATOR_CLIENT_SECRET="$PROD_OIDC_SECRET" \
     STRIPE_SECRET_KEY="$PROD_STRIPE_KEY" \
     STRIPE_WEBHOOK_SECRET="$PROD_WEBHOOK_SECRET" \
@@ -583,6 +586,10 @@ prod_boot_smoke() {
     # its line is ASP.NET's own "Application started".
     prod_wait_for_line web "$expected_articles article(s)" || { prod_cleanup; return; }
     prod_wait_for_line rag "$expected_articles article(s)" || { prod_cleanup; return; }
+    # The host's own statement of which commit it is. It is logged before the corpus check, so a
+    # container that refuses its corpus has still named itself, and this reads the pack's build -
+    # the path a deployment runs, not the buildx one above.
+    prod_wait_for_line rag "AIEnabledRma.Rag revision $REVISION" || { prod_cleanup; return; }
     prod_wait_for_line mcp "Application started" || { prod_cleanup; return; }
 
     # A container that logs its line and exits a second later has not booted. The pause is short
@@ -600,6 +607,18 @@ prod_boot_smoke() {
             docker logs "$container" 2>&1 | tail -12 | sed 's/^/          /'
         fi
     done
+
+    # The label is written from the same argument as the line above, by the compose build rather than
+    # by the gate's buildx one. A pack that stopped passing it would serve an image nobody can
+    # identify while every other check here stayed green, which is how all three said `unknown`.
+    image=$(prod_compose images -q rag 2>/dev/null | head -1 || true)
+    labelled=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'         "$image" 2>/dev/null || echo missing)
+
+    if [ "$labelled" = "$REVISION" ]; then
+        pass "prod compose rag image is labelled with $REVISION"
+    else
+        fail "prod compose rag image revision label" "expected '$REVISION', got '$labelled'"
+    fi
 
     # Being up is not the question: readiness is, and it is asked of the pack's own service so the
     # probe under test is the shipped one. Both are reported rather than the second skipped when the

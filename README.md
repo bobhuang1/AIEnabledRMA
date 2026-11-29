@@ -1035,6 +1035,11 @@ liveness or readiness probe and read a green result as "the app can serve return
 `deploy/prod.env.example` to `prod.env` (ignored by git) and fill it in; compose refuses to start while any
 required value is missing.
 
+- Every image names the commit it was built from, in its label and in the RAG host's first log line. The pack
+  passes it, so the deploy command carries it:
+  `GIT_REVISION=$(git rev-parse HEAD) docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build`.
+  Compose cannot run git, so a build given no revision says `unknown` in both places rather than guessing at one;
+  `scripts/verify-images.sh` builds the pack with the checkout's commit and asserts both.
 - Base images are pinned by digest. All three images copy their lock files and restore with `--locked-mode`, so
   a dependency change that was not committed fails the image build instead of being resolved from the feed.
 - App containers run as non-root with a read-only root filesystem, `no-new-privileges` and no capabilities.
