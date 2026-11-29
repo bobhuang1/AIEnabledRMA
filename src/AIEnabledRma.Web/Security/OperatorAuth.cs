@@ -24,8 +24,10 @@ public sealed class OperatorAuthOptions
     public string RequiredRole { get; set; } = "rma:operator";
 
     /// <summary>
-    /// A one-click sign-in as a fixed local operator, for Development and the test host only. The
-    /// host refuses to start with it switched on in any other environment.
+    /// A one-click sign-in as a fixed local operator, for Development only. The host refuses to start
+    /// with it switched on in any other environment, including <c>Testing</c>: a staging host started
+    /// under that name would otherwise hand out operator sessions over plain HTTP (plan S5). Tests
+    /// sign an operator in through a test authentication scheme instead.
     /// </summary>
     public bool DevSignIn { get; set; }
 
@@ -39,7 +41,7 @@ public static class OperatorAuthSetup
         var options = configuration.GetSection(OperatorAuthOptions.SectionName).Get<OperatorAuthOptions>() ?? new OperatorAuthOptions();
         services.AddOptions<OperatorAuthOptions>().Bind(configuration.GetSection(OperatorAuthOptions.SectionName));
 
-        if (options.DevSignIn && !(environment.IsDevelopment() || environment.IsEnvironment("Testing")))
+        if (options.DevSignIn && !environment.IsDevelopment())
         {
             throw new InvalidOperationException(
                 $"OperatorAuth:DevSignIn is on in the '{environment.EnvironmentName}' environment. It signs anyone in as an "
@@ -53,7 +55,7 @@ public static class OperatorAuthSetup
                 cookie.Cookie.Name = "rma-operator";
                 cookie.Cookie.HttpOnly = true;
                 cookie.Cookie.SameSite = SameSiteMode.Strict;
-                cookie.Cookie.SecurePolicy = environment.IsDevelopment() || environment.IsEnvironment("Testing")
+                cookie.Cookie.SecurePolicy = environment.IsDevelopment()
                     ? CookieSecurePolicy.SameAsRequest
                     : CookieSecurePolicy.Always;
                 cookie.Cookie.Path = "/Operator";

@@ -227,6 +227,8 @@ smoke_environment=(
     # The bundled example model is refused in Production, for every host that selects a provider.
     -e Ai__Provider=openai-compatible
     -e Ai__OpenAiCompatible__BaseUrl=https://llm.example.com/v1
+    # The web image refuses AllowedHosts '*' in Production; the RAG image ignores it.
+    -e AllowedHosts=localhost
 )
 
 smoke_cleanup() {

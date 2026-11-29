@@ -1395,7 +1395,7 @@ public sealed class WebWizardTests : IAsyncLifetime
     // ---------- operator back office (P10) ----------
 
     private WebApplicationFactory<global::WebAppAnchor> OperatorHost() =>
-        _factory!.WithWebHostBuilder(builder => builder.UseSetting("OperatorAuth:DevSignIn", "true"));
+        _factory!.WithWebHostBuilder(TestOperatorAuth.Register);
 
     private static DateTimeOffset AnchorInstant => new(SeedAnchor.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
 
@@ -1586,7 +1586,7 @@ public sealed class WebWizardTests : IAsyncLifetime
         // A region the policy hands to a person: the start creates no return, only a review item.
         await using var factory = _factory!.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("OperatorAuth:DevSignIn", "true");
+            TestOperatorAuth.Register(builder);
             builder.UseSetting("RmaPolicy:HumanReviewOnlyRegions:0", "ZZ");
         });
         var customer = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
@@ -1622,16 +1622,17 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.True(await after.OperatorActions.AnyAsync(a => a.Action == "resolve-review" && a.Succeeded, ct));
     }
 
-    private static async Task<HttpClient> SignedInOperatorAsync(WebApplicationFactory<global::WebAppAnchor> factory, CancellationToken ct)
+    /// <summary>
+    /// A client the test scheme signs in as the operator. The wizard host runs as Testing, where the
+    /// one-click dev sign-in is refused (plan S5), so the operator arrives the way a test host can
+    /// vouch for one: through <see cref="TestOperatorAuth"/>.
+    /// </summary>
+    private static Task<HttpClient> SignedInOperatorAsync(WebApplicationFactory<global::WebAppAnchor> factory, CancellationToken ct)
     {
+        _ = ct;
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
-        var signIn = await client.GetAsync("/Operator/SignIn", ct);
-        var posted = await client.PostAsync(
-            "/Operator/DevSignIn",
-            new FormUrlEncodedContent([new("__RequestVerificationToken", TokenOf(await signIn.Content.ReadAsStringAsync(ct)))]),
-            ct);
-        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
-        return client;
+        client.DefaultRequestHeaders.Add(TestOperatorAuth.Header, "dev-operator");
+        return Task.FromResult(client);
     }
 
     /// <summary>Posts an operator form and returns the dashboard it redirects to.</summary>

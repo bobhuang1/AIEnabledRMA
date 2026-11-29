@@ -121,7 +121,7 @@ public sealed class OperatorController(
         return View();
     }
 
-    /// <summary>Development and test host only (enforced at startup and here).</summary>
+    /// <summary>Development only (enforced at startup and here).</summary>
     [AllowAnonymous]
     [HttpPost]
     [ValidateAntiForgeryToken]

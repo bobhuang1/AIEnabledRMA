@@ -34,6 +34,7 @@ public sealed class WebHostStartupTests
                 "Host=db;Database=rmaprod;Username=rma_app;Password=host-startup-synthetic-password");
             builder.UseSetting("Ai:Provider", "openai-compatible");
             builder.UseSetting("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1");
+            builder.UseSetting("AllowedHosts", "localhost");
 
             // Production requires an operator identity provider; the host would refuse to boot
             // before reaching the guard each test is about. One test below omits these on purpose.

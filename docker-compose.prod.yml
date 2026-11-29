@@ -104,6 +104,9 @@ services:
       # key every customer on the proxy's address, one shared 30-writes-a-minute bucket.
       ReverseProxy__Required: "true"
       ReverseProxy__TrustedProxies__0: 172.30.0.2
+      # Only the public name, plus localhost for the container's own readiness probe: the Host
+      # header feeds the operator sign-in's redirect_uri, and Production refuses '*' (plan S8).
+      AllowedHosts: "${RMA_WEB_HOST:?set RMA_WEB_HOST};localhost"
       OperatorAuth__Authority: ${OIDC_AUTHORITY:?set OIDC_AUTHORITY}
       OperatorAuth__ClientId: ${OIDC_OPERATOR_CLIENT_ID:?set OIDC_OPERATOR_CLIENT_ID}
       OperatorAuth__ClientSecret: ${OIDC_OPERATOR_CLIENT_SECRET:?set OIDC_OPERATOR_CLIENT_SECRET}

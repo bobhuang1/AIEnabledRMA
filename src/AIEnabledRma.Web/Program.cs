@@ -151,7 +151,7 @@ if (builder.Environment.IsDevelopment()
 // operator key keep the owner's own startup rules.
 if (builder.Environment.IsProduction())
 {
-    ProductionConfiguration.EnsureSafe(builder.Configuration, checkOperatorSignIn: true);
+    ProductionConfiguration.EnsureSafe(builder.Configuration, checkOperatorSignIn: true, checkAllowedHosts: true);
 }
 
 var app = builder.Build();

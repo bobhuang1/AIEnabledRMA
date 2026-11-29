@@ -31,11 +31,17 @@ public static class ProductionConfiguration
     /// data and policy, so it has no <c>Ai</c> section to be wrong about, and applying the rule to it
     /// would refuse a valid Production deployment for a provider it never calls.
     /// </param>
+    /// <param name="checkAllowedHosts">
+    /// Whether this host builds absolute URLs from the request's Host header (the wizard does, for
+    /// the operator sign-in's redirect_uri and its redirects), so <c>AllowedHosts</c> must name the
+    /// public host rather than accept any.
+    /// </param>
     public static IReadOnlyList<string> Problems(
         IConfiguration configuration,
         bool checkOperatorSignIn = false,
         bool requireDatabase = true,
-        bool checkAiProvider = true)
+        bool checkAiProvider = true,
+        bool checkAllowedHosts = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var problems = new List<string>(DatabaseProblems(configuration, requireDatabase));
@@ -72,6 +78,20 @@ public static class ProductionConfiguration
             if (ProductionSecrets.IsPlaceholder(configuration["OperatorAuth:ClientSecret"]))
             {
                 problems.Add(ProductionSecrets.Problem("OperatorAuth:ClientSecret"));
+            }
+        }
+
+        if (checkAllowedHosts)
+        {
+            // Host filtering is on by default and reads this list; '*' (the checkout's value) turns
+            // it into a no-op, and an empty list does too (plan S8).
+            var hosts = (configuration["AllowedHosts"] ?? string.Empty)
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (hosts.Length == 0 || hosts.Contains("*", StringComparer.Ordinal))
+            {
+                problems.Add(
+                    "AllowedHosts must name the public host (for example 'returns.example.com;localhost'), not '*' "
+                    + "or nothing: the Host header feeds the sign-in redirect_uri and the site's redirects.");
             }
         }
 
@@ -113,9 +133,10 @@ public static class ProductionConfiguration
         IConfiguration configuration,
         bool checkOperatorSignIn = false,
         bool requireDatabase = true,
-        bool checkAiProvider = true)
+        bool checkAiProvider = true,
+        bool checkAllowedHosts = false)
     {
-        var problems = Problems(configuration, checkOperatorSignIn, requireDatabase, checkAiProvider);
+        var problems = Problems(configuration, checkOperatorSignIn, requireDatabase, checkAiProvider, checkAllowedHosts);
         if (problems.Count > 0)
         {
             throw ProductionConfigurationGuard.Refusal(problems.ToArray());
