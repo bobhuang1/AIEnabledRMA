@@ -34,7 +34,7 @@ services:
   # its data would ignore edits to the file; recreating the container re-imports the realm exactly
   # as committed. Nothing here is worth keeping across a restart.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0
+    image: quay.io/keycloak/keycloak:26.0@sha256:09a381c715ab0b111835b70f2905955274843a219c6f27efb348e4d9f4086858
     container_name: aienabledrma-keycloak
     command: ["start-dev", "--import-realm"]
     environment:
