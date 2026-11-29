@@ -32,6 +32,14 @@
 # file was otherwise only resolved, and a stack that parses but does not start is the failure a
 # deployment finds first.
 #
+# The production pack's readiness probe is run here as well, because until it was, nothing ever did.
+# The RAG service answers with its own binary and --health-check, and the eleven-hour unhealthy
+# container was found by somebody looking at `docker ps`, not by a gate: the container ran, served
+# /health in half a millisecond and read unhealthy the whole time. The gate now starts that service
+# and asserts what Docker says about it, then runs the same probe by hand - exit 0 against the live
+# port, exit 1 against one nothing listens on - because a probe that cannot execute and a probe that
+# always says 0 are the two ways it goes wrong while every other check here stays green.
+#
 # Usage:
 #   scripts/verify-images.sh
 #   KEEP_IMAGES=1 scripts/verify-images.sh     # leave the images behind after a passing run
@@ -460,6 +468,97 @@ prod_wait_for_line() {
     return 1
 }
 
+# Docker's own verdict, from the healthcheck the pack declares. It is the assertion the eleven-hour
+# failure needed: the container was running and answering, the status said otherwise, and no check
+# anywhere read the status. A service with no healthcheck reports `none` here rather than waiting out
+# a wait that can never finish.
+#
+# Docker retries six times over a minute before it calls a probe unhealthy, so `unhealthy` is a probe
+# that does not work rather than a first answer that was slower than the probe's own timeout.
+prod_wait_for_health() {
+    local service=$1 container status="" waited=0
+
+    container=$(prod_compose ps -q "$service")
+
+    if [ -z "$container" ]; then
+        fail "prod compose $service reports healthy" \
+            "compose started no $service container to read a health status from"
+        return 1
+    fi
+
+    while [ "$waited" -lt 120 ]; do
+        status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+            "$container" 2>/dev/null || echo missing)
+
+        case $status in
+            healthy)
+                pass "prod compose $service reports healthy"
+                return 0
+                ;;
+            none|missing)
+                fail "prod compose $service reports healthy" \
+                    "the container has no health status ($status): the pack declares no healthcheck for this service"
+                return 1
+                ;;
+            unhealthy)
+                break
+                ;;
+        esac
+
+        sleep 2
+        waited=$((waited + 2))
+    done
+
+    # The health log is where a probe that could not start says so, and "unhealthy with nothing said"
+    # is what made the original failure take a day to read.
+    fail "prod compose $service reports healthy" \
+        "Docker says '$status'; the probe never succeeds. Last health log entries:"
+    docker inspect -f '{{range .State.Health.Log}}exit {{.ExitCode}}: {{.Output}}
+{{end}}' "$container" 2>/dev/null | tail -8 | sed 's/^/          /'
+    return 1
+}
+
+# The exit code contract, checked by hand against the same running container, because Docker's status
+# alone cannot say which side of it was taken. The second run is the half that matters as much: a
+# probe that returned 0 for a refused connection would mark a dead host ready for as long as the
+# process lived, which is the same eleven hours from the other direction.
+#
+# The closed port is 8081 because the image config pins the host to 8080; nothing in the container
+# listens on the other. The exit code alone could be any crash, so the log has to carry the line
+# HealthProbe writes when it cannot reach the port - `docker exec` fails with exit 1 as well, and a
+# missing dotnet would otherwise satisfy this check for the wrong reason.
+prod_rag_probe() {
+    local container rc=0 log
+
+    container=$(prod_compose ps -q rag)
+
+    if [ -z "$container" ]; then
+        fail "RAG probe exits 0 against the running host" \
+            "compose started no rag container to run the probe in"
+        return
+    fi
+
+    log=$(docker exec "$container" dotnet AIEnabledRma.Rag.dll --health-check 2>&1) && rc=0 || rc=$?
+
+    if [ "$rc" -eq 0 ]; then
+        pass "RAG probe exits 0 against the running host"
+    else
+        fail "RAG probe exits 0 against the running host" "expected 0, got $rc; last lines:"
+        printf '%s\n' "$log" | tail -4 | sed 's/^/          /'
+    fi
+
+    log=$(docker exec -e ASPNETCORE_HTTP_PORTS=8081 "$container" \
+        dotnet AIEnabledRma.Rag.dll --health-check 2>&1) && rc=0 || rc=$?
+
+    if [ "$rc" -eq 1 ] && printf '%s' "$log" | grep -Fq "127.0.0.1:8081/health failed"; then
+        pass "RAG probe exits 1 when nothing answers on the port"
+    else
+        fail "RAG probe exits 1 when nothing answers on the port" \
+            "expected exit 1 with the probe's own failure line, got exit $rc; last lines:"
+        printf '%s\n' "$log" | tail -4 | sed 's/^/          /'
+    fi
+}
+
 prod_boot_smoke() {
     local log service container
 
@@ -501,6 +600,12 @@ prod_boot_smoke() {
             docker logs "$container" 2>&1 | tail -12 | sed 's/^/          /'
         fi
     done
+
+    # Being up is not the question: readiness is, and it is asked of the pack's own service so the
+    # probe under test is the shipped one. Both are reported rather than the second skipped when the
+    # first fails - they fail for different reasons and each is worth reading.
+    prod_wait_for_health rag
+    prod_rag_probe
 
     prod_cleanup
 }

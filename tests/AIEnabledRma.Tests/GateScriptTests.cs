@@ -338,6 +338,38 @@ public sealed class GateScriptTests
         Assert.Contains("down -v --rmi local", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The pack declares a readiness probe for the RAG host, and nothing ran it: the container was
+    /// serving /health while Docker called it unhealthy for eleven hours, and every check in the
+    /// image gate was green the whole time. The gate now reads Docker's verdict on the pack's own
+    /// service, then runs the same probe by hand for each answer its exit code can give.
+    /// </summary>
+    /// <remarks>
+    /// The closed port is the half that catches the other failure. A probe that answered 0 for a
+    /// refused connection would mark a dead host servable for as long as the process lived, which is
+    /// the original failure with the sign flipped, and no page would be sent either time.
+    /// </remarks>
+    [Fact]
+    public void The_image_gate_asks_the_pack_whether_the_rag_host_is_ready()
+    {
+        var script = Script("verify-images.sh");
+
+        // Docker's own verdict, read from the health status of the service the pack defines. The
+        // command is not repeated here on purpose: a copy could drift from the shipped one and stay
+        // green while the pack's probe stopped executing.
+        Assert.Contains("prod_wait_for_health rag", script, StringComparison.Ordinal);
+        Assert.Contains(".State.Health.Status", script, StringComparison.Ordinal);
+        Assert.Contains("reports healthy", script, StringComparison.Ordinal);
+
+        // The exit code contract from both sides, against the container that is still running: 0 for
+        // the live port, 1 for one nothing listens on, and the probe's own failure line rather than
+        // any crash that happened to exit 1.
+        Assert.Contains("dotnet AIEnabledRma.Rag.dll --health-check", script, StringComparison.Ordinal);
+        Assert.Contains("-e ASPNETCORE_HTTP_PORTS=8081", script, StringComparison.Ordinal);
+        Assert.Contains("exits 1 when nothing answers on the port", script, StringComparison.Ordinal);
+        Assert.Contains("prod_compose ps -q rag", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_auth_gate_generates_its_admin_password()
     {
