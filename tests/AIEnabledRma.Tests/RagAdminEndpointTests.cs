@@ -278,6 +278,30 @@ public sealed class RagAdminEndpointTests
             (await client.PostAsync("/rag/reload", content: null, ct)).StatusCode);
     }
 
+    /// <summary>Plan S11: the query and the scope list are bounded like TopK.</summary>
+    [Fact]
+    public async Task Retrieve_refuses_an_oversized_query_or_token_list()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new RagFactory(AdminKey, peer: OffHost);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(RagAdminGate.HeaderName, AdminKey);
+
+        var longQuery = await client.PostAsJsonAsync("/retrieve", new { query = new string('a', 4001) }, ct);
+        var manyTokens = await client.PostAsJsonAsync(
+            "/retrieve",
+            new { query = "screen stays black", productTokens = Enumerable.Range(0, 33).Select(i => $"t{i}").ToArray() },
+            ct);
+        var atTheLimit = await client.PostAsJsonAsync(
+            "/retrieve",
+            new { query = new string('a', 4000), productTokens = Enumerable.Range(0, 32).Select(i => $"t{i}").ToArray() },
+            ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, longQuery.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, manyTokens.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, atTheLimit.StatusCode);
+    }
+
     private static async Task<JsonDocument> GetJsonAsync(
         HttpClient client,
         string path,

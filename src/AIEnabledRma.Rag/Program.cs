@@ -85,9 +85,20 @@ operations.MapGet("/diagnostics", (KnowledgeIndexHolder holder) =>
 // usable as a test surface as well as an operational check.
 operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder holder) =>
 {
+    // Bounded like TopK below: the query and the scope list are tokenized and matched against
+    // every article, so their size is what a single request makes the host spend (plan S11).
+    if ((request.Query?.Length ?? 0) > RetrieveRequest.MaxQueryLength
+        || (request.ProductTokens?.Length ?? 0) > RetrieveRequest.MaxProductTokens)
+    {
+        return Results.BadRequest(new
+        {
+            error = $"Query is limited to {RetrieveRequest.MaxQueryLength} characters and ProductTokens to {RetrieveRequest.MaxProductTokens} entries.",
+        });
+    }
+
     var result = holder.Current.Search(new KnowledgeRetrievalQuery
     {
-        Query = request.Query,
+        Query = request.Query ?? string.Empty,
         ScopeTokens = PreTriageRules.BuildScopeTokens(request.ProductFamily, request.ProductTokens),
         CategoryHints = request.ProductFamily is null
             ? []
@@ -149,6 +160,10 @@ app.Run();
 
 internal sealed record RetrieveRequest
 {
+    public const int MaxQueryLength = 4000;
+
+    public const int MaxProductTokens = 32;
+
     public string Query { get; init; } = string.Empty;
 
     public string? ProductFamily { get; init; }

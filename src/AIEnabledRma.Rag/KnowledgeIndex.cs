@@ -21,6 +21,11 @@ public sealed class KnowledgeIndex
     private readonly RagRetrievalOptions _options;
     private readonly HashSet<string> _enabledFamilies;
 
+    // Corpus statistics BM25 reads for every candidate and every query term. Computed once per
+    // load: recomputing them inside Score made a search cost articles x terms x articles (plan E1).
+    private readonly double _averageLength;
+    private readonly Dictionary<string, int> _documentFrequency;
+
     public KnowledgeIndex(
         KnowledgeBaseLoadResult loaded,
         IOptions<RagRetrievalOptions> options,
@@ -34,6 +39,21 @@ public sealed class KnowledgeIndex
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         _byId = loaded.Articles.ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+
+        _averageLength = loaded.Articles.Count == 0
+            ? 1d
+            : Math.Max(1d, loaded.Articles.Average(a => Math.Max(1, a.Tokens.Count)));
+
+        // Article token sets compare ignoring case, so the frequency table does too, and each
+        // article counts once per term however its set spells it.
+        _documentFrequency = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var article in loaded.Articles)
+        {
+            foreach (var token in article.Tokens.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                _documentFrequency[token] = _documentFrequency.GetValueOrDefault(token) + 1;
+            }
+        }
     }
 
     public IReadOnlyList<KnowledgeArticle> Articles => _loaded.Articles;
@@ -64,6 +84,9 @@ public sealed class KnowledgeIndex
         }
 
         var queryTokens = Tokenize(query.Query);
+
+        // Once per search, not once per candidate article.
+        var distinctTokens = queryTokens.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var categoryHints = query.CategoryHints
             .Where(c => !string.IsNullOrWhiteSpace(c))
             .Select(c => c.ToLowerInvariant())
@@ -73,7 +96,7 @@ public sealed class KnowledgeIndex
             .Select(article => new
             {
                 Article = article,
-                Score = Score(article, queryTokens, categoryHints),
+                Score = Score(article, queryTokens.Count, distinctTokens, categoryHints),
             })
             .Where(x => x.Score > 0d)
             .OrderByDescending(x => x.Score)
@@ -168,10 +191,11 @@ public sealed class KnowledgeIndex
     /// </summary>
     private double Score(
         KnowledgeArticle article,
-        IReadOnlyList<string> queryTokens,
+        int queryTokenCount,
+        IReadOnlyList<string> distinctTokens,
         HashSet<string> categoryHints)
     {
-        if (queryTokens.Count == 0)
+        if (queryTokenCount == 0)
         {
             return 0d;
         }
@@ -181,14 +205,12 @@ public sealed class KnowledgeIndex
 
         var totalArticles = Math.Max(1, _loaded.Articles.Count);
         var articleLength = Math.Max(1, article.Tokens.Count);
-        var averageLength = Math.Max(
-            1d,
-            _loaded.Articles.Average(a => Math.Max(1, a.Tokens.Count)));
+        var averageLength = _averageLength;
 
         double score = 0d;
         var matched = 0;
 
-        foreach (var token in queryTokens.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var token in distinctTokens)
         {
             if (!article.Tokens.Contains(token))
             {
@@ -197,7 +219,8 @@ public sealed class KnowledgeIndex
 
             matched++;
 
-            var documentFrequency = _loaded.Articles.Count(a => a.Tokens.Contains(token));
+            // At least one: this article contains the term.
+            var documentFrequency = Math.Max(1, _documentFrequency.GetValueOrDefault(token));
             var idf = Math.Log(1d + ((totalArticles - documentFrequency + 0.5d) / (documentFrequency + 0.5d)));
 
             var termFrequency = 1d;
@@ -214,7 +237,7 @@ public sealed class KnowledgeIndex
 
         // Coverage bonus: an article matching half the query is more likely to be the right
         // one than an article matching a single high-idf term in isolation.
-        var coverage = (double)matched / queryTokens.Count;
+        var coverage = (double)matched / queryTokenCount;
 
         // Category hint bonus, applied only when the query is genuinely about the product
         // family, so a generic question is not pulled toward one category.
