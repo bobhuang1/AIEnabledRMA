@@ -1189,3 +1189,24 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   move, which this change does not touch. Mutations: removing the null-member guard fails exactly the four new theory
   rows (28 of 32 pipeline facts still pass); dropping `RegionCode` from `ChooseCustomer` fails the new wizard fact
   alone.
+
+## 2026-11-30 — The name pass measured over the shipped corpus: 19 articles, nothing redacted
+
+- **What was measured.** The redactor's name pass was run over every shipped article — all nineteen under
+  `knowledge-base/` — through the real `KnowledgeBaseLoader`, in a throwaway copy of the tree with a temporary xUnit
+  fact. This is the question P3's trim cannot answer from a unit test: does a cue written for a customer's sentence
+  redact the prose of a product manual?
+- **The answer is no.** 19 articles, 0 lines changed, 0 placeholders: the corpus comes back exactly as written, and
+  the pass never fired on a heading, a product word or a sentence in the articles.
+- **The zero is the corpus, not a dead harness.** The same session redacted the control sentence "Mr McDonald" to
+  `[NAME_1]`, so the pass was live while the articles went through it.
+- **Why it passes that way.** The corpus holds 13 cue occurrences and every one is `this is` followed by a lowercase
+  word — "this is the…", "this is not…". `NameWord` requires a capital, so a cue with no capitalised name after it
+  reads as a sentence rather than an introduction. The corpus has no honourifics, no `I'm`, `my name is` or
+  `call me`, and no capitalised continuation after a cue.
+- **The risk that remains, stated rather than assumed.** An article that later writes "This is Marcus Webb" is
+  redacted (correctly), and one that writes "This is Still not working" loses the word (the price the trim records).
+  That is why this measurement is also a fact: `The_redactor_leaves_the_shipped_articles_as_they_are_written`
+  redacts the same corpus in the suite, with the control, so an article that starts losing text fails a test.
+- **Gate:** the measurement changed no repository file; it ran in a tree copy that was deleted afterwards, and the
+  fact that pins it is part of the `suite` run recorded in the entry above (704 passed, 0 failed, 0 skipped).
