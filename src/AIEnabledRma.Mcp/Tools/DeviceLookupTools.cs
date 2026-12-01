@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Catalog;
+using AIEnabledRma.Domain.Rma;
 using ModelContextProtocol.Server;
 
 namespace AIEnabledRma.Mcp.Tools;
@@ -14,7 +15,7 @@ namespace AIEnabledRma.Mcp.Tools;
 /// right unit" and to read its warranty state, and nothing else.
 /// </summary>
 [McpServerToolType]
-public sealed class DeviceLookupTools(IDeviceRepository devices, IRmaRepository rmas)
+public sealed class DeviceLookupTools(IDeviceRepository devices, IRmaRepository rmas, IClock clock)
 {
     [McpServerTool(
         Name = "find_device",
@@ -32,10 +33,9 @@ public sealed class DeviceLookupTools(IDeviceRepository devices, IRmaRepository 
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
 
-        var result = await devices.LookupAsync(
-            identifier,
-            DateOnly.FromDateTime(DateTime.UtcNow),
-            cancellationToken);
+        // The same clock the wizard reads. Warranty is a question about a date, and the two hosts
+        // answering it from different clocks is how they come to disagree about one unit on one day.
+        var result = await devices.LookupAsync(identifier, clock.Today, cancellationToken);
 
         if (result.Device is null)
         {

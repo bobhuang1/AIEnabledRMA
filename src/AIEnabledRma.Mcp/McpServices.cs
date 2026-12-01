@@ -1,6 +1,7 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Configuration;
+using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Mcp.Tools;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,6 +54,11 @@ public static class McpServices
         // choke point (the tools/call filter), so a tool added later is covered without being
         // wrapped. The customer tools additionally cap customer lookups per caller per day.
         services.AddSingleton(TimeProvider.System);
+
+        // Warranty is a question about a date, and the wizard answers it from IClock. The tools read
+        // the same seam rather than the wall clock, so the demo's fixed date and a test's clock move
+        // both hosts together instead of leaving them a day apart on the same unit.
+        services.AddSingleton<IClock, SystemClock>();
         services.AddOptions<McpBudgetOptions>()
             .Bind(configuration.GetSection(McpBudgetOptions.SectionName));
 

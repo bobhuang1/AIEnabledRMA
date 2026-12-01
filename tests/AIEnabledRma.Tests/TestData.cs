@@ -155,6 +155,13 @@ internal sealed class FakeDeviceRepository : IDeviceRepository
     /// before asserting anything about the answer.</summary>
     public int LookupCallCount { get; private set; }
 
+    /// <summary>
+    /// The date each lookup was asked about. The fake ignores it, which is what makes it worth
+    /// recording: warranty is the one answer here that depends on the day, so a tool that read the
+    /// wall clock instead of the injected one would pass every other assertion and fail this one.
+    /// </summary>
+    public List<DateOnly> LookupDates { get; } = [];
+
     public Task<Device?> GetBySerialAsync(string serialNumber, CancellationToken cancellationToken = default) =>
         Task.FromResult(Devices.FirstOrDefault(d => d.SerialNumber == serialNumber));
 
@@ -174,6 +181,7 @@ internal sealed class FakeDeviceRepository : IDeviceRepository
         string identifier, DateOnly today, CancellationToken cancellationToken = default)
     {
         LookupCallCount++;
+        LookupDates.Add(today);
         return Task.FromResult(LookupResult ?? new DeviceLookupResult { MatchScore = 0d });
     }
 
@@ -187,6 +195,7 @@ internal sealed class FakeDeviceRepository : IDeviceRepository
         string identifier, DateOnly today, CancellationToken cancellationToken = default)
     {
         LookupCallCount++;
+        LookupDates.Add(today);
         return Task.FromResult(LookupResult ?? new DeviceLookupResult { MatchScore = 0d });
     }
 

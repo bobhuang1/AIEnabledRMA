@@ -529,6 +529,12 @@ The budget must not rise. A survivor is either a missing test or an equivalent m
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
+The committed file records no measurement yet, so the nightly fails at the budget check rather than
+passing on a placeholder. That is deliberate: the last completed run reported every privacy mutant
+surviving because the harness executed the original code (progress.md, 2026-12-01), and a budget of
+those numbers could never fail again. The gate goes green the night a run kills something and its
+counts are written down.
+
 `.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
 

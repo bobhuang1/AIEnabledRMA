@@ -1281,3 +1281,32 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   against TITLE:" — so a loop that stopped redacting titles is red rather than quietly green.
 - **Gate:** `The_redactor_leaves_the_shipped_articles_as_they_are_written` passes in a `193437b` copy of the tree with
   this file; the removed-title-line variant fails. The shipped corpus is unmodified.
+
+## 2026-12-01 — Review against plan: the suite is green, one seam disagreed with the plan, one gate cannot pass
+
+- **The baseline was measured, not remembered.** `scripts/verify-all.sh suite` on an export of `97c5016` — restore
+  `--locked-mode`, build `-warnaserror`, the EF model check, the suite against a throwaway PostgreSQL, the skip guard
+  and the vulnerability audit — reported **705 tests, 0 skipped**, "no vulnerable packages" and `all requested gates
+  passed`. No fact carries `Skip`.
+- **What was reviewed:** the MCP data surface (projection, the unmask grant, the guard, both transports), the wizard's
+  capability handling (no-store, expiry, rate limits, antiforgery), `/health` and its operator key, the RAG admin gate,
+  Operator sign-in including the dev path, the triage pipeline's redaction order, the Stripe webhook path, the EF
+  migrations, the compose bindings, and the gate scripts.
+- **Fixed: the tool server read warranty from the wall clock.** `find_device` asked the repository for "today" as
+  `DateTime.UtcNow` while the wizard asks `IClock`, so one unit could be in warranty on the wizard and out of it on
+  the tool server on the same day, and the demo's fixed date (`Demo:Today`) moved only the wizard. `DeviceLookupTools`
+  takes `IClock`, `AddRmaMcpServices` registers `SystemClock`, and `The_warranty_date_comes_from_the_injected_clock`
+  pins the date the repository is asked about — the fake records it, because a fake that recomputed warranty would
+  agree with whatever it was handed. Mutation: restoring `DateTime.UtcNow` fails that fact and nothing else. 69 MCP
+  facts pass, 0 skipped.
+- **Fixed: two statements that were not true.** `mutation.yml` carried `timeout-minutes: 120` under a comment calling
+  it four hours; the comment now says two. The README's mutation section read as though the nightly passes; it now says
+  the committed budget is unmeasured, why the last completed run's numbers could not be written down, and that the job
+  is red until a run kills something and records its counts.
+- **Open, and the owner's to decide (left unchanged):** plan.md §2 still presents F1–F6 as findings without the
+  "Resolved" status F7 carries, although P1/P2/P3/P8 shipped them and their tests exist; §1's baseline line (190
+  passed, 9 skipped) and the 2026-11-15 update (335) are stale beside today's 705. The mutation harness (same date,
+  above) is the only gate here that cannot currently pass, and its cause — mutants never reaching the tests — is a
+  decision about the tool rather than a one-line fix.
+- **Gate:** build 0 warnings and 0 errors under `-warnaserror`; `Mcp|GateScriptTests|CiWorkflowTests|PlanDocumentTests`
+  reports **94 passed, 0 failed, 0 skipped**; the full suite on the same base commit reports 705 passed, 0 skipped.

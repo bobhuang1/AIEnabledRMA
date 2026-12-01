@@ -23,8 +23,8 @@ jobs:
   mutation:
     # The gate publishes nothing and needs no service container: scripts/mutation.sh starts its own
     # PostgreSQL, because the live operation suites have to run for their mutants to be killed at
-    # all. Four hours is generous for two projects at standard mutation level; a run that hits it has
-    # hung rather than worked.
+    # all. Two hours is generous for two projects at standard mutation level on a runner with eight
+    # cores; a run that hits it has hung rather than worked.
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
