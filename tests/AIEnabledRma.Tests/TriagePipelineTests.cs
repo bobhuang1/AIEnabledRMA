@@ -221,6 +221,29 @@ public sealed class TriagePipelineTests
         Assert.Equal(0d, result.Verdict.Confidence);
     }
 
+    /// <summary>
+    /// A member the contract declares required can still arrive as JSON <c>null</c>. The
+    /// deserialiser assigns it over the record's default, so the object is the agreed shape, and
+    /// every pass that reads it afterwards throws instead of returning the fail-closed result: the
+    /// customer gets a 500 where the design promises a person will look.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"resolved\": false, \"confidence\": 0.8, \"summary\": \"x\", \"steps\": null, \"article_ids\": []}")]
+    [InlineData("{\"resolved\": false, \"confidence\": 0.8, \"summary\": \"x\", \"steps\": [], \"article_ids\": null}")]
+    [InlineData("{\"resolved\": false, \"confidence\": 0.8, \"summary\": null, \"steps\": [], \"article_ids\": []}")]
+    [InlineData("{\"resolved\": false, \"confidence\": 0.8, \"summary\": \"x\", \"steps\": [null], \"article_ids\": []}")]
+    public async Task A_reply_whose_required_member_is_null_fails_closed_rather_than_throwing(string output)
+    {
+        var (pipeline, _) = Build(modelOutput: output);
+
+        var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
+
+        Assert.True(result.UsedFallback);
+        Assert.Equal("schema-validation-failed", result.FailureReason);
+        Assert.False(result.Verdict.Resolved);
+        Assert.Equal(0d, result.Verdict.Confidence);
+    }
+
     [Fact]
     public async Task Oversized_output_is_rejected_without_being_parsed()
     {

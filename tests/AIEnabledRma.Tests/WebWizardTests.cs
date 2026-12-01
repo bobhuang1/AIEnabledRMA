@@ -970,6 +970,68 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.Equal(linesBefore, await db.RmaLines.CountAsync(ct));
     }
 
+    /// <summary>
+    /// The region code drives a policy decision — a region the policy hands to a person — and the
+    /// chooser is a step in the middle of one submission, not a new one. Dropped on the way through
+    /// it, a return that must be reviewed was created as though the customer had never named a
+    /// region, which is a policy answer computed from less than they said.
+    /// </summary>
+    [Fact]
+    public async Task The_region_a_visitor_typed_survives_the_chooser()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await using var factory = _factory!.WithWebHostBuilder(builder =>
+            builder.UseSetting("RmaPolicy:HumanReviewOnlyRegions:0", "ZZ"));
+
+        var client = factory.CreateClient(
+            new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
+
+        await using var db = CreateContext();
+        var requestsBefore = await db.RmaRequests.CountAsync(ct);
+        var itemsBefore = await db.ReviewItems.CountAsync(ct);
+
+        var start = await client.GetAsync("/RmaWizard/Start", ct);
+        var chooser = await PostStepAsync(
+            client,
+            "/RmaWizard/Start",
+            TokenOf(await start.Content.ReadAsStringAsync(ct)),
+            [
+                ("Customer", "Smyth"),
+                ("Identifiers", EligibleSerial),
+                ("CurrencyCode", CurrencyCode),
+                ("RegionCode", "ZZ"),
+            ],
+            ct);
+
+        Assert.StartsWith("/RmaWizard/ChooseCustomer", chooser.Path, StringComparison.Ordinal);
+
+        var chooserHtml = await chooser.Page.Content.ReadAsStringAsync(ct);
+        var carried = Regex.Match(chooserHtml, "name=\"region\"[^>]*value=\"(?<region>[^\"]*)\"");
+        Assert.True(carried.Success, "the chooser did not carry the region on");
+        Assert.Equal("ZZ", carried.Groups["region"].Value);
+
+        await PostStepAsync(
+            client,
+            "/RmaWizard/ChooseCustomer",
+            TokenOf(chooserHtml),
+            [
+                ("customerId", string.Empty),
+                ("identifiers", EligibleSerial),
+                ("offer", OfferOf(chooserHtml)),
+                ("region", carried.Groups["region"].Value),
+            ],
+            ct);
+
+        // The policy's answer, not the page: a return from that region is queued for a person
+        // instead of being created, so the run leaves one review item and no new return.
+        Assert.Equal(requestsBefore, await db.RmaRequests.CountAsync(ct));
+        Assert.Equal(itemsBefore + 1, await db.ReviewItems.CountAsync(ct));
+
+        var item = await db.ReviewItems.OrderBy(i => i.CreatedAtUtc).LastAsync(ct);
+        Assert.Equal(AIEnabledRma.Domain.Operations.ReviewSources.StartRefused, item.Source);
+    }
+
     [Fact]
     public async Task An_ineligible_serial_is_reported_and_creates_no_request()
     {

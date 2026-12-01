@@ -1152,3 +1152,40 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   "Sorry" back in the list fails the new fact alone (17 of 18 pass); removing "this is" from the cue also fails
   the new fact alone, and `A_product_name_is_not_a_person_even_after_a_cue` passes under it — the measurement behind
   keeping the cue and trimming the list instead.
+
+## 2026-11-30 — Review against the plan: a null-shaped reply, a region lost at the chooser, and the gate's own build
+
+- **The pushed tree did not build under the gate it ships.** `HealthProbeTests.Answering` discarded the count from
+  `stream.ReadAsync(request)`. `dotnet test` runs that as a warning; `scripts/verify-all.sh suite` and
+  `.github/workflows/ci.yml` both build with `-warnaserror`, so `50b1a73` — the RAG readiness commit, already on
+  `origin/main` — fails CI at the build step before a single test runs. The count is kept and a client that sent
+  nothing is answered by closing, which is what the fixture already meant. Found by running the gate rather than the
+  focused tests, which is the only thing that applies `-warnaserror`.
+- **A model reply that sends a required member as `null` threw instead of failing closed.** `ParseVerdict` accepted
+  `"summary": null`, `"steps": null`, `"article_ids": null` and `"steps": [null]` as the agreed shape — System.Text.Json
+  assigns null over the record's default — and the first pass to read the member threw a NullReferenceException inside
+  `VerifyAndClamp`: a 500 where the design promises the fail-closed fallback. `ParseVerdict` now returns null for each
+  of those, the same path as output that is not JSON.
+  `A_reply_whose_required_member_is_null_fails_closed_rather_than_throwing` pins all four shapes.
+- **The region a visitor typed was dropped when the wizard sent them through the chooser.** `RmaPolicyEvaluator` reads
+  `RegionCode`, and `RmaPolicy:HumanReviewOnlyRegions` escalates the return to a person; the chooser is the middle of
+  one submission. `Start` carried the identifiers and the offer onward, and `ChooseCustomer` neither posted the region
+  nor handed one to `StartAsync`, so a return from a review-only region was created as though no region had been
+  named. The region now travels with the offer and is passed to the policy.
+  `The_region_a_visitor_typed_survives_the_chooser` drives Start → chooser → `ChooseCustomer` with
+  `HumanReviewOnlyRegions:0 = ZZ` and asserts one review item and no new return.
+- **The name pass is measured over the shipped corpus now.** The cost of the P3 trim — a capitalised continuation
+  after a cue is masked — was recorded in a unit test, but nothing said what the pass does to the nineteen articles a
+  prompt is actually built from. `The_redactor_leaves_the_shipped_articles_as_they_are_written` redacts every article
+  with a session of its own, asserts the text comes back unchanged, and redacts a control sentence
+  (`This is Marcus Webb, my email is …`) that must change, so a redactor that stopped matching cannot make the zero
+  vacuous. The corpus today: 19 articles, 0 redactions.
+- **Found and left alone, because the fix is a measurement and not an edit:** `mutation/baseline.json` holds `9999`
+  for both budgets, so `scripts/mutation.sh` cannot fail on survivors, while the README prints `102 (budget 102)`. A
+  budget copied from that sample would be a number nobody measured; the honest fix is a full mutation run recorded in
+  a new entry.
+- **Gate:** `suite` 704 passed, 0 failed, 0 skipped, `all requested gates passed` — run on a copy of `ecb00f7` with
+  this change's files laid over it, because the working tree also carries the owner's in-progress `BuildRevision`
+  move, which this change does not touch. Mutations: removing the null-member guard fails exactly the four new theory
+  rows (28 of 32 pipeline facts still pass); dropping `RegionCode` from `ChooseCustomer` fails the new wizard fact
+  alone.

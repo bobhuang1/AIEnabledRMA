@@ -854,6 +854,14 @@ bullets stay as requirements.
   and the workflow's `IClock` are one instance behind both seams now, so the clock this test moves is the clock
   every step sees; a test that moved only one of them could not post a step that reads the other.
 
+- The region code a visitor types is a policy input (`RmaPolicy:HumanReviewOnlyRegions` escalates the return to a
+  person), and the chooser is the middle of one submission rather than a new one. It was dropped there: `Start`
+  carried the identifiers and the offer onward, and `ChooseCustomer` neither posted the region nor handed one to
+  `StartAsync`, so a return from a review-only region was created as though no region had been named. The region now
+  travels with the offer, and `The_region_a_visitor_typed_survives_the_chooser` drives Start → chooser →
+  `ChooseCustomer` with `HumanReviewOnlyRegions:0 = ZZ` and asserts one review item and no new return. Mutation:
+  removing `RegionCode` from the POST fails that fact alone.
+
 ### P9. Real payment gateway (M) — D5
 
 > **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).

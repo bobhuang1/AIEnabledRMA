@@ -482,6 +482,20 @@ public sealed partial class TriagePipeline(
             return null;
         }
 
+        // A member the contract declares required can still arrive as JSON `null`, and
+        // System.Text.Json assigns that null over the record's default: the object then passes the
+        // shape check here and throws a NullReferenceException further down, in the citation pass,
+        // where the caller turns it into a 500. A null member is malformed output, not an empty
+        // list, so it fails closed here with the rest of the output that does not match.
+        if (verdict is null
+            || verdict.Summary is null
+            || verdict.Steps is null
+            || verdict.Steps.Any(step => step is null)
+            || verdict.ArticleIds is null)
+        {
+            return null;
+        }
+
         return verdict;
     }
 

@@ -112,6 +112,7 @@ public sealed class RmaWizardController(
             {
                 identifiers = string.Join('|', identifiers),
                 offer,
+                region = NullIfBlank(form.RegionCode),
             });
         }
 
@@ -155,11 +156,11 @@ public sealed class RmaWizardController(
     /// returns history.
     /// </summary>
     [HttpGet]
-    public IActionResult ChooseCustomer(string? identifiers, string? offer)
+    public IActionResult ChooseCustomer(string? identifiers, string? offer, string? region)
     {
         var matches = OfferedAccounts(offer) ?? [];
 
-        return View(new ChooseCustomerViewModel(matches, identifiers, offer ?? string.Empty));
+        return View(new ChooseCustomerViewModel(matches, identifiers, offer ?? string.Empty, region));
     }
 
     private static string OfferKey(string offer) => $"rma-chooser:{offer}";
@@ -188,6 +189,7 @@ public sealed class RmaWizardController(
         string? customerId,
         string identifiers,
         string? offer,
+        string? region,
         CancellationToken cancellationToken)
     {
         // An empty id is the "no account is mine" choice, and it is only available to a visitor
@@ -229,6 +231,7 @@ public sealed class RmaWizardController(
                 Devices = lookups,
                 Today = today,
                 CustomerId = id,
+                RegionCode = NullIfBlank(region),
             },
             cancellationToken);
 
@@ -697,7 +700,8 @@ public sealed class RmaWizardController(
     public sealed record ChooseCustomerViewModel(
         IReadOnlyList<CustomerMatchView> Matches,
         string? Identifiers,
-        string Offer);
+        string Offer,
+        string? Region);
 
     public sealed record MaskedAddressView(Guid Id, string? Label, string Masked, bool IsDefault);
 

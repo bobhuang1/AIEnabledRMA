@@ -83,9 +83,18 @@ public sealed class HealthProbeTests
                     using var stream = client.GetStream();
 
                     // The request is read only so the response is not written into a socket whose
-                    // peer is still sending; its content plays no part in the answer.
+                    // peer is still sending; its content plays no part in the answer. The count is
+                    // kept rather than discarded: an inexact read here is the fixture's design, and
+                    // CA2022 - an error under the gate's -warnaserror - is about ignoring it.
                     var request = new byte[2048];
-                    await stream.ReadAsync(request);
+                    var received = await stream.ReadAsync(request);
+
+                    // A client that sent nothing is answered by closing: there is no request to
+                    // reply to, and writing into a connection it has already given up on is noise.
+                    if (received == 0)
+                    {
+                        return;
+                    }
 
                     var body = "{\"status\":\"ok\"}";
                     var response =

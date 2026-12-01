@@ -1,3 +1,4 @@
+using AIEnabledRma.Privacy;
 using AIEnabledRma.Rag.Knowledge;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -61,6 +62,69 @@ public sealed class ShippedKnowledgeBaseTests
             result.Articles,
             a => a.Body.Contains(ArticleSanitizer.NeutralisedLine, StringComparison.Ordinal)
                  || a.Title.Contains(ArticleSanitizer.NeutralisedLine, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The redactor's name pass reads prose as though a person had typed it, while the corpus is
+    /// written in the vocabulary of a product manual: capitalised product words, and sentences that
+    /// open "This is…". It is measured over the shipped articles here, because a redaction in this
+    /// corpus is invisible everywhere else — the article still loads, its hash still matches, and
+    /// the sentence the author wrote is replaced by a placeholder in every prompt built from it.
+    /// </summary>
+    /// <remarks>
+    /// The control at the end is what makes the rest worth reading: a redactor that matched nothing
+    /// would leave every article unchanged and this test green, so one sentence that must change is
+    /// asserted to change. When an added article legitimately names a person, the failure names the
+    /// article, so the answer is to review what the placeholder costs there rather than widen the
+    /// assertion.
+    /// </remarks>
+    [Fact]
+    public void The_redactor_leaves_the_shipped_articles_as_they_are_written()
+    {
+        var root = KnowledgeBaseDirectory();
+
+        var loader = new KnowledgeBaseLoader(
+            NullLogger<KnowledgeBaseLoader>.Instance,
+            Options.Create(new KnowledgeBaseOptions { RequireReview = true }));
+
+        var result = loader.Load(root);
+        Assert.NotEmpty(result.Articles);
+
+        var redactor = new PiiRedactor();
+        var changed = new List<string>();
+
+        foreach (var article in result.Articles)
+        {
+            // One session per article, because the pipeline begins one per request and a shared
+            // session would make the placeholders' numbers depend on the order the corpus is read.
+            var redacted = redactor.BeginSession().Redact(article.Body);
+
+            if (!string.Equals(redacted.Text, article.Body, StringComparison.Ordinal))
+            {
+                changed.Add(
+                    $"{article.Id} ({article.SourcePath}): "
+                    + string.Join(
+                        ", ",
+                        redacted.Counts
+                            .OrderBy(count => count.Key, StringComparer.Ordinal)
+                            .Select(count => $"{count.Key}={count.Value}")));
+            }
+        }
+
+        Assert.True(
+            changed.Count == 0,
+            "the redactor replaced text in the shipped corpus, so the prompt built from these "
+            + "articles no longer carries what the author wrote:"
+            + Environment.NewLine
+            + string.Join(Environment.NewLine, changed));
+
+        // The control: the same redactor, on a sentence shaped like the ones the pass exists for.
+        var control = redactor
+            .BeginSession()
+            .Redact("This is Marcus Webb, my email is marcus@example.com.");
+
+        Assert.DoesNotContain("Marcus", control.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("marcus@example.com", control.Text, StringComparison.Ordinal);
     }
 
     /// <summary>
