@@ -1246,3 +1246,26 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   is killed with its children, then `measured`, `mutants`, `survivors` and `noCoverage` recorded from its report.
 - **Gate:** `MutationGateTests`, `GateScriptTests` and `PlanDocumentTests` pass (27 facts); the refusal was exercised
   against the committed file and against a measured one, and no container was created by the refused run.
+
+## 2026-12-01 — The mutation gate completes, and runs the original code
+
+- **What the run produced.** The privacy project finished in eighteen minutes, in a container working on its own
+  file system rather than the Windows bind mount, with a watchdog for the test hosts Stryker's timeout leaves behind:
+  178 mutants created, 3 compile errors, 17 ignored by the block filter, **158 tested, 158 survived, 0 killed,
+  0 no-coverage, mutation score 0.00 %**. The JSON report has no `killedBy` on any mutant.
+- **That zero is the harness, not the redactor.** Two measurements say so. Rebuilding `AIEnabledRma.Privacy` with
+  `"EMAIL"` changed to `"MAIL"` and running the gate's own test filter leaves 21 of 21 green, because the test bin
+  still holds the old assembly; rebuilding the test project makes 5 of those tests fail, so the suite does catch that
+  change. Mutant 75 in the report is exactly that `"EMAIL"` → `""` mutation, and running the instrumented test bin with
+  the active-mutation variable set for it (`ActiveMutation=75`) again leaves 21 of 21 green. The instrumented assembly
+  carries Stryker's coverage relay and its namespace, and no activation channel at all — the mutated code is not what
+  the tests execute.
+- **So the budget stays unmeasured.** Writing 158 survivors into `mutation/baseline.json` would be the defect this gate
+  exists to stop, made permanent: 158 is every mutant the run tested, so no later run could ever exceed it and the
+  nightly could never fail again. A budget has to come from a run that kills something.
+- **What has to happen first.** Make the harness apply a mutation the suite can see — Stryker 5.1's switching does not
+  activate for this test project, whether from its configuration or its version — and prove it by killing one mutant
+  before any number is recorded. The domain project carries the second problem: its filtered suite includes the
+  live-PostgreSQL operations tests, so a mutant there costs minutes rather than seconds.
+- **Gate:** the mutation-gate facts still pass (`MutationGateTests`, `GateScriptTests`, `PlanDocumentTests`), the run's
+  report and container were deleted afterwards, and this entry changed no repository file but itself.
