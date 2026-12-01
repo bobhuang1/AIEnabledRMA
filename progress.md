@@ -1192,12 +1192,17 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 
 ## 2026-11-30 — The name pass measured over the shipped corpus: 19 articles, nothing redacted
 
-- **What was measured.** The redactor's name pass was run over every shipped article — all nineteen under
+- **What was measured.** The redactor's name pass was run over the body of every shipped article — all nineteen under
   `knowledge-base/` — through the real `KnowledgeBaseLoader`, in a throwaway copy of the tree with a temporary xUnit
   fact. This is the question P3's trim cannot answer from a unit test: does a cue written for a customer's sentence
   redact the prose of a product manual?
 - **The answer is no.** 19 articles, 0 lines changed, 0 placeholders: the corpus comes back exactly as written, and
   the pass never fired on a heading, a product word or a sentence in the articles.
+- **What the run covered: bodies only.** The temporary fact redacted `article.Body`; the front-matter
+  `title:` line never went through the redactor, so the zero above says nothing about titles. The prompt carries
+  the title on its own `TITLE:` line, so the fact now redacts both and names the article and the part that
+  changed (`TITLE:` or `body:`): the nineteen titles come back unchanged like the bodies, and naming a person in
+  one article's title with its reviewed hash re-signed fails it as `kb-0005 … TITLE: NAME=1`.
 - **The zero is the corpus, not a dead harness.** The same session redacted the control sentence "Mr McDonald" to
   `[NAME_1]`, so the pass was live while the articles went through it.
 - **Why it passes that way.** The corpus holds 13 cue occurrences and every one is `this is` followed by a lowercase

@@ -1,3 +1,4 @@
+using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Privacy;
 using AIEnabledRma.Rag.Knowledge;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -70,6 +71,8 @@ public sealed class ShippedKnowledgeBaseTests
     /// open "This is…". It is measured over the shipped articles here, because a redaction in this
     /// corpus is invisible everywhere else — the article still loads, its hash still matches, and
     /// the sentence the author wrote is replaced by a placeholder in every prompt built from it.
+    /// The title is measured beside the body: the prompt carries it on its own <c>TITLE:</c> line, so a
+    /// name there reaches the model exactly as a name in the snippet does.
     /// </summary>
     /// <remarks>
     /// The control at the end is what makes the rest worth reading: a redactor that matched nothing
@@ -97,18 +100,12 @@ public sealed class ShippedKnowledgeBaseTests
         {
             // One session per article, because the pipeline begins one per request and a shared
             // session would make the placeholders' numbers depend on the order the corpus is read.
-            var redacted = redactor.BeginSession().Redact(article.Body);
+            var session = redactor.BeginSession();
 
-            if (!string.Equals(redacted.Text, article.Body, StringComparison.Ordinal))
-            {
-                changed.Add(
-                    $"{article.Id} ({article.SourcePath}): "
-                    + string.Join(
-                        ", ",
-                        redacted.Counts
-                            .OrderBy(count => count.Key, StringComparer.Ordinal)
-                            .Select(count => $"{count.Key}={count.Value}")));
-            }
+            // Both halves of what the prompt carries: the title is its own TITLE: line and the body
+            // is the snippet, and a name in either one reaches the model.
+            RecordChange(changed, article, "TITLE", article.Title, session.Redact(article.Title));
+            RecordChange(changed, article, "body", article.Body, session.Redact(article.Body));
         }
 
         Assert.True(
@@ -125,6 +122,31 @@ public sealed class ShippedKnowledgeBaseTests
 
         Assert.DoesNotContain("Marcus", control.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("marcus@example.com", control.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Records one line naming the article, which part of it changed, and the counts by kind — never
+    /// the replaced values, which is the same rule the redactor's own logging follows.
+    /// </summary>
+    private static void RecordChange(
+        ICollection<string> changed,
+        KnowledgeArticle article,
+        string part,
+        string original,
+        PiiRedactionResult redacted)
+    {
+        if (string.Equals(redacted.Text, original, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        changed.Add(
+            $"{article.Id} ({article.SourcePath}) {part}: "
+            + string.Join(
+                ", ",
+                redacted.Counts
+                    .OrderBy(count => count.Key, StringComparer.Ordinal)
+                    .Select(count => $"{count.Key}={count.Value}")));
     }
 
     /// <summary>
