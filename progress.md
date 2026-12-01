@@ -1269,3 +1269,15 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   live-PostgreSQL operations tests, so a mutant there costs minutes rather than seconds.
 - **Gate:** the mutation-gate facts still pass (`MutationGateTests`, `GateScriptTests`, `PlanDocumentTests`), the run's
   report and container were deleted afterwards, and this entry changed no repository file but itself.
+
+## 2026-12-01 — The title half of the corpus fact is pinned by its own mutation
+
+- **The fact measures titles as well as bodies, and the mutation that says so is inside it.** One real article's
+  title is prefixed with "Mr Harrison" and travels through the same loop as the nineteen shipped articles, because a
+  control that sits outside the loop proves the redactor works and not that the loop redacts titles. The loop has to
+  report exactly one change — that article, `TITLE:`, `NAME=1` — and none for the corpus.
+- **Both directions measured.** As written the fact passes (1 passed). With the loop's title line deleted it fails
+  with "the corpus has to come back as it was written, and the mutated title has to be the one change, reported
+  against TITLE:" — so a loop that stopped redacting titles is red rather than quietly green.
+- **Gate:** `The_redactor_leaves_the_shipped_articles_as_they_are_written` passes in a `193437b` copy of the tree with
+  this file; the removed-title-line variant fails. The shipped corpus is unmodified.

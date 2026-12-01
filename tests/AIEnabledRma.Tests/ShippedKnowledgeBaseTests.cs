@@ -75,11 +75,12 @@ public sealed class ShippedKnowledgeBaseTests
     /// name there reaches the model exactly as a name in the snippet does.
     /// </summary>
     /// <remarks>
-    /// The control at the end is what makes the rest worth reading: a redactor that matched nothing
-    /// would leave every article unchanged and this test green, so one sentence that must change is
-    /// asserted to change. When an added article legitimately names a person, the failure names the
-    /// article, so the answer is to review what the placeholder costs there rather than widen the
-    /// assertion.
+    /// The two controls are what make the rest worth reading. A redactor that matched nothing would
+    /// leave every article unchanged, so one sentence that must change is asserted to change; and a
+    /// loop that never passed a title through the redactor would be equally green, so one real
+    /// article's title is mutated with an honourific and has to be reported against <c>TITLE:</c>.
+    /// When an added article legitimately names a person, the failure names the article and the part,
+    /// so the answer is to review what the placeholder costs there rather than widen the assertion.
     /// </remarks>
     [Fact]
     public void The_redactor_leaves_the_shipped_articles_as_they_are_written()
@@ -96,7 +97,12 @@ public sealed class ShippedKnowledgeBaseTests
         var redactor = new PiiRedactor();
         var changed = new List<string>();
 
-        foreach (var article in result.Articles)
+        // The mutation this fact is measured against: one real article, with an honourific in its
+        // title, travelling through the same loop as the corpus. A loop that stopped redacting
+        // titles would leave the list below empty, and the assertion would pass for the wrong reason.
+        var probe = result.Articles[0] with { Title = "Mr Harrison on " + result.Articles[0].Title };
+
+        foreach (var article in result.Articles.Append(probe))
         {
             // One session per article, because the pipeline begins one per request and a shared
             // session would make the placeholders' numbers depend on the order the corpus is read.
@@ -109,11 +115,14 @@ public sealed class ShippedKnowledgeBaseTests
         }
 
         Assert.True(
-            changed.Count == 0,
-            "the redactor replaced text in the shipped corpus, so the prompt built from these "
-            + "articles no longer carries what the author wrote:"
+            changed.Count == 1,
+            "the corpus has to come back as it was written, and the mutated title has to be the one "
+            + "change, reported against TITLE:"
             + Environment.NewLine
             + string.Join(Environment.NewLine, changed));
+
+        Assert.Contains($"{probe.Id} (", changed[0], StringComparison.Ordinal);
+        Assert.Contains("TITLE: NAME=1", changed[0], StringComparison.Ordinal);
 
         // The control: the same redactor, on a sentence shaped like the ones the pass exists for.
         var control = redactor
