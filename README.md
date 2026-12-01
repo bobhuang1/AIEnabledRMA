@@ -516,18 +516,18 @@ MUTATION_PROJECTS=privacy scripts/mutation.sh   # one of them, while working on 
 
 It runs [Stryker.NET](https://stryker-mutator.io) inside the pinned SDK image (pinned in
 `.config/dotnet-tools.json`), starts its own PostgreSQL because the operation suites are live, counts
-what survived from the JSON report, and compares that number with `mutation/baseline.json`:
+what survived from the JSON report, and compares the counts with `mutation/baseline.json`. Two numbers
+are compared: mutants no test killed (`survivors`) and mutants no test even reached (`never executed`).
 
-```
-  killed:         168
-  survivors:      102 (budget 102)
-  never executed: 0 (budget 0)
-```
+A budget is a measurement or it is nothing. The file therefore records the date it was measured
+(`measured`) and the mutant total the budgets were taken against (`mutants`); the script refuses a file
+with no date, with no total, or with a budget larger than that total, because a number nothing can
+exceed cannot fail. The placeholder this file used to hold (`9999`) passed every night for exactly that
+reason, and the run prints the counts beside the budgets and the total they were compared with.
 
 The budget must not rise. A survivor is either a missing test or an equivalent mutant, and raising the
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
-budget that moves silently is the hand-run step this replaced. Two numbers are compared: mutants no
-test killed (`survivors`) and mutants no test even reached (`never executed`).
+budget that moves silently is the hand-run step this replaced.
 
 `.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
@@ -1035,11 +1035,13 @@ liveness or readiness probe and read a green result as "the app can serve return
 `deploy/prod.env.example` to `prod.env` (ignored by git) and fill it in; compose refuses to start while any
 required value is missing.
 
-- Every image names the commit it was built from, in its label and in the RAG host's first log line. The pack
-  passes it, so the deploy command carries it:
-  `GIT_REVISION=$(git rev-parse HEAD) docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build`.
-  Compose cannot run git, so a build given no revision says `unknown` in both places rather than guessing at one;
-  `scripts/verify-images.sh` builds the pack with the checkout's commit and asserts both.
+- Every image names the commit it was built from, in its label and in the RAG host's first log line.
+  Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
+  commit, refuses when git cannot name one rather than labelling the images `unknown`, and runs
+  `up -d --build` against `prod.env` (`PROD_ENV_FILE` overrides the file; any compose subcommand can be
+  passed instead of the default). A bare `docker compose ... up -d --build` still works and writes
+  `unknown`, which is the state the script removes from the documented path;
+  `scripts/verify-images.sh` builds the pack with the same value and asserts both places it lands.
 - Base images are pinned by digest. All three images copy their lock files and restore with `--locked-mode`, so
   a dependency change that was not committed fails the image build instead of being resolved from the feed.
 - App containers run as non-root with a read-only root filesystem, `no-new-privileges` and no capabilities.

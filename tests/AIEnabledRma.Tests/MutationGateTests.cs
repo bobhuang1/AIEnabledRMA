@@ -99,6 +99,44 @@ public sealed class MutationGateTests
         Assert.False(string.IsNullOrWhiteSpace(baseline.GetProperty("measured").GetString()));
     }
 
+    /// <summary>
+    /// The budget is a gate only if it can fail. This file used to hold 9999 for both numbers — larger
+    /// than every mutant either project can produce — so the script compared a real count against a
+    /// value nothing could exceed and the nightly job reported a pass with no measurement behind it.
+    /// </summary>
+    /// <remarks>
+    /// The rule is "no budget larger than the mutant total the file records", not "not 9999": the
+    /// sentinel was the symptom, and any constant above the run would fail the same way. The committed
+    /// numbers are checked by the script at run time rather than here — a suite fact on the file would
+    /// turn every change red until a run of hours completes, which is how the sentinel got there. What
+    /// this pins is that the refusals exist and, more importantly, that they come before the comparison
+    /// they are meant to guard: a check after it cannot stop a pass.
+    /// </remarks>
+    [Fact]
+    public void A_budget_that_was_never_measured_is_refused_before_it_is_compared()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        var refusesDate = script.IndexOf("records no measurement date", StringComparison.Ordinal);
+        var refusesTotal = script.IndexOf("does not record the mutant total", StringComparison.Ordinal);
+        var refusesTooLarge = script.IndexOf("is larger than the", StringComparison.Ordinal);
+        var comparesSurvivors = script.IndexOf("if [ \"$SURVIVED\" -gt \"$budget_survived\" ]", StringComparison.Ordinal);
+        var comparesUncovered = script.IndexOf("if [ \"$NO_COVERAGE\" -gt \"$budget_uncovored\" ]", StringComparison.Ordinal);
+
+        Assert.True(refusesDate > 0, "the script does not refuse a file with no measurement date");
+        Assert.True(refusesTotal > 0, "the script does not refuse a file with no mutant total");
+        Assert.True(refusesTooLarge > 0, "the script does not refuse a budget larger than the run");
+        Assert.True(comparesSurvivors > 0 && comparesUncovered > 0);
+
+        Assert.True(
+            refusesDate < comparesSurvivors && refusesTotal < comparesSurvivors && refusesTooLarge < comparesSurvivors,
+            "the budget refusals have to run before the comparison they guard, or a sentinel still passes");
+
+        // The total comes from the report's own mutant entries, not from a constant in the file.
+        Assert.Contains("mutants += 1", script, StringComparison.Ordinal);
+        Assert.Contains("MUTANTS=", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_tool_version_is_pinned_where_every_other_tool_is()
     {

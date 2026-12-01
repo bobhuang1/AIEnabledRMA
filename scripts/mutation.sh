@@ -66,6 +66,35 @@ winpath() {
 command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
 [ -f "$BASELINE" ] || fail "mutation" "$BASELINE is missing: the run has nothing to compare against"
 
+# A budget is a measurement or it is nothing. This file used to hold 9999 for both numbers: a value no
+# run can reach, so the comparison below could never fail and the nightly job reported a pass without
+# ever having measured anything. The file therefore has to name the mutant total its budgets were taken
+# from, and a budget larger than that total is refused here rather than noticed in a review.
+budget_field() { python -c "import json;print(json.load(open('$BASELINE')).get('$1',''))"; }
+
+budget_measured=$(budget_field measured)
+budget_mutants=$(budget_field mutants)
+budget_survived=$(budget_field survivors)
+budget_uncovored=$(budget_field noCoverage)
+
+[ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
+
+case "$budget_mutants" in
+    ''|*[!0-9]*) fail "mutation" "$BASELINE does not record the mutant total its budgets were measured against (mutants): a budget nothing can be compared with is a placeholder, not a budget" ;;
+esac
+[ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants, so nothing was measured"
+
+case "$budget_survived" in
+    ''|*[!0-9]*) fail "mutation" "$BASELINE:survivors is not a whole number" ;;
+esac
+case "$budget_uncovored" in
+    ''|*[!0-9]*) fail "mutation" "$BASELINE:noCoverage is not a whole number" ;;
+esac
+
+if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
+    fail "mutation" "a budget in $BASELINE is larger than the $budget_mutants mutants the run it records could produce, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
+fi
+
 printf '\n== mutation: %s, budget in %s\n' "$PROJECTS" "$BASELINE"
 
 # The operations suites talk to PostgreSQL, and a mutant they would have killed cannot be called
@@ -124,6 +153,7 @@ projects = sys.argv[2].split()
 survived = 0
 killed = 0
 no_coverage = 0
+mutants = 0
 files = 0
 
 for project in projects:
@@ -136,6 +166,7 @@ for project in projects:
         files += 1
         for mutant in entry.get("mutants", []):
             status = mutant.get("status")
+            mutants += 1
             if status == "Survived":
                 survived += 1
             elif status == "Killed":
@@ -147,6 +178,7 @@ print(f"SURVIVED={survived}")
 print(f"KILLED={killed}")
 print(f"NO_COVERAGE={no_coverage}")
 print(f"FILES={files}")
+print(f"MUTANTS={mutants}")
 PY
 
 cat "$WORK/counts.env"
@@ -154,12 +186,10 @@ cat "$WORK/counts.env"
 
 [ "${FILES:-0}" -gt 0 ] || fail "mutation" "the reports covered no files, so nothing was mutated"
 
-budget_survived=$(python -c "import json;print(json.load(open('$BASELINE'))['survivors'])")
-budget_uncovored=$(python -c "import json;print(json.load(open('$BASELINE'))['noCoverage'])")
-
 printf '\n  killed:         %s\n' "${KILLED:-0}"
 printf '  survivors:      %s (budget %s)\n' "$SURVIVED" "$budget_survived"
 printf '  never executed: %s (budget %s)\n' "$NO_COVERAGE" "$budget_uncovored"
+printf '  mutants:        %s (budget measured against the %s this run saw)\n' "${MUTANTS:-0}" "$budget_mutants"
 
 status=0
 if [ "$SURVIVED" -gt "$budget_survived" ]; then

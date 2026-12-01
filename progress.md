@@ -1210,3 +1210,34 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   redacts the same corpus in the suite, with the control, so an article that starts losing text fails a test.
 - **Gate:** the measurement changed no repository file; it ran in a tree copy that was deleted afterwards, and the
   fact that pins it is part of the `suite` run recorded in the entry above (704 passed, 0 failed, 0 skipped).
+
+## 2026-11-30 — The mutation budget has to be a measurement, and the run that was never possible
+
+- **The sentinel is refused now, before anything runs.** `mutation/baseline.json` held `9999` for both budgets, which
+  is larger than every mutant either project can produce, so `scripts/mutation.sh` compared a real count against a
+  number nothing could exceed: the nightly job reported a pass without a measurement behind it, and the README printed
+  `102 (budget 102)` from a run nobody can find. The file now has to record the date it was measured (`measured`), the
+  mutant total the budgets were taken against (`mutants`), and two integer budgets, and a budget larger than that total
+  is refused as the placeholder it is. The check runs where the file is first read, so an unmeasured baseline costs a
+  second rather than a mutation run, and the run prints the counts beside the budgets and the total it compared them
+  with.
+- **Pinned both ways.** `A_budget_that_was_never_measured_is_refused_before_it_is_compared` asserts the three refusals
+  exist and, the part that matters, that they come before the comparisons they guard — a check placed after the
+  comparison cannot stop a pass. Measured: with the sentinel in place the script exits 1 in under a second
+  (`does not record the mutant total ... a placeholder, not a budget`) without starting a container; with a file that
+  records a date and a total it gets past the check and starts the run. The README no longer prints budgets nobody
+  measured; it states the rule instead.
+- **The measurement was attempted twice and did not complete, which is why the file is still unmeasured.** The first
+  run (both projects, over the Windows bind mount) spent an hour without writing a report: `ps` inside the container
+  showed five orphaned `AIEnabledRma.Tests` hosts 25–31 minutes old, so the mutants whose tests hang rather than fail
+  leave their process tree behind when Stryker's timeout kills the runner, and each orphan kept burning CPU; a single
+  incremental build of the test project over the bind mount measured 7 minutes. A privacy-only run over the same mount
+  also reached no report after twenty minutes. A third attempt copied the tree into the container so the build ran on a
+  native file system — analysis dropped from minutes per project to seconds, and test processes churned at one to two
+  seconds each — and it still had not written a report when it was stopped.
+- **So the budget stays a sentinel on purpose, and the nightly is red until it does not.** Recording a number from
+  those partial runs would be the thing this change exists to prevent: a budget that no completed run produced. The
+  next step is a completed `scripts/mutation.sh` on a file system where the build is not the cost and where a hung test
+  is killed with its children, then `measured`, `mutants`, `survivors` and `noCoverage` recorded from its report.
+- **Gate:** `MutationGateTests`, `GateScriptTests` and `PlanDocumentTests` pass (27 facts); the refusal was exercised
+  against the committed file and against a measured one, and no container was created by the refused run.
