@@ -2,7 +2,11 @@
 # environment (an .env file kept out of git, or the orchestrator's secret store); every one marked
 # :? must be set or compose refuses to start. Nothing but the TLS proxy is published.
 #
-#   GIT_REVISION=$(git rev-parse HEAD) docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build
+#   scripts/prod-up.sh          # the deploy path: resolves the commit, then `up -d --build`
+#   scripts/prod-up.sh ps       # any compose subcommand, same environment and the same revision
+#
+# A bare `docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build` still runs, and
+# labels every image `unknown` - which is why the documented command is the script (see x-app-build).
 #
 name: aienabledrma-prod
 
@@ -21,10 +25,12 @@ x-app-env: &app-env
 
 # Every image this pack builds names the commit it was built from: the label is on the image, and
 # the RAG host logs the same value in its first line, because a deployment has only the container to
-# ask. Compose does not run git, so the value is passed in - the command at the top of this file sets
-# it - and the default is `unknown` rather than a required value. A developer's `up --build` is not a
-# release, and a sha copied into prod.env would outlive the checkout it named while still looking
-# like an answer. `unknown` is a claim nobody can misread as "this commit".
+# ask. Compose does not run git, so the value is passed in - scripts/prod-up.sh resolves it and
+# refuses when git cannot name one - and the default is `unknown` rather than a required value,
+# because the file is also what a developer's `up --build` and the backup units resolve. A
+# developer's `up --build` is not a release, and a sha copied into prod.env would outlive the
+# checkout it named while still looking like an answer. `unknown` is a claim nobody can misread as
+# "this commit"; a deployment that means it runs the script.
 x-app-build: &app-build
   context: .
   args:

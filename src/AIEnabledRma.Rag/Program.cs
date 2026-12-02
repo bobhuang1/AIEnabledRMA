@@ -1,3 +1,4 @@
+using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Rag;

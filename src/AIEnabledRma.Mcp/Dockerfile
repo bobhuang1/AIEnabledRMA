@@ -23,7 +23,11 @@ COPY src/AIEnabledRma.Mcp/AIEnabledRma.Mcp.csproj src/AIEnabledRma.Mcp/packages.
 RUN dotnet restore src/AIEnabledRma.Mcp/AIEnabledRma.Mcp.csproj --locked-mode
 
 COPY . .
-RUN dotnet publish src/AIEnabledRma.Mcp -c Release -o /app --no-restore
+# Declared in this stage, not only beside the label: an ARG does not cross a FROM, and this one is
+# what the publish below reads. Without it the property expanded to nothing and every image said
+# `unknown` while carrying the right label - the label's ARG is in the runtime stage.
+ARG GIT_REVISION=unknown
+RUN dotnet publish src/AIEnabledRma.Mcp -c Release -o /app --no-restore -p:GitRevision=$GIT_REVISION
 
 # The ASP.NET runtime, not the plain one: the same binary serves the streamable HTTP transport,
 # which needs the shared framework the stdio path never touches. stdio on this image behaves

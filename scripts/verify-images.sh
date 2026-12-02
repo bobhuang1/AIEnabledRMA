@@ -32,13 +32,15 @@
 # file was otherwise only resolved, and a stack that parses but does not start is the failure a
 # deployment finds first.
 #
-# The production pack's readiness probe is run here as well, because until it was, nothing ever did.
-# The RAG service answers with its own binary and --health-check, and the eleven-hour unhealthy
-# container was found by somebody looking at `docker ps`, not by a gate: the container ran, served
-# /health in half a millisecond and read unhealthy the whole time. The gate now starts that service
-# and asserts what Docker says about it, then runs the same probe by hand - exit 0 against the live
-# port, exit 1 against one nothing listens on - because a probe that cannot execute and a probe that
-# always says 0 are the two ways it goes wrong while every other check here stays green.
+# The production pack's readiness verdicts are read here as well, because until they were, nothing read
+# them: the eleven-hour unhealthy container was found by somebody looking at `docker ps`, not by a gate.
+# It ran, served /health in half a millisecond and read unhealthy the whole time. The gate now starts
+# all three application services and asserts what Docker says about each - web and mcp answer with the
+# pack's bash /dev/tcp probe, the RAG host with its own binary - then runs the RAG probe by hand, exit 0
+# against the live port and exit 1 against one nothing listens on, because a probe that cannot execute
+# and a probe that always says 0 are the two ways it goes wrong while every other check here stays
+# green. The hand-run half is RAG's alone: web and mcp have no probe subcommand to run, and their answer
+# is the healthcheck the pack ships.
 #
 # Usage:
 #   scripts/verify-images.sh
@@ -471,6 +473,11 @@ prod_wait_for_line() {
     return 1
 }
 
+# The services the pack starts and this gate asks about, named once: the boot, the wait for each log
+# line and the readiness verdict all read this list, so a service added to one and forgotten in another
+# is not a shape this script can take.
+PROD_APP_SERVICES="web mcp rag"
+
 # Docker's own verdict, from the healthcheck the pack declares. It is the assertion the eleven-hour
 # failure needed: the container was running and answering, the status said otherwise, and no check
 # anywhere read the status. A service with no healthcheck reports `none` here rather than waiting out
@@ -478,6 +485,10 @@ prod_wait_for_line() {
 #
 # Docker retries six times over a minute before it calls a probe unhealthy, so `unhealthy` is a probe
 # that does not work rather than a first answer that was slower than the probe's own timeout.
+#
+# Called once per service in PROD_APP_SERVICES. The assertion is the same for all three on purpose:
+# web and mcp answer with the pack's bash /dev/tcp probe and RAG with its own binary, so what a probe
+# is made of is the pack's business, and whether it ran at all is the only thing this can read.
 prod_wait_for_health() {
     local service=$1 container status="" waited=0
 
@@ -572,7 +583,7 @@ prod_boot_smoke() {
     # All three application services, because all three are what a deployment runs: the web host was
     # the only one this gate started, so a pack whose tool server or RAG host refused its own
     # configuration looked verified.
-    if ! prod_compose up -d --build web mcp rag >"$log" 2>&1; then
+    if ! prod_compose up -d --build $PROD_APP_SERVICES >"$log" 2>&1; then
         fail "prod compose boots" "docker compose up failed; last lines of its output:"
         tail -12 "$log" | sed 's/^/          /'
         rm -f "$log"
@@ -586,17 +597,21 @@ prod_boot_smoke() {
     # its line is ASP.NET's own "Application started".
     prod_wait_for_line web "$expected_articles article(s)" || { prod_cleanup; return; }
     prod_wait_for_line rag "$expected_articles article(s)" || { prod_cleanup; return; }
-    # The host's own statement of which commit it is. It is logged before the corpus check, so a
-    # container that refuses its corpus has still named itself, and this reads the pack's build -
-    # the path a deployment runs, not the buildx one above.
+    # Each host's own statement of which commit it is, because the container is what an operator can
+    # ask and `docker inspect` should not be the only way to get an answer. Logged before the corpus
+    # check, so a container that refuses its corpus has still named itself. Asserted for all three:
+    # the labels were fixed first and only the RAG host said the value out loud, which is how a
+    # deployment could be identified from its image metadata and not from its log.
+    prod_wait_for_line web "AIEnabledRma.Web revision $REVISION" || { prod_cleanup; return; }
     prod_wait_for_line rag "AIEnabledRma.Rag revision $REVISION" || { prod_cleanup; return; }
+    prod_wait_for_line mcp "AIEnabledRma.Mcp revision $REVISION" || { prod_cleanup; return; }
     prod_wait_for_line mcp "Application started" || { prod_cleanup; return; }
 
     # A container that logs its line and exits a second later has not booted. The pause is short
     # because the assertion is about the composition starting, not about serving traffic.
     sleep 3
 
-    for service in web mcp rag; do
+    for service in $PROD_APP_SERVICES; do
         container=$(prod_compose ps -q "$service")
 
         if [ -n "$container" ] \
@@ -620,10 +635,20 @@ prod_boot_smoke() {
         fail "prod compose rag image revision label" "expected '$REVISION', got '$labelled'"
     fi
 
-    # Being up is not the question: readiness is, and it is asked of the pack's own service so the
-    # probe under test is the shipped one. Both are reported rather than the second skipped when the
-    # first fails - they fail for different reasons and each is worth reading.
-    prod_wait_for_health rag
+    # Being up is not the question: readiness is, and it is asked of every service the pack starts, so
+    # the probe under test is always the shipped one. The RAG host was not the only host whose verdict
+    # nothing read: web and mcp answer with the same bash /dev/tcp probe, and a bash that stopped
+    # executing there reads unhealthy exactly as quietly - the container serving /health for as long as
+    # nobody looks. Every verdict is reported rather than the later ones skipped when an earlier one
+    # fails; they fail for different reasons and each is worth reading.
+    for service in $PROD_APP_SERVICES; do
+        prod_wait_for_health "$service"
+    done
+
+    # The exit-code contract stays on the one host that has a binary to ask. Docker takes web's and
+    # mcp's answer from the pack's own healthcheck; the RAG host's --health-check is its own subcommand,
+    # and only it can be run by hand for both answers. Repeating the pack's command here would be the
+    # copy that drifts from the shipped probe while staying green.
     prod_rag_probe
 
     prod_cleanup

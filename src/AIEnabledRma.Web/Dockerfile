@@ -21,7 +21,11 @@ COPY src/AIEnabledRma.Web/AIEnabledRma.Web.csproj src/AIEnabledRma.Web/packages.
 RUN dotnet restore src/AIEnabledRma.Web/AIEnabledRma.Web.csproj --locked-mode
 
 COPY . .
-RUN dotnet publish src/AIEnabledRma.Web -c Release -o /app --no-restore
+# Declared in this stage, not only beside the label: an ARG does not cross a FROM, and this one is
+# what the publish below reads. Without it the property expanded to nothing and every image said
+# `unknown` while carrying the right label - the label's ARG is in the runtime stage.
+ARG GIT_REVISION=unknown
+RUN dotnet publish src/AIEnabledRma.Web -c Release -o /app --no-restore -p:GitRevision=$GIT_REVISION
 
 # The corpus is part of the image, not an optional mount. A host that starts without it answers every
 # question as though the corpus said nothing, so fail the build here instead of shipping that — the
