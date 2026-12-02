@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using AIEnabledRma.Rag.Knowledge;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -188,6 +190,46 @@ public sealed class KnowledgeBaseLoaderTests : IDisposable
 
         Assert.Equal(["kb-0002", "kb-0003"], article.Related);
         Assert.Equal(["Widget"], article.ProductScope);
+    }
+
+    /// <summary>
+    /// An article a structural pass cannot finish is refused and recorded, not thrown. The loader
+    /// runs while a host starts, so the alternative is one page ending startup; the instruction
+    /// pass already answers a timeout instead of throwing, and this pins the structural half to the
+    /// same fail-closed rule by the other route — the article is what fails.
+    /// </summary>
+    [Fact]
+    public void An_article_the_sanitiser_cannot_finish_is_refused_and_recorded()
+    {
+        // The pattern backtracks on purpose, so the timeout is the engine's own rather than a busy
+        // machine's. Only the pass list is substituted; the pipeline and the loader are the real
+        // ones.
+        var pathological = new Regex(
+            @"(a+)+$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(1));
+
+        IReadOnlyList<(string Name, Func<string, string> Apply)> passes =
+        [
+            ("pathological", text => pathological.Replace(text, string.Empty)),
+        ];
+
+        Write(
+            "kb-0001.md",
+            "---\nid: kb-0001\ntitle: Pathological\ncategory: power\n---\n\n"
+            + new string('a', 4096) + "b\n");
+
+        var loader = new KnowledgeBaseLoader(
+            NullLogger<KnowledgeBaseLoader>.Instance,
+            options: null,
+            body => ArticleSanitizer.Sanitise(body, passes));
+
+        var result = loader.Load(_root);
+
+        Assert.Empty(result.Articles);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Contains("kb-0001", error, StringComparison.Ordinal);
+        Assert.Contains("its body", error, StringComparison.Ordinal);
+        Assert.Contains("pathological", error, StringComparison.Ordinal);
     }
 
     [Fact]

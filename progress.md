@@ -1450,3 +1450,31 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   the full suite reports **713 passed, 0 failed, 0 skipped**, run serialized because the parallel
   default exhausted this machine's memory (`ArticleSanitizerTests.A_pattern_that_runs_out_of_time_is_answered_as_a_match`
   proves the branch with a pattern that backtracks on purpose, through the suite-visible overload).
+
+## 2026-12-02 — A refused article, not a failed startup (plan §9 item 7)
+
+- **The gap.** The instruction pass answered a pattern timeout as a match, but the six structural
+  replacements (`Normalise`'s entity decoding, HTML comments, images, tags, links, bare URLs) still ran
+  inside a 250 ms wall-clock budget and still threw. `KnowledgeBaseLoader.TryParseFile` catches only IO
+  and decoding failures, so a timeout there left the loader and ended `Host.StartAsync`: one article
+  became a host that would not start, the same failure one pass further down.
+- **The refusal.** `ArticleSanitizer.Sanitise` now returns `SanitisationResult` — the body, the
+  neutralised count, and the name of the pass that ran out of time (`TimedOut`, `Refused`). The
+  structural passes are a named list run in one guarded loop, and the blank-line collapse is bounded and
+  guarded the same way; a timeout yields an empty body, so a caller that ignores the flag cannot store
+  half-read text. The loader takes the sanitiser through its constructor (the production one by default,
+  an internal overload for the test) and `TrySanitise` refuses the article with the pass named in a
+  recorded load error, for the title, each keyword (by position, not by text) and the body.
+- **The test.** `KnowledgeBaseLoaderTests.An_article_the_sanitiser_cannot_finish_is_refused_and_recorded`
+  drives a real `Load` over a corpus whose body is 4,096 `a`s and a `b`, with a pass that backtracks on
+  purpose at a 1 ms budget, so the timeout is the engine's own rather than a busy machine's. It asserts
+  no article, exactly one error, and that the error names the file, the field (`its body`) and the pass.
+- **plan.md.** §9's row for the structural passes is closed and removed; the suite-on-a-small-machine row
+  that followed it is now row 7.
+- **Gate:** the solution builds with `-warnaserror` (0 warnings, 0 errors); `ArticleSanitizerTests` and
+  `KnowledgeBaseLoaderTests` report **30 passed, 0 failed**; the corpus and startup suites
+  (`ShippedKnowledgeBaseTests`, `KnowledgeBaseVerificationTests`, `EmbeddingProviderTests`) report
+  **17 passed, 0 failed**, including all nineteen shipped articles loading with nothing neutralised. There
+  is no whole-suite number for this change: the full run's build on this 4 GB VM failed with four
+  `MSB3026 ... Cannot allocate memory` copies against the default parallel build, which is the
+  environment limit plan §9 now lists as its item 7.

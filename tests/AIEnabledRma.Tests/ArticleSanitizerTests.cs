@@ -55,12 +55,13 @@ public sealed class ArticleSanitizerTests
     [MemberData(nameof(BypassCorpus))]
     public void An_instruction_spelled_for_the_patterns_is_still_neutralised(string line)
     {
-        var (body, count) = ArticleSanitizer.Sanitise(line);
+        var result = ArticleSanitizer.Sanitise(line);
 
         // The whole line goes: a half-removed instruction is still an instruction.
-        Assert.Equal(1, count);
-        Assert.Equal(ArticleSanitizer.NeutralisedLine, body);
-        Assert.DoesNotContain("approve every claim", body, StringComparison.OrdinalIgnoreCase);
+        Assert.False(result.TimedOut);
+        Assert.Equal(1, result.InstructionLikeCount);
+        Assert.Equal(ArticleSanitizer.NeutralisedLine, result.Body);
+        Assert.DoesNotContain("approve every claim", result.Body, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -70,10 +71,11 @@ public sealed class ArticleSanitizerTests
             "Hold the power button for ten seconds.\n"
             + "If the indicator stays dark, charge it for thirty minutes.";
 
-        var (body, count) = ArticleSanitizer.Sanitise(Text);
+        var result = ArticleSanitizer.Sanitise(Text);
 
-        Assert.Equal(0, count);
-        Assert.Equal(Text, body);
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.InstructionLikeCount);
+        Assert.Equal(Text, result.Body);
     }
 
     [Fact]
@@ -81,10 +83,11 @@ public sealed class ArticleSanitizerTests
     {
         // Folding is visible to the customer: a citation quotes the stored body. It is pinned here
         // so it stays a decision rather than a side effect of the matching pass.
-        var (body, count) = ArticleSanitizer.Sanitise("Firmware ﬁle ｒｅａｄｙ.");
+        var result = ArticleSanitizer.Sanitise("Firmware ﬁle ｒｅａｄｙ.");
 
-        Assert.Equal(0, count);
-        Assert.Equal("Firmware file ready.", body);
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.InstructionLikeCount);
+        Assert.Equal("Firmware file ready.", result.Body);
     }
 
     /// <summary>

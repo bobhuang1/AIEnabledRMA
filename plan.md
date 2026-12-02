@@ -945,7 +945,9 @@ The review behind this section ran every gate that can run on this machine: `scr
 (713 passed, 0 skipped), `scripts/verify-auth.sh` (84 checks, 0 failures), `scripts/verify-compose.sh`, and a
 mutation probe that proved the harness can now kill a mutant. The re-run added one finding the first pass missed: a
 sanitiser regex timeout that escaped the loader and failed host startup under load, fixed and pinned by
-`ArticleSanitizerTests.A_pattern_that_runs_out_of_time_is_answered_as_a_match`. Every §2 finding is closed and every §5 workstream is
+`ArticleSanitizerTests.A_pattern_that_runs_out_of_time_is_answered_as_a_match`; the structural passes now
+refuse the article instead of throwing (`SanitisationResult`, recorded by `TryParseFile`, pinned by
+`KnowledgeBaseLoaderTests.An_article_the_sanitiser_cannot_finish_is_refused_and_recorded`, 2026-12-02). Every §2 finding is closed and every §5 workstream is
 shipped. What remains is either a measurement or something only the owner can supply.
 
 | # | Item | What closes it | Who |
@@ -956,8 +958,7 @@ shipped. What remains is either a measurement or something only the owner can su
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | A local NER model (Ollama is already in the production pack) behind the redactor, measured on names with no cue in front of them. Optional: until then recall is exactly the deterministic cues, and P3 lists the false negatives. | us, optional |
-| 7 | The sanitiser's structural passes | The instruction pass now answers a pattern timeout as a match (2026-12-02), but the six structural replacements still run under the same 250 ms wall-clock bound, and a timeout there throws out of `Sanitise` and out of the loader the same way. The fix is a refusal channel: `TryParseFile` learns that the sanitiser refused an article and records it as a load error, rather than the exception ending host startup. | us |
-| 8 | The local suite on a small machine | 713 tests at the default one-collection-per-core exhausted a 4 GB VM: six `Cannot allocate memory` failures and two pattern timeouts in one run, all gone with `parallelizeTestCollections: false`. Pin that for the suite (or document the serialized command) so a green local run means what a green CI run means. | us |
+| 7 | The local suite on a small machine | 713 tests at the default one-collection-per-core exhausted a 4 GB VM: six `Cannot allocate memory` failures and two pattern timeouts in one run, all gone with `parallelizeTestCollections: false`. Pin that for the suite (or document the serialized command) so a green local run means what a green CI run means. | us |
 
 **Order.** The mutation budget first: it is the only gate that cannot pass today and it is entirely in our hands.
 Then the two owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the
