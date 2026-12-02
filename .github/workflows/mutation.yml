@@ -11,6 +11,18 @@ on:
     # job is indistinguishable from a broken one when somebody is waiting for it.
     - cron: "17 3 * * *"
   workflow_dispatch:
+    # The domain project has no budget yet, and the run that produces one is hours long, so it has to
+    # be startable on demand, for one project, without the comparison the nightly makes. Two such runs
+    # whose reports agree mutant for mutant are what the budget is written from.
+    inputs:
+      projects:
+        description: "Projects to run, space separated (domain, privacy)"
+        type: string
+        default: "domain privacy"
+      measure:
+        description: "Measure and report; do not compare with mutation/baseline.json"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,15 +33,40 @@ concurrency:
 
 jobs:
   mutation:
-    # The gate publishes nothing and needs no service container: scripts/mutation.sh starts its own
-    # PostgreSQL, because the live operation suites have to run for their mutants to be killed at
-    # all. Two hours is generous for two projects at standard mutation level on a runner with eight
-    # cores; a run that hits it has hung rather than worked.
+    # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
+    # 2026-12-02 retired that assumption: the domain project puts 301 mutants through the filtered
+    # suite at about 2.8 minutes each, so a run of it is hours of work and not a stall — and two hours
+    # would have cancelled it part way through, with every report in a temporary directory that no
+    # longer exists. 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would
+    # describe a limit the runner does not have, and a measurement is dispatched for one project at a
+    # time rather than being squeezed in beside the other.
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
+
+    # Read from github.event.inputs rather than the inputs context: the nightly has no dispatch inputs,
+    # and this form falls back to the defaults there instead of depending on a context that only a
+    # manual run populates. Mutation reports outlive the run in an artifact, never in the checkout.
+    env:
+      MUTATION_PROJECTS: ${{ github.event.inputs.projects || 'domain privacy' }}
+      MUTATION_MEASURE: ${{ github.event.inputs.measure == 'true' && '1' || '0' }}
+      MUTATION_REPORTS: mutation-reports-out
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Mutation-test the policy, the operations and the redactor against the committed budget
         run: ./scripts/mutation.sh
+
+      # The report is the run. Stryker writes it into a temporary copy of the tree that the script
+      # deletes on the way out, so the script copies the JSON to mutation-reports-out first and this
+      # step keeps it: two runs are compared mutant for mutant from these files, which is the only
+      # form in which a budget may be written. Uploaded when the gate ran too — the failing run is the
+      # one whose report gets read — and the name carries the run id so two dispatches stay apart.
+      - name: Keep the reports so two runs can be compared mutant for mutant
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: mutation-reports-out
+          if-no-files-found: warn
+          retention-days: 30

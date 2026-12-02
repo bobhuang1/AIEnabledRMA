@@ -231,6 +231,87 @@ public sealed class MutationGateTests
         Assert.Contains("find /work -mindepth 1 -delete", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The job used to allow two hours, on the stated assumption that a longer run had hung. The
+    /// 2026-12-02 measurement retired that assumption: the domain project put 301 mutants through the
+    /// filtered suite at about 2.8 minutes each, so a run of it is hours of work and not a stall. Two
+    /// hours would have cancelled it part way through, and the report of every project that had run
+    /// would have gone with the temporary directory the script deletes.
+    /// </summary>
+    /// <remarks>
+    /// 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would describe a
+    /// limit the runner does not have, and a smaller one turns a working run into a cancelled one.
+    /// </remarks>
+    [Fact]
+    public void The_job_allows_a_run_of_hours_because_that_is_what_a_run_takes()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        Assert.Contains("timeout-minutes: 360", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("timeout-minutes: 120", workflow, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A run is checkable only through its report. A budget is written from two runs whose reports
+    /// agree mutant for mutant, and Stryker writes into a temporary copy of the tree that the script
+    /// deletes on the way out — so the script copies the JSON out and the job uploads it.
+    /// </summary>
+    [Fact]
+    public void The_reports_are_kept_so_two_runs_can_be_compared_mutant_for_mutant()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        // Pinned to a release commit like every other action here, so the uploader cannot change under
+        // the file that names it.
+        Assert.Contains(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
+            workflow,
+            StringComparison.Ordinal);
+
+        // Uploaded when the gate failed too: the run that went red is the one whose report is read next.
+        Assert.Contains("if: always()", workflow, StringComparison.Ordinal);
+        Assert.Contains("path: mutation-reports-out", workflow, StringComparison.Ordinal);
+        Assert.Contains("MUTATION_REPORTS: mutation-reports-out", workflow, StringComparison.Ordinal);
+
+        // The copy has to happen in the body of the script, after the run that writes the report and
+        // before the counts are read: cleanup is an EXIT trap, so a copy there would find nothing.
+        var run = script.IndexOf("dotnet stryker -f", StringComparison.Ordinal);
+        var copy = script.IndexOf("cp -f {} \"$REPORTS/$project/\"", StringComparison.Ordinal);
+        var counting = script.IndexOf("python - \"$TREE\" \"$PROJECTS\"", StringComparison.Ordinal);
+
+        Assert.True(copy > 0, "the script does not copy the reports out of the working tree");
+        Assert.True(run > 0 && copy > run, "the copy has to follow the run that writes the report");
+        Assert.True(counting > copy, "the copy has to happen before the counts are read from the tree");
+    }
+
+    /// <summary>
+    /// The gate refuses a project with no budget, which is right — survivors compared with another
+    /// project's number is not a pass. That refusal also refused the run which could produce the
+    /// budget, so there is a mode that measures and compares nothing, and a dispatch input for it: the
+    /// domain measurement is hours long and is started deliberately rather than by the clock.
+    /// </summary>
+    [Fact]
+    public void A_project_with_no_budget_can_be_measured_without_being_called_a_pass()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        // The dispatch that produces a measurement, and the one project it runs.
+        Assert.Contains("measure:", workflow, StringComparison.Ordinal);
+        Assert.Contains("MUTATION_MEASURE:", workflow, StringComparison.Ordinal);
+
+        var measures = script.IndexOf("if [ \"$MEASURE\" = 0 ]", StringComparison.Ordinal);
+        var refusesTotal = script.IndexOf("has no measured mutant total", StringComparison.Ordinal);
+        var skipsComparison = script.IndexOf("[ \"$MEASURE\" = 0 ] || continue", StringComparison.Ordinal);
+        var saysMeasured = script.IndexOf("measured, not compared", StringComparison.Ordinal);
+
+        Assert.True(refusesTotal > 0, "the script no longer refuses a project with no budget");
+        Assert.True(measures > 0 && refusesTotal > measures, "the budget refusal is not behind the measure check");
+        Assert.True(skipsComparison > 0, "the comparison does not skip a project being measured");
+        Assert.True(saysMeasured > skipsComparison, "the measure mode does not say it measured rather than passed");
+    }
+
     private static string RepositoryText(params string[] parts)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

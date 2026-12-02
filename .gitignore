@@ -9,6 +9,9 @@ artifacts/
 .vs/
 .idea/
 
+## Mutation reports copied out by scripts/mutation.sh (CI uploads them; they are never source).
+mutation-reports-out/
+
 ## Test output
 TestResults/
 *.trx

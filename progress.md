@@ -1520,3 +1520,43 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   nothing else is running on the machine.
 - **Gate:** `./scripts/verify-all.sh suite` on the restored tree — **715 passed, 0 failed, 0 skipped,
   `all requested gates passed`**, exit 0, 1,156 s (a second serialised sample; the first was 820 s).
+
+## 2026-12-02 — The mutation gate allows a run of hours and keeps its reports (plan §9 item 1)
+
+- **The limit was a guess.** `mutation.yml` allowed two hours, on the stated assumption that a longer
+  run had hung. The domain measurement of 2026-12-02 showed the opposite: 301 mutants through the
+  filtered suite at about 2.8 minutes each, so a run of that project is hours of work and not a
+  stall. The job now allows **360 minutes**, which is the ceiling GitHub enforces on a hosted job — a
+  larger number would describe a limit the runner does not have — and 120 would have cancelled a
+  working run part way through.
+- **The reports outlive the run.** Stryker writes into a temporary copy of the tree that the script
+  deletes from its EXIT trap, so the JSON went with it and there was nothing to compare two runs
+  mutant for mutant with. `scripts/mutation.sh` now copies each project's JSON to `MUTATION_REPORTS`
+  (CI sets `mutation-reports-out`) as soon as that project finishes, before the counts are read, and
+  `mutation.yml` uploads that directory with `actions/upload-artifact`, pinned to a release commit
+  like every other action here, `if: always()` so a failing run keeps the report that explains it.
+- **A project with no budget can be measured.** The gate refuses a project `baseline.json` has no
+  entry for, which is right, and that refusal also refused the only run which could produce the
+  entry. `MUTATION_MEASURE=1` runs the projects, counts the same reports by the same rule, refuses
+  nothing for being unmeasured, and ends by printing "measured, not compared" rather than a pass: a
+  measurement is not a gate result. The workflow exposes it as a `measure` dispatch input beside
+  `projects`, so the domain run is started for one project on purpose rather than squeezed into the
+  nightly beside the other.
+- **The tests.** `The_job_allows_a_run_of_hours_because_that_is_what_a_run_takes`,
+  `The_reports_are_kept_so_two_runs_can_be_compared_mutant_for_mutant` — the pinned uploader, the
+  `always()` condition, the uploaded path, and that the copy sits in the script body after the run
+  and before the counts are read — and
+  `A_project_with_no_budget_can_be_measured_without_being_called_a_pass`, which pins that the budget
+  refusal is behind the measure check and that the mode ends by saying what it is.
+- **Gate:** the test project builds with `-warnaserror` — **0 warnings, 0 errors** — and
+  `MutationGateTests` reports **16 passed, 0 failed, 0 skipped** (2 s). There is no whole-suite
+  number for this change: the full run's build on this host failed with `MSB3026 ... Cannot allocate
+  memory` — four copies, then six once satellite assemblies were attempted — at about 1.8 GB free,
+  the limit plan §9 lists as its item 7, so the build above ran single-node with English resources
+  only. The script's own paths were checked directly instead: `bash -n` is clean, gate mode still
+  refuses `domain` before docker starts, measure mode gets past that refusal to the config check, the
+  copy step moves `domain.json` out of a fake tree, and the workflow parses as YAML.
+- **Still open.** No budget was written: `mutation/baseline.json` has no `domain` entry until two
+  dispatched runs agree mutant for mutant. A full domain run is still expected to run past six hours
+  on one hosted job, so it is dispatched on its own; if it does run past the ceiling, the project has
+  to be split across jobs before the measurement can finish.

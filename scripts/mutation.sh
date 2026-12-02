@@ -11,9 +11,20 @@
 # Usage:
 #   scripts/mutation.sh              # both projects
 #   MUTATION_PROJECTS=privacy scripts/mutation.sh
+#   MUTATION_MEASURE=1 MUTATION_PROJECTS=domain scripts/mutation.sh   # measure, do not compare
+#
+# MUTATION_MEASURE=1 runs the projects and reports what they produced without comparing anything.
+# That is how a first budget is taken: the gate refuses a project with no budget, and a refusal that
+# also refuses the run which could produce one leaves nothing to do. The numbers still come from the
+# JSON reports, so two such runs can be compared mutant for mutant before either becomes a budget.
+#
+# MUTATION_REPORTS=<directory> copies each project's JSON report there before the working tree is
+# deleted. CI uploads that directory: a report is the only form in which a run can be checked later,
+# and two runs are compared mutant for mutant from the files rather than from a summary line.
 #
 # Exit status:
-#   0  survivors at or below the budget in mutation/baseline.json
+#   0  survivors at or below the budget in mutation/baseline.json — or, measuring, every project
+#      finished and its report was counted (a measurement is not a pass, and says so)
 #   1  a survivor count rose (or the run could not be counted at all)
 #
 # Requirements: docker. Stryker runs inside the pinned SDK image, the same way every other gate here
@@ -32,6 +43,10 @@ BASELINE=mutation/baseline.json
 WORK=$(mktemp -d)
 TREE="$WORK/tree"
 PROJECTS=${MUTATION_PROJECTS:-"domain privacy"}
+
+# A project with no budget cannot be gated, and the only way to give it one is to run it first.
+MEASURE=${MUTATION_MEASURE:-0}
+REPORTS=${MUTATION_REPORTS:-}
 
 fail() { printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2; exit 1; }
 
@@ -91,33 +106,43 @@ if entry:
 PY
 }
 
-budget_measured=$(budget_field measured)
-
-[ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
-
 for project in $PROJECTS; do
     [ -f "mutation/stryker-$project.json" ] || fail "mutation" "no config for '$project' (mutation/stryker-$project.json)"
-
-    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
-
-    case "$budget_mutants" in
-        ''|*[!0-9]*) fail "mutation" "$BASELINE has no measured mutant total for '$project' (projects.$project.mutants): a project without a budget cannot be compared, and a placeholder that passes is what this file exists to prevent" ;;
-    esac
-    [ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants for '$project', so nothing was measured"
-
-    case "$budget_survived" in
-        ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.survivors is not a whole number" ;;
-    esac
-    case "$budget_uncovored" in
-        ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.noCoverage is not a whole number" ;;
-    esac
-
-    if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
-        fail "mutation" "a budget for '$project' in $BASELINE is larger than the $budget_mutants mutants its run recorded, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
-    fi
 done
 
-printf '\n== mutation: %s, budget in %s\n' "$PROJECTS" "$BASELINE"
+# The budget checks come before anything is started, and not at all while measuring: a measurement is
+# the run a budget is taken from, so requiring a budget first would refuse the only run that can
+# produce one. Everything else is shared, because a measurement counted by some other rule would not
+# be the number the gate later compares.
+if [ "$MEASURE" = 0 ]; then
+    budget_measured=$(budget_field measured)
+
+    [ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
+
+    for project in $PROJECTS; do
+        read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
+
+        case "$budget_mutants" in
+            ''|*[!0-9]*) fail "mutation" "$BASELINE has no measured mutant total for '$project' (projects.$project.mutants): a project without a budget cannot be compared, and a placeholder that passes is what this file exists to prevent" ;;
+        esac
+        [ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants for '$project', so nothing was measured"
+
+        case "$budget_survived" in
+            ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.survivors is not a whole number" ;;
+        esac
+        case "$budget_uncovored" in
+            ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.noCoverage is not a whole number" ;;
+        esac
+
+        if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
+            fail "mutation" "a budget for '$project' in $BASELINE is larger than the $budget_mutants mutants its run recorded, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
+        fi
+    done
+
+    printf '\n== mutation: %s, budget in %s\n' "$PROJECTS" "$BASELINE"
+else
+    printf '\n== mutation: %s, measured and not compared (MUTATION_MEASURE=1)\n' "$PROJECTS"
+fi
 
 # The operations suites talk to PostgreSQL, and a mutant they would have killed cannot be called
 # killed by a suite that skipped them.
@@ -140,7 +165,8 @@ done
 [ "$ready" = yes ] || fail "mutation" "PostgreSQL never accepted connections, so the live suites would skip"
 
 mkdir -p "$TREE"
-tar -cf - --exclude=./.git --exclude=./data --exclude='*/bin' --exclude='*/obj' . | tar -xf - -C "$TREE"
+tar -cf - --exclude=./.git --exclude=./data --exclude=./mutation-reports \
+    --exclude=./mutation-reports-out --exclude='*/bin' --exclude='*/obj' . | tar -xf - -C "$TREE"
 
 for project in $PROJECTS; do
     config="mutation/stryker-$project.json"
@@ -158,6 +184,22 @@ for project in $PROJECTS; do
             dotnet stryker -f /src/$config --output /src/mutation-reports/$project --verbosity warning
         "; then
         fail "$project" "stryker did not finish"
+    fi
+
+    # Copied now, while the tree exists: cleanup deletes it from an EXIT trap, and a report deleted with
+    # it is a measurement nobody can check later. Read only, because the container wrote these files as
+    # root and copying them out is all a non-root user can do with them.
+    if [ -n "$REPORTS" ]; then
+        mkdir -p "$REPORTS/$project"
+
+        if [ -d "$TREE/mutation-reports/$project" ]; then
+            find "$TREE/mutation-reports/$project" -type f -name '*.json' \
+                -exec cp -f {} "$REPORTS/$project/" \;
+        fi
+
+        if [ -z "$(ls -A "$REPORTS/$project" 2>/dev/null)" ]; then
+            printf 'no JSON report to copy for %s\n' "$project" >&2
+        fi
     fi
 done
 
@@ -216,13 +258,21 @@ while IFS='|' read -r project survived killed no_coverage mutants; do
         continue
     fi
 
-    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
-
     printf '\n== %s\n' "$project"
     printf '  killed:         %s\n' "$killed"
-    printf '  survivors:      %s (budget %s)\n' "$survived" "$budget_survived"
-    printf '  never executed: %s (budget %s)\n' "$no_coverage" "$budget_uncovored"
-    printf '  mutants:        %s (budget measured against the %s that run saw)\n' "$mutants" "$budget_mutants"
+    printf '  survivors:      %s\n' "$survived"
+    printf '  never executed: %s\n' "$no_coverage"
+    printf '  mutants:        %s\n' "$mutants"
+
+    # Measuring reports the numbers and stops there: there is no budget to compare them with, and a
+    # comparison with one that does not exist would either fail a working run or print a pass for a
+    # project nobody has measured.
+    [ "$MEASURE" = 0 ] || continue
+
+    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
+
+    printf '  budget:         %s survivors, %s never executed, of %s mutants\n' \
+        "$budget_survived" "$budget_uncovored" "$budget_mutants"
 
     if [ "$survived" -gt "$budget_survived" ]; then
         printf 'FAIL  %s: surviving mutants rose: %s > %s\n' "$project" "$survived" "$budget_survived" >&2
@@ -234,6 +284,15 @@ while IFS='|' read -r project survived killed no_coverage mutants; do
         failures=1
     fi
 done < "$WORK/counts.txt"
+
+if [ "$MEASURE" = 1 ]; then
+    printf '\nmeasured, not compared (MUTATION_MEASURE=1): the numbers above are a measurement, not a pass.\n'
+    printf 'Write them into %s only from two consecutive runs whose reports agree mutant for\n' "$BASELINE"
+    printf 'mutant'
+    [ -z "$REPORTS" ] || printf ' — the copies in %s are what to compare' "$REPORTS"
+    printf ', and leave the gate to compare the result.\n'
+    exit 0
+fi
 
 if [ "$failures" -ne 0 ]; then
     printf '\nThe budget in %s is the number this run must not exceed. Kill the mutant with a test,\n' "$BASELINE"
