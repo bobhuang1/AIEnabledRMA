@@ -2,10 +2,14 @@
 
 Written 2026-11-14 from a code review of `main` (`e96156b`).
 
-**Baseline:** `dotnet test` gives 190 passed and 9 skipped. The 9 live-PostgreSQL tests skip when
-`RMA_TEST_CONNECTION` is unset.
+**Baseline (2026-12-01):** `scripts/verify-all.sh suite` — the commands `.github/workflows/ci.yml` runs — gives
+**705 passed, 0 skipped** against `postgres:16` with `RMA_TEST_CONNECTION` set. The review day's count was 190
+passed and 9 skipped, because the nine live-PostgreSQL tests skip when that variable is unset.
 
-**Updated 2026-11-15** with what has shipped since the review. The suite is at 335 passed, 0 skipped with
+**Baseline (2026-12-02):** the same commands report **713 passed, 0 skipped**, including the tests the
+mutation budget and the sanitiser timeout fix added.
+
+**Updated 2026-11-15** with what has shipped since the review. The suite was at 335 passed and 0 skipped on that date with
 `RMA_TEST_CONNECTION` set, and the same commands are what `.github/workflows/ci.yml` runs; the workstream status
 lines below say what each item is proven by, and an item is only marked done where a test would fail if the
 behaviour regressed.
@@ -88,15 +92,15 @@ Severity is for a deployment that faces real customers. None of these bite in th
 
 | # | Severity | Finding | Where |
 |---|---|---|---|
-| F1 | High | **The MCP server hands full PII to any agent.** `find_customer` returns full name, email, phone, external id and default address unmasked, unlike the wizard. Fuzzy matching on partial email or phone makes it an enumeration oracle. There is no caller identity, no audit record of tool calls and no rate or budget limit. Stdio limits it to whoever can launch the process, but every MCP client that launches it sends this data into the model's transcript. | `Mcp/Tools/CustomerLookupTools.cs:212`, `Mcp/Program.cs` |
-| F2 | High | **The RAG host's endpoints have no authentication.** `POST /rag/reload` lets anyone trigger a disk reload. `/diagnostics` discloses the server's knowledge-base path and the full article inventory. `/retrieve` is open. | `Rag/Program.cs` |
-| F3 | High | **Customer free text reaches the AI provider raw.** The customer statement and conversation turns are sent as written, and the system prompt only *asks* the model not to repeat personal information. With `Provider=openai`, anything a customer types (an address, a phone number, a card number) leaves the company. | `Domain/Triage/TriagePipeline.cs:165-232` |
-| F4 | Medium | **Knowledge-base ingestion trusts its input.** It loads every `*.md` under the root, recursively, with no file size or count cap, no provenance (author, review, hash), and no check for instructions planted in article bodies, which go straight into the prompt. A reload publishes whatever is on disk if it parses. | `Rag/Knowledge/KnowledgeBaseLoader.cs:86`, `TriagePipeline` reference block |
-| F5 | Medium | **The wizard's Start step can confirm whether a customer exists by email or phone.** It has no rate limiting, and capability GUIDs never expire, so a leaked step URL drives that return until it is confirmed. | `Web/Controllers/RmaWizardController.cs`, `Domain/Rma/RmaRequest.cs` |
-| F6 | Medium | **`FakePaymentGateway` is registered unconditionally,** so a Production build would "authorise" every payment. | `Web/Program.cs` |
+| F1 | High | **Resolved.** The tools returned full name, email, phone, external id and default address unmasked, so a partial contact detail made `find_customer` an enumeration oracle, and no caller, audit row or budget was recorded. They now mask through `CustomerProjection`, refuse a term shorter than the floor, match email and phone exactly, write one `mcp_tool_calls` row per call naming the validated caller, and spend a PostgreSQL-counted minute window and daily lookup cap. `McpCustomerToolTests.A_customer_response_is_masked_and_carries_no_external_id` and `A_partial_email_matches_nothing_even_though_the_repository_is_fuzzy` pin the first two, `EfToolAuditSinkTests.A_recorded_call_reaches_the_migrated_table_and_reads_back_intact` the row, `McpToolGuardTests.A_device_tool_is_throttled_by_the_minute_budget_before_it_looks` the refusal, and `McpSharedBudgetTests.The_minute_window_is_spent_once_across_two_replicas` the bound across replicas. | `Mcp/Tools/CustomerLookupTools.cs:212`, `Mcp/Program.cs` |
+| F2 | High | **Resolved.** `POST /rag/reload` let anyone trigger a disk reload, `/diagnostics` disclosed the server's knowledge-base path and article inventory, and `/retrieve` was open. All three now sit behind `RagAdminGate` — a fixed-time key in `X-Rag-Admin-Key`, or loopback when none is configured, answered with a 404 on refusal — and a keyless host refuses to start outside Development. `RagAdminGateTests.Once_a_key_is_configured_the_header_decides_and_the_address_does_not` and `A_keyless_host_refuses_to_start_outside_development` pin the gate and the startup refusal, `RagAdminEndpointTests.With_no_key_configured_the_operational_endpoints_are_loopback_only` the wiring, and `The_rag_health_endpoint_stays_public_and_reports_nothing_else` what an anonymous caller still gets. | `Rag/Program.cs` |
+| F3 | High | **Resolved.** The customer statement and every conversation turn went to the provider as written, with the system prompt only *asking* the model not to repeat personal information. `TriagePipeline` now redacts both before retrieval and before the model call, and scans the reply before display or storage. `TriagePipelineTests.No_planted_customer_value_reaches_the_model` sends a statement and a turn carrying an email, phone, street address, order number, card number and tax id, and asserts that none of them appears in any message the recording model received, with the placeholders and `serial=SN-1` present instead; `PiiRedactorTests.No_planted_value_survives_the_corpus` pins the recognisers. This is proven against a fake `IChatModel`, not a provider, as P3 records. | `Domain/Triage/TriagePipeline.cs:165-232` |
+| F4 | Medium | **Resolved.** The loader took every `*.md` under the root with no size or count cap, no provenance and no check for instructions planted in article bodies, so a reload published whatever parsed. It now caps file size, front-matter size and article count, refuses non-UTF-8 and symlinked files, requires `reviewed_by`/`reviewed_at` and a `REVIEWED.sha256` match where review is required, and neutralises HTML and instruction-like text in bodies and titles before indexing. `KnowledgeBaseHardeningTests` pins each refusal (`A_file_over_the_size_limit_is_refused_and_reported`, `The_article_count_is_capped`, `A_symlinked_article_is_refused`, `Production_refuses_an_article_nobody_reviewed`, `An_article_edited_after_review_is_refused`), and `A_title_borne_injection_never_reaches_the_prompt` loads an injected corpus through the real loader and index and asserts the instruction never reaches the prompt. The review itself is still outstanding, as P4 says. | `Rag/Knowledge/KnowledgeBaseLoader.cs:86`, `TriagePipeline` reference block |
+| F5 | Medium | **Resolved.** The Start step could confirm whether a customer exists by email or phone, it had no rate limiting, and capability GUIDs never expired, so a leaked step URL drove that return until it was confirmed. Fuzzy candidates are now masked, the anonymous wizard writes share one bucket of 30 requests a minute per client address, and an unconfirmed draft refuses every step once the capability window passes. `WizardPrivacyTests.Candidates_Are_Masked` pins the mask, `WebWizardTests.The_anonymous_wizard_writes_share_one_rate_limit_per_client` the 429 across Start, choose-customer and triage, and `A_draft_past_the_capability_window_refuses_every_step` the expiry. | `Web/Controllers/RmaWizardController.cs`, `Domain/Rma/RmaRequest.cs` |
+| F6 | Medium | **Resolved.** `FakePaymentGateway` was registered unconditionally, so a Production build would "authorise" every payment. `AddFakePaymentGateway` now refuses to register outside Development unless `Payments:Fake:AllowInProduction=true`, and `Payments:Provider=stripe` selects the real gateway instead. `AiProviderRegistrationTests.The_fake_payment_gateway_refuses_to_register_outside_development` pins the refusal and names the setting; `The_fake_payment_gateway_registers_in_development_or_when_explicitly_allowed` pins the two paths that still register it. | `Web/Program.cs` |
 | F7 | Low | **Resolved.** The knowledge-base filesystem path is gone, the unused `RmaDbContext` injection is gone, and the README no longer describes a payments diagnostics endpoint that does not exist. `/health` now answers an anonymous caller with `{"status":"ok"}` only, and the counts and the provider name sit behind the operator key the RAG host uses; the host refuses to start outside Development without that key, so the remaining question is answered at startup rather than in review. | `Web/Program.cs:173` |
-| F8 | Low | **`docker-compose.yml` publishes PostgreSQL on all interfaces with default credentials.** Fine for a demo, but it should bind to `127.0.0.1`. | `docker-compose.yml` |
-| F9 | Low | **No CI, no dependency audit, and no lock files.** The live suites skip silently, so a green run can contain 0 database tests. | repo root |
+| F8 | Low | **Resolved.** `docker-compose.yml` published PostgreSQL on all interfaces with default credentials. The port is now `127.0.0.1:${POSTGRES_PORT:-5432}:5432`, and Keycloak, Ollama and the HTTP tool server carry the same loopback binding, so nothing in the development pack answers off the machine. | `docker-compose.yml:18` |
+| F9 | Low | **Resolved.** There was no CI, no dependency audit and no lock files, and the live suites skipped silently. `.github/workflows/ci.yml` restores `--locked-mode`, builds `-warnaserror`, runs the suite against a `postgres:16`/pgvector service, fails the job on `Skipped: N` or on no tests at all, and fails on a vulnerable package; every project commits a `packages.lock.json`. `CiWorkflowTests` pins the triggers and jobs, so deleting one fails a test instead of quietly removing the check. | repo root |
 
 ## 3. Goals for "finished"
 
@@ -935,3 +939,29 @@ bullets stay as requirements.
   retrieval, with the leak test at zero and the eval gated in CI.
 - The app refuses to start in Production with a fake gateway, default secrets or an unauthenticated operator
   surface.
+## 9. What is left to finish (reviewed 2026-12-02)
+
+The review behind this section ran every gate that can run on this machine: `scripts/verify-all.sh suite`
+(713 passed, 0 skipped), `scripts/verify-auth.sh` (84 checks, 0 failures), `scripts/verify-compose.sh`, and a
+mutation probe that proved the harness can now kill a mutant. The re-run added one finding the first pass missed: a
+sanitiser regex timeout that escaped the loader and failed host startup under load, fixed and pinned by
+`ArticleSanitizerTests.A_pattern_that_runs_out_of_time_is_answered_as_a_match`. Every §2 finding is closed and every §5 workstream is
+shipped. What remains is either a measurement or something only the owner can supply.
+
+| # | Item | What closes it | Who |
+|---|---|---|---|
+| 1 | The mutation gate's budgets | **Privacy is measured**: 178 mutants, 158 killed, 0 surviving and 0 never executed, from two consecutive runs on 2026-12-02 whose reports match mutant for mutant. The disagreement that held it back was concurrency, not activation: the committed config carries `concurrency: 2`, and the 79 killed, 67 surviving and 12 timing out split is the shape Stryker 5.x shows when several MTP sessions run at once (#3832), while a probe found every test host had been given its mutant's id. What is left: the domain project has no entry, so `scripts/mutation.sh` still refuses it by name and the nightly stays red on that project until it is measured the same way; its filter includes the live-PostgreSQL suites, so time the workflow's two-hour limit with that run. | us |
+| 2 | P4's corpus review | A person re-reads the nineteen articles and regenerates `REVIEWED.sha256`. The current provenance (`docs-team`, 2026-09-29) is synthetic and proves only that the bytes have not changed since. | owner |
+| 3 | P7's real-provider eval | One eval run against a real model, appended to the measurement history in `eval/triage-golden.json` rather than editing the existing entry. Needs a provider and a key. | owner |
+| 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
+| 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
+| 6 | P3's model-backed name pass | A local NER model (Ollama is already in the production pack) behind the redactor, measured on names with no cue in front of them. Optional: until then recall is exactly the deterministic cues, and P3 lists the false negatives. | us, optional |
+
+**Order.** The mutation budget first: it is the only gate that cannot pass today and it is entirely in our hands.
+Then the two owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the
+real-provider eval, then payments. The name pass is last and optional — its absence is a measured false-negative
+rate, not a broken feature.
+
+**What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
+list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval
+measured against a real model, and credentials.

@@ -1310,3 +1310,143 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   decision about the tool rather than a one-line fix.
 - **Gate:** build 0 warnings and 0 errors under `-warnaserror`; `Mcp|GateScriptTests|CiWorkflowTests|PlanDocumentTests`
   reports **94 passed, 0 failed, 0 skipped**; the full suite on the same base commit reports 705 passed, 0 skipped.
+## 2026-12-01 — plan.md §2 closes F1–F6 and §1 states today's baseline
+
+- **The review findings now read as they stand.** F1–F6 carry the `Resolved.` status F7 already had, and each
+  names the facts that would fail if the behaviour regressed: `McpCustomerToolTests` and `EfToolAuditSinkTests`
+  with `McpToolGuardTests`/`McpSharedBudgetTests` for F1, `RagAdminGateTests` and `RagAdminEndpointTests` for F2,
+  `TriagePipelineTests.No_planted_customer_value_reaches_the_model` with `PiiRedactorTests` for F3,
+  `KnowledgeBaseHardeningTests` for F4, `WizardPrivacyTests` and the wizard's rate-limit and expiry facts for F5,
+  and `AiProviderRegistrationTests` for F6. F3's row keeps the caveat that it is proven against a fake
+  `IChatModel`, and F4's keeps P4's outstanding corpus review, so closing the finding does not overstate either.
+- **§1 states the measured baseline instead of the review day's.** The top line now reads 705 passed, 0 skipped
+  from `scripts/verify-all.sh suite` (the commands CI runs) on 2026-12-01, with the 190/9 figure kept as what the
+  review day saw; the 2026-11-15 sentence says "was at 335" rather than claiming that count today.
+- **Gate:** every test named in the new §2 rows was checked by name against `tests/`, and the file was read back
+  to confirm the six rows and the baseline paragraph changed and nothing else. This change touches `plan.md` and
+  this entry only, so the last measured gate still describes the code: `scripts/verify-all.sh suite` on `97c5016`
+  reported 705 passed, 0 skipped. `PlanDocumentTests` reads §0's pointer table, which was not touched, and no fact
+  reads §2's prose.
+
+## 2026-12-01 — Mutation testing can kill a mutant; the runner was why it never could
+
+- **Why every mutant survived.** xUnit v3 runs each test session in its own process, outside the VSTest host, and
+  Stryker's VsTest path carries the active mutant in an in-proc collector injected into the runsettings. With this
+  adapter that collector never correlates a test case: the per-mutant run is told `tests=""`, the mutant is never
+  activated, and the tests execute the pristine assembly. That is exactly the shape the earlier privacy run had — 158
+  tested, 158 survived, `killedBy` empty — while the same `"EMAIL"` edit compiled into the source failed five tests.
+  Upstream confirms it: stryker-net #3117 ("Stryker cannot work at all with xUnitV3") and #3920 (0 kills on .NET 10 +
+  xUnit v3 under VsTest, where the maintainer points at #3117). Turning coverage analysis off does not help, as the
+  earlier run and #3920 both show: the collector carries activation as well as coverage.
+- **What activates instead.** The MTP runner talks to the xUnit v3 test app directly and hands the active mutant
+  through its mutant-control file. Probed on the privacy project only, in a throwaway copy of the tree: `test-runner:
+  mtp`, `concurrency: 1`, `mutation-level: Basic`, `coverage-analysis: off`, the same test filter. 21 tests found
+  (5.1.0 applies the filter itself to an app without `--filter`), 68 mutants created, 1 compile error, 11 ignored,
+  **56 tested: 33 killed, 23 survived, 0 timed out, 0 no-coverage, score 58.93 %**, with `killedBy` naming real
+  tests. The VsTest path killed 0 of 158 on the same file.
+- **Concurrency is one, deliberately.** Stryker 5.x misattributes results when several MTP sessions run at once
+  (#3832): killed mutants come back as survivors, varying between runs on unchanged code, so a budget counted at
+  concurrency 2 could move without a source change. The cost is a single-threaded run; the probe took about 2.5 s per
+  mutant after a one-time build.
+- **Both configs say so**, and `The_runner_that_can_activate_a_mutant_is_the_one_configured` pins `test-runner: mtp`
+  and `concurrency: 1` for each, because dropping the key would silently restore 0 kills. The comment beside
+  `coverage-analysis` now names the xUnit v3 process isolation instead of the container. Stryker 5.2.0 exists; the
+  measurement is 5.1.0, so the pin was left alone rather than moved on an unmeasured version.
+- **No budget was written.** `mutation/baseline.json` still holds the sentinels: the probe was a Basic-level run of
+  one project, not the Standard-level two-project run a budget has to come from, and the domain project keeps its own
+  live-PostgreSQL cost — same runner, same test project, but its mutants were not measured here.
+- **Gate:** the probe wrote its own JSON report, which holds the counts above; `MutationGateTests` reports **12 passed,
+  0 failed** in the SDK container, the two new runner cases included, and both configs parse with `runner=mtp`,
+  `concurrency=1`, `coverage=off`.
+
+## 2026-12-01 — Review close-out: every finding closed, and the mutation budget that could not be written
+
+- **§2 has no open finding.** F8 is fixed — the development pack publishes PostgreSQL on
+  `127.0.0.1:${POSTGRES_PORT:-5432}:5432`, and Keycloak, Ollama and the tool server carry the same loopback
+  binding — and F9 is fixed by `ci.yml`'s locked restore, `-warnaserror` build, skip guard and vulnerability audit
+  with nine committed `packages.lock.json`. Both rows now read `Resolved.` like F1–F7, and the table's remaining
+  severity column no longer describes work.
+- **What the review says is left.** Every §5 workstream is shipped, `scripts/verify-all.sh suite` last reported 705
+  passed and 0 skipped, `scripts/verify-auth.sh` 84 checks with none failed, and `scripts/verify-compose.sh` passes.
+  Everything remaining is a measurement or an owner-supplied credential: the mutation budgets, P4's real corpus
+  review, P7's real-provider eval, P6's Dataverse tenant, P9's Stripe account, and P3's optional local name model.
+  `plan.md` §9 lists all six with what closes each and the order to take them in.
+- **Mutation, first full run: every testable mutant killed.** Standard level through the MTP runner at concurrency 1,
+  using the committed config: 178 mutants, **158 killed, 0 survived, 0 never executed**, 17 removed by the block
+  filter, 3 compile errors, 13 m 52 s, and every kill carries `killedBy`. One reporting trap is worth knowing:
+  Stryker 5.1's console table shows a "survived" figure that counts the ignored mutants and compile errors (20 in
+  this run), so the console and the JSON disagree while the score stays 100.00 %. The gate counts the JSON.
+- **Mutation, second run: identical inputs, different answer.** `MUTATION_PROJECTS=privacy scripts/mutation.sh` on
+  the same tree, same config, same container image produced **79 killed, 67 surviving, 12 timing out** of the same
+  178 mutants. A runner that activates the mutant it is running only part of the time produces both results, so
+  neither is a measurement. The budget I had just written from the first run was withdrawn in the same session:
+  `mutation/baseline.json` records no measurement, `measured` is empty with it, and the script refuses every project
+  by name. The next experiment is a debug-verbosity run that checks, per mutant, whether the test process was told
+  an id at all — the MTP activation hand-off to the reused test host is the first suspect, since the hand-off is a
+  file the host reads between sessions.
+- **The budget is per project now**, in the script as well as the file: one pair of numbers could not say which
+  project produced it, and a project with no entry is refused before a container starts. The three refusals were
+  measured: no date, no entry for the requested project, and a budget larger than the total its run recorded — each
+  exit 1 in under a second, naming the field, with no container created.
+- **Gate:** `MutationGateTests` and `PlanDocumentTests` report **13 passed, 0 failed** in the SDK container; the
+  three budget refusals were exercised against edited baseline files and restored; `plan.md` §2 shows 9 of 9 rows
+  `Resolved.` and §9 is present; the suite itself was last measured at 705 passed, 0 skipped and was not re-run for
+  a change that touches a shell script, two JSON documents, the README and two markdown files.
+
+
+## 2026-12-02 — The mutation disagreement was concurrency, not the mutant hand-off
+
+- **The hand-off measured correct.** The MTP runner publishes the active mutant as a 4-byte file-backed
+  map named by `STRYKER_MUTANT_FILE`, and the injected `MutantControl` reads that id on every `IsActive`
+  call instead of caching a session's id (the 5.1.0 source). A probe test added to a throwaway copy
+  recorded, per test session, that file's id, the `ActiveMutant` the injected control had read from it,
+  the process id and the process start time. At concurrency 1 the runner's debug log and the probe agreed
+  on all 158 mutant sessions: one distinct id each, in run order, 48 of them static-initialiser mutants.
+  At concurrency 2, two hosts each read their own control file, and the control's cached id matched it in
+  all 10 sessions recorded before that diagnostic was stopped. The instrumented run was not repeated a
+  third time because the Docker VM (4 GB, with another project's container holding 1.4 GB) failed its
+  build twice with `Cannot allocate memory`, which is why the measured runs below use a warm single-node
+  build.
+- **The split is the concurrency-2 shape.** `git diff` shows the committed configs carry
+  `concurrency: 2`; the fix in the tree carries 1. Stryker 5.x misattributes kills when several MTP
+  sessions run at once (stryker-net #3832 — 336 killed at concurrency 1 against 183 killed and 154
+  surviving at 2 in the reporter's numbers), and the failing run here was 79 killed, 67 surviving and
+  12 timing out: 50 % of 158, where concurrency 1 kills all 158. So the earlier second run points at the
+  runner setting, not at a test host that was never told which mutant to run.
+- **Two runs now agree.** On a clean copy of the tree, the committed config and a live PostgreSQL on the
+  run's network: 178 mutants, **158 killed, 0 surviving, 0 never executed**, 17 removed by the block
+  filter and 3 compile errors, in 12 m 52 s and 5 m 47 s. Comparing the two JSON reports by mutant id,
+  status and `killedBy` found **0 differences**, so the second run is not merely the same total.
+- **The budget is written from those two runs.** `mutation/baseline.json` records `privacy` with 178
+  mutants and budgets of 0 survivors and 0 never executed, dated 2026-12-02, and
+  `A_measured_project_runs_with_the_configuration_its_budget_was_taken_from` pins every measured project
+  to `test-runner: mtp` and `concurrency: 1`, so a budget cannot be compared against a run at 2. The
+  domain project has no entry, so the script still refuses it by name and the nightly stays red on that
+  project until it is measured the same way.
+- **The gate ran, not just its refusals.** `MUTATION_PROJECTS=privacy scripts/mutation.sh` accepted the
+  budget, ran Stryker, counted the JSON report and printed `survivors: 0 (budget 0)`,
+  `never executed: 0 (budget 0)` and `mutants: 178 (budget measured against the 178 that run saw)`,
+  then `mutation survivors within budget` and exit 0 — the per-project counting and comparison exercised
+  end to end. It is also a third agreement: 178 mutants, 158 killed, 0 survived, 0 timeout. The domain
+  project still has no entry, so the script refuses a run that includes it before any container starts.
+
+- **Gate:** `MutationGateTests` and `PlanDocumentTests` report **14 passed, 0 failed** in the SDK container.
+
+## 2026-12-02 — A sanitiser timeout stops failing the load
+
+- **The failure.** A suite run on this machine failed eight tests. Six were `Cannot allocate memory`
+  from directory enumeration on a 4 GB VM; two were `RegexMatchTimeoutException` thrown out of
+  `ArticleSanitizer.Sanitise` while `KnowledgeBaseLoader.TryParseFile` parsed the shipped corpus. The
+  pattern timeout is wall-clock, so a long garbage-collection pause spends it on an ordinary line,
+  and the exception left the sanitiser, left the loader (which catches only IO and decoding
+  failures) and ended `Host.StartAsync`: a busy machine became a Web host that refuses to start.
+- **The fix.** The instruction pass answers a timeout as a match. `IsInstructionLike` catches
+  `RegexMatchTimeoutException` and the line is neutralised, which is the pass's fail-closed
+  direction: the text never reaches the prompt, and the article still loads. The structural passes
+  keep their 250 ms bound; they run once per article on patterns without nested quantifiers, so what
+  remains for them is a refusal channel through the loader rather than a longer timeout, and that is
+  recorded in §9 rather than fixed by widening the budget.
+- **Gate:** `ArticleSanitizerTests` and `KnowledgeBaseHardeningTests` report **30 passed, 0 failed**;
+  the full suite reports **713 passed, 0 failed, 0 skipped**, run serialized because the parallel
+  default exhausted this machine's memory (`ArticleSanitizerTests.A_pattern_that_runs_out_of_time_is_answered_as_a_match`
+  proves the branch with a pattern that backtracks on purpose, through the suite-visible overload).

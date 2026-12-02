@@ -517,23 +517,39 @@ MUTATION_PROJECTS=privacy scripts/mutation.sh   # one of them, while working on 
 It runs [Stryker.NET](https://stryker-mutator.io) inside the pinned SDK image (pinned in
 `.config/dotnet-tools.json`), starts its own PostgreSQL because the operation suites are live, counts
 what survived from the JSON report, and compares the counts with `mutation/baseline.json`. Two numbers
-are compared: mutants no test killed (`survivors`) and mutants no test even reached (`never executed`).
+are compared per project: mutants no test killed (`survivors`) and mutants no test even reached
+(`never executed`).
 
-A budget is a measurement or it is nothing. The file therefore records the date it was measured
-(`measured`) and the mutant total the budgets were taken against (`mutants`); the script refuses a file
-with no date, with no total, or with a budget larger than that total, because a number nothing can
-exceed cannot fail. The placeholder this file used to hold (`9999`) passed every night for exactly that
-reason, and the run prints the counts beside the budgets and the total they were compared with.
+A budget is a measurement or it is nothing. The file records the date it was measured (`measured`) and,
+under `projects`, the mutant total each project's budgets were taken from; the script refuses a file
+with no date, a project with no entry, or a budget larger than that project's total, because a number
+nothing can exceed cannot fail. The placeholder this file used to hold (`9999`) passed every night for
+exactly that reason, and the run prints each project's counts beside its budgets and the total they were
+compared with.
+
+The budgets are per project because the measurements arrive separately, so one pair of numbers could not
+say which project produced it, and a budget borrowed from the other project would be a measurement of
+neither.
 
 The budget must not rise. A survivor is either a missing test or an equivalent mutant, and raising the
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
-The committed file records no measurement yet, so the nightly fails at the budget check rather than
-passing on a placeholder. That is deliberate: the last completed run reported every privacy mutant
-surviving because the harness executed the original code (progress.md, 2026-12-01), and a budget of
-those numbers could never fail again. The gate goes green the night a run kills something and its
-counts are written down.
+The privacy project is measured: 178 mutants, **158 killed, none surviving and none that no test
+executed**, from two consecutive runs on 2026-12-02 whose reports match mutant for mutant, the killing
+test included. The domain project has no entry, so the script still refuses it by name until it is
+measured the same way.
+
+The disagreement that held the first budget back was not the mutant hand-off it looked like. The
+committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions
+run at once (stryker-net #3832): the failing run was 79 killed with 67 surviving and 12 timing out, the
+shape that issue reports, while two runs at concurrency 1 killed all 158. A probe that recorded, for
+every mutant session, the id in the file named by `STRYKER_MUTANT_FILE` saw one distinct id per
+session, in run order, all 48 static mutants included; the injected control reads that id on every
+`IsActive` call, and a concurrency-2 diagnostic that also read the control's cached id found it equal
+to the file's in all 10 of its sessions, from two hosts. The host was told the right mutant each time,
+so the defect was the result attribution, not the activation. Both configs pin `concurrency: 1`, and a
+suite fact keeps a measured project on the runner its budget was taken from.
 
 `.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
