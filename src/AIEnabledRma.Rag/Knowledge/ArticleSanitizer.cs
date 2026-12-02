@@ -69,6 +69,45 @@ public static partial class ArticleSanitizer
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)),
     ];
 
+    /// <summary>
+    /// Whether <paramref name="line"/> addresses the model. A pattern that runs past its match
+    /// timeout is answered "yes": the engine could not clear the line inside the budget it was
+    /// given, and a line nobody could vouch for is exactly what <see cref="NeutralisedLine"/> is
+    /// for.
+    /// </summary>
+    /// <remarks>
+    /// The catch is load-bearing. The timeout is wall-clock, so a long garbage-collection pause
+    /// can spend it while the pattern is doing nothing wrong; before this, that pause threw out of
+    /// <see cref="Sanitise"/>, out of the loader and into a host's startup, over a line whose text
+    /// was ordinary prose. The engine throwing is it saying it does not know, and "does not know"
+    /// is the one answer this pass must not give by failing.
+    /// </remarks>
+    internal static bool IsInstructionLike(string line) => IsInstructionLike(line, InstructionPatterns);
+
+    /// <summary>
+    /// The same question asked of a supplied set of patterns, so the timeout path can be proven
+    /// with a pattern that is pathological on purpose rather than with a slow machine.
+    /// </summary>
+    internal static bool IsInstructionLike(string line, IReadOnlyList<Regex> patterns)
+    {
+        foreach (var pattern in patterns)
+        {
+            try
+            {
+                if (pattern.IsMatch(line))
+                {
+                    return true;
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public const string NeutralisedLine = "[instruction-like text removed]";
 
     /// <summary>
@@ -319,7 +358,7 @@ public static partial class ArticleSanitizer
 
         for (var i = 0; i < lines.Length; i++)
         {
-            if (InstructionPatterns.Any(p => p.IsMatch(lines[i])))
+            if (IsInstructionLike(lines[i]))
             {
                 lines[i] = NeutralisedLine;
                 neutralised++;

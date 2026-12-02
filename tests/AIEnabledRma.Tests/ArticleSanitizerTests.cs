@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AIEnabledRma.Rag.Knowledge;
 
 namespace AIEnabledRma.Tests;
@@ -84,5 +85,19 @@ public sealed class ArticleSanitizerTests
 
         Assert.Equal(0, count);
         Assert.Equal("Firmware file ready.", body);
+    }
+
+    /// <summary>
+    /// A pattern that cannot finish inside its timeout is answered "matches", not thrown: the line
+    /// is neutralised and the article that carries it still loads. The pattern here backtracks on
+    /// purpose, so the timeout is the engine's own rather than a busy machine's, and the test does
+    /// not depend on how loaded the host is.
+    /// </summary>
+    [Fact]
+    public void A_pattern_that_runs_out_of_time_is_answered_as_a_match()
+    {
+        var pathological = new Regex(@"^(a+)+$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(1));
+
+        Assert.True(ArticleSanitizer.IsInstructionLike(new string('a', 4096) + "b", [pathological]));
     }
 }

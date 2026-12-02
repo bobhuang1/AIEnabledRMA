@@ -41,4 +41,11 @@
              CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+
+  <!-- The instruction pass has one branch a test cannot reach from outside: a pattern that runs
+       past its timeout is answered as a match. It is proven with a pattern that is pathological on
+       purpose, which needs the helper that takes one. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="AIEnabledRma.Tests" />
+  </ItemGroup>
 </Project>
