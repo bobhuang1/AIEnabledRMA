@@ -1478,3 +1478,23 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   is no whole-suite number for this change: the full run's build on this 4 GB VM failed with four
   `MSB3026 ... Cannot allocate memory` copies against the default parallel build, which is the
   environment limit plan §9 now lists as its item 7.
+
+## 2026-12-02 — The suite pins its own parallelism (plan §9 item 8)
+
+- **The failure.** 713 tests at the default one-collection-per-core exhausted a 4 GB VM: six
+  `Cannot allocate memory` failures from directory enumeration and two more `RegexMatchTimeoutException`
+  failures in one run, both the machine running out of headroom rather than a defect under test. With
+  `parallelizeTestCollections: false` in a copy of the tree, the same tests ran green, so the size of the
+  run was the whole difference between a red local gate and a green one.
+- **The pin.** `tests/AIEnabledRma.Tests/xunit.runner.json` carries `parallelizeTestCollections: false`
+  and the project copies it to the output directory, because xUnit reads the setting from beside the test
+  assembly and not from the repository. The gate needs no extra flag now: `scripts/verify-all.sh suite`
+  runs the serialized shape a CI runner does, so a failure there is a failure in the product rather than
+  in the host's memory.
+- **The test.** `TestParallelismTests.The_test_assembly_ships_a_runner_configuration_that_serialises_collections`
+  reads the copy that shipped with the assembly, not the file in the repository, and fails if the setting
+  is dropped or the copy item is removed — the two ways the pin could stop taking effect without saying so.
+- **Gate:** `./scripts/verify-all.sh suite` passes on this 4 GB machine with the pin in the tree and no
+  manual configuration: restore, build `-warnaserror`, the EF model check, **715 passed, 0 failed,
+  0 skipped**, the skip and no-tests guards and the dependency audit, then `all requested gates passed`
+  (exit 0). That run includes the refusal test added for item 7 and this pin's own test.
