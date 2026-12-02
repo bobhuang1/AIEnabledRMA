@@ -1,8 +1,9 @@
 using System.Threading.RateLimiting;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Data;
-using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Triage;
@@ -152,6 +153,11 @@ if (builder.Environment.IsProduction())
 }
 
 var app = builder.Build();
+
+// Which commit this process is, before any guard below can refuse to start: the same line, from the
+// same build argument, as the image label and the RAG host's first line. A container is what an
+// operator can ask, and `docker inspect` should not be the only way to get an answer.
+app.Logger.LogInformation("AIEnabledRma.Web revision {Revision}", BuildRevision.Value);
 
 // Response headers for every request, including the static files and the error page. The
 // wizard renders no inline script or style, so a strict policy costs nothing: a page that
