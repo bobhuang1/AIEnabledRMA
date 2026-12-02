@@ -1498,3 +1498,25 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   manual configuration: restore, build `-warnaserror`, the EF model check, **715 passed, 0 failed,
   0 skipped**, the skip and no-tests guards and the dependency audit, then `all requested gates passed`
   (exit 0). That run includes the refusal test added for item 7 and this pin's own test.
+
+## 2026-12-02 — The suite keeps serialising: capping threads was measured and failed
+
+- **What was tried.** `parallelizeTestCollections: true` with `maxParallelThreads: 2` — the cheaper
+  shape the serialisation pin was standing in for: two collections at a time instead of one, so a CI
+  runner stops paying for this machine's headroom on every run.
+- **It is faster when it finishes.** One gate run passed in **638 s (715 passed, 0 skipped, exit 0)**
+  against **820 s** for the serialised shape on the same machine, with the mutation container paused
+  for both. The test phase alone was 5 m 36 s against roughly nine minutes.
+- **It is not reliably green.** The next run failed
+  `ShippedKnowledgeBaseTests.The_redactor_leaves_the_shipped_articles_as_they_are_written` with a
+  `RegexMatchTimeoutException` out of `PiiRedactor`'s street pattern — a wall-clock budget a
+  garbage-collection pause spends, which is the same failure the serialisation pin was introduced to
+  stop — and the Docker VM then dropped the container (`error waiting for container: unexpected EOF`)
+  after 87 of 715 tests. A first attempt also failed in the build with four `Cannot allocate memory`
+  copies, which is the host limit rather than the setting.
+- **Decision.** Serialisation stays, and `TestParallelismTests` still asserts
+  `parallelizeTestCollections: false`; its remarks now record this measurement so the cap is not
+  re-proposed without its failure. Three minutes a run is not worth a gate that is green only when
+  nothing else is running on the machine.
+- **Gate:** `./scripts/verify-all.sh suite` on the restored tree — **715 passed, 0 failed, 0 skipped,
+  `all requested gates passed`**, exit 0, 1,156 s (a second serialised sample; the first was 820 s).

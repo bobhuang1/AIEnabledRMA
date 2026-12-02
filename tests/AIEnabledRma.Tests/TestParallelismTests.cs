@@ -14,6 +14,15 @@ namespace AIEnabledRma.Tests;
 /// run — the project item has to copy it. This test reads the copy that shipped, which means it fails
 /// when the setting is dropped and when the copy is removed, the two ways a green local run could
 /// stop meaning what a green CI run means.
+///
+/// The cheaper alternative was measured on 2026-12-02 and rejected. Letting collections run in
+/// parallel with <c>maxParallelThreads: 2</c> passed one gate in 638 s against this shape's 820 s,
+/// and the next run failed
+/// <c>ShippedKnowledgeBaseTests.The_redactor_leaves_the_shipped_articles_as_they_are_written</c>
+/// with a <c>RegexMatchTimeoutException</c> from the redactor's street pattern — a wall-clock budget
+/// a garbage-collection pause spends, under exactly the pressure the cap was meant to leave room
+/// for. Three minutes saved per run is not worth a gate that is green only when nothing else is
+/// running on the machine.
 /// </remarks>
 public sealed class TestParallelismTests
 {

@@ -952,6 +952,9 @@ refuse the article instead of throwing (`SanitisationResult`, recorded by `TryPa
 shipped. The suite also pins its own parallelism (2026-12-02): `tests/AIEnabledRma.Tests/xunit.runner.json`
 sets `parallelizeTestCollections: false` and the project copies it beside the test assembly, pinned by
 `TestParallelismTests`, so a green local run is the serialized run CI makes rather than a different one.
+Capping the thread count instead was measured on 2026-12-02 and rejected: `maxParallelThreads: 2` with parallel
+collections passed one gate in 638 s and failed the next with a `RegexMatchTimeoutException` under the same
+memory pressure, so serialisation stays.
 What remains is either a measurement or something only the owner can supply.
 
 | # | Item | What closes it | Who |
