@@ -10,6 +10,7 @@
       "**/Operations/WebhookEvents.cs"
     ],
     "test-case-filter": "FullyQualifiedName~Policy|FullyQualifiedName~Operator|FullyQualifiedName~Retention|FullyQualifiedName~Payment|FullyQualifiedName~Webhook|FullyQualifiedName~Concurrency|FullyQualifiedName~Review",
+    "test-runner": "mtp",
     "reporters": [
       "json",
       "cleartext"
@@ -17,7 +18,7 @@
     "report-file-name": "domain",
     "mutation-level": "Standard",
     "coverage-analysis": "off",
-    "concurrency": 2,
+    "concurrency": 1,
     "thresholds": {
       "high": 100,
       "low": 100,

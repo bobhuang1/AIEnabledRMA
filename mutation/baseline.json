@@ -1,6 +1,11 @@
 {
-  "measured": "2026-11-22",
+  "measured": "2026-12-02",
   "stryker": "5.1.0",
-  "survivors": 9999,
-  "noCoverage": 9999
+  "projects": {
+    "privacy": {
+      "mutants": 178,
+      "survivors": 0,
+      "noCoverage": 0
+    }
+  }
 }

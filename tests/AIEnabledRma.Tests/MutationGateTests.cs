@@ -60,10 +60,11 @@ public sealed class MutationGateTests
         // A report is what the budget is counted from.
         Assert.Contains("json", root.GetProperty("reporters").EnumerateArray().Select(r => r.GetString()));
 
-        // Coverage-based test selection is off, and a test filter does that job instead: Stryker's
-        // coverage capture fails against this test project in the SDK container (the run says so and
-        // disables it), so the filter is what keeps a nightly run to minutes. A filter that stops
-        // matching a renamed test class is a survivor count that rises, which the budget catches.
+        // Coverage-based test selection is off, and a test filter does that job instead: an xUnit v3
+        // session runs in its own process, so Stryker's coverage capture cannot see it (the runner
+        // fact below says what does work), and the filter is what keeps a nightly run to minutes. A
+        // filter that stops matching a renamed test class is a survivor count that rises, which the
+        // budget catches.
         Assert.Equal("off", root.GetProperty("coverage-analysis").GetString());
         Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("test-case-filter").GetString()));
 
@@ -73,14 +74,60 @@ public sealed class MutationGateTests
         Assert.Equal(0, root.GetProperty("thresholds").GetProperty("break").GetInt32());
     }
 
+    /// <summary>
+    /// The mutation runner has to be MTP. With the default VsTest runner every mutant survives this
+    /// project: xUnit v3 runs each test session in its own process, so the in-proc collector that
+    /// carries the active mutant never correlates a test case, the run is told no test covers the
+    /// mutant, and the tests execute the pristine code — 158 of 158 survived on 2026-12-01, and a
+    /// hand-applied `"EMAIL"` edit failed five tests, so the suite could kill them and the harness
+    /// could not. The same mutation of the same file through the MTP runner killed 33 of 56 mutants.
+    /// </summary>
+    /// <remarks>
+    /// Concurrency stays at one: Stryker 5.x misattributes kills when several MTP sessions run at
+    /// once, turning killed mutants into survivors on unchanged code, and a budget counted from that
+    /// is a number that moves without a change.
+    /// </remarks>
+    [Theory]
+    [InlineData("mutation/stryker-domain.json")]
+    [InlineData("mutation/stryker-privacy.json")]
+    public void The_runner_that_can_activate_a_mutant_is_the_one_configured(string config)
+    {
+        var root = JsonDocument.Parse(RepositoryText(config)).RootElement.GetProperty("stryker-config");
+
+        Assert.Equal("mtp", root.GetProperty("test-runner").GetString());
+        Assert.Equal(1, root.GetProperty("concurrency").GetInt32());
+    }
+
+    /// <summary>
+    /// A budget measures a configuration, so the configuration has to be the one the script runs. The
+    /// privacy numbers were taken at concurrency 1, where every kill is attributed to the mutant that
+    /// was activated. The committed config carries 2, where Stryker 5.x misattributes kills
+    /// (stryker-net #3832) and the failing run here was 79 killed and 67 surviving against 158 killed
+    /// at 1. A budget compared against a run at 2 would fail when the harness changed, not the code.
+    /// </summary>
+    [Fact]
+    public void A_measured_project_runs_with_the_configuration_its_budget_was_taken_from()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+
+        foreach (var project in baseline.GetProperty("projects").EnumerateObject())
+        {
+            var config = JsonDocument.Parse(RepositoryText("mutation", $"stryker-{project.Name}.json"))
+                .RootElement.GetProperty("stryker-config");
+
+            Assert.Equal("mtp", config.GetProperty("test-runner").GetString());
+            Assert.Equal(1, config.GetProperty("concurrency").GetInt32());
+        }
+    }
+
     [Fact]
     public void The_budget_is_a_number_the_script_compares_against()
     {
         var script = RepositoryText("scripts", "mutation.sh");
 
         Assert.Contains("mutation/baseline.json", script, StringComparison.Ordinal);
-        Assert.Contains("if [ \"$SURVIVED\" -gt \"$budget_survived\" ]", script, StringComparison.Ordinal);
-        Assert.Contains("if [ \"$NO_COVERAGE\" -gt \"$budget_uncovored\" ]", script, StringComparison.Ordinal);
+        Assert.Contains("if [ \"$survived\" -gt \"$budget_survived\" ]", script, StringComparison.Ordinal);
+        Assert.Contains("if [ \"$no_coverage\" -gt \"$budget_uncovored\" ]", script, StringComparison.Ordinal);
 
         // The count comes from the report, not from a summary line: a log is one formatting change
         // away from reporting a number nobody verified.
@@ -90,13 +137,26 @@ public sealed class MutationGateTests
         // No report means the run proved nothing, and a gate that treats a missing report as zero
         // survivors is the exact failure this file exists to prevent.
         Assert.Contains("no JSON report for", script, StringComparison.Ordinal);
-        Assert.Contains("the reports covered no files", script, StringComparison.Ordinal);
+        Assert.Contains("covered no files, so nothing was mutated", script, StringComparison.Ordinal);
 
         var baseline = JsonDocument.Parse(RepositoryText("mutation/baseline.json")).RootElement;
+        var projects = baseline.GetProperty("projects");
 
-        Assert.True(baseline.GetProperty("survivors").GetInt32() >= 0);
-        Assert.True(baseline.GetProperty("noCoverage").GetInt32() >= 0);
-        Assert.False(string.IsNullOrWhiteSpace(baseline.GetProperty("measured").GetString()));
+        // Per project, because one pair of numbers could not say which project produced it. An entry
+        // that exists has to carry a total and two whole-number budgets; no entry means no measurement,
+        // and the date is empty with it, because a date beside an empty table is a date nobody can check.
+        Assert.Equal(JsonValueKind.Object, projects.ValueKind);
+
+        foreach (var project in projects.EnumerateObject())
+        {
+            Assert.True(project.Value.GetProperty("mutants").GetInt32() > 0);
+            Assert.True(project.Value.GetProperty("survivors").GetInt32() >= 0);
+            Assert.True(project.Value.GetProperty("noCoverage").GetInt32() >= 0);
+        }
+
+        var measured = baseline.GetProperty("measured").GetString();
+
+        Assert.Equal(projects.EnumerateObject().Any(), !string.IsNullOrWhiteSpace(measured));
     }
 
     /// <summary>
@@ -118,10 +178,10 @@ public sealed class MutationGateTests
         var script = RepositoryText("scripts", "mutation.sh");
 
         var refusesDate = script.IndexOf("records no measurement date", StringComparison.Ordinal);
-        var refusesTotal = script.IndexOf("does not record the mutant total", StringComparison.Ordinal);
+        var refusesTotal = script.IndexOf("has no measured mutant total", StringComparison.Ordinal);
         var refusesTooLarge = script.IndexOf("is larger than the", StringComparison.Ordinal);
-        var comparesSurvivors = script.IndexOf("if [ \"$SURVIVED\" -gt \"$budget_survived\" ]", StringComparison.Ordinal);
-        var comparesUncovered = script.IndexOf("if [ \"$NO_COVERAGE\" -gt \"$budget_uncovored\" ]", StringComparison.Ordinal);
+        var comparesSurvivors = script.IndexOf("if [ \"$survived\" -gt \"$budget_survived\" ]", StringComparison.Ordinal);
+        var comparesUncovered = script.IndexOf("if [ \"$no_coverage\" -gt \"$budget_uncovored\" ]", StringComparison.Ordinal);
 
         Assert.True(refusesDate > 0, "the script does not refuse a file with no measurement date");
         Assert.True(refusesTotal > 0, "the script does not refuse a file with no mutant total");
@@ -132,9 +192,11 @@ public sealed class MutationGateTests
             refusesDate < comparesSurvivors && refusesTotal < comparesSurvivors && refusesTooLarge < comparesSurvivors,
             "the budget refusals have to run before the comparison they guard, or a sentinel still passes");
 
-        // The total comes from the report's own mutant entries, not from a constant in the file.
+        // The total comes from the report's own mutant entries, not from a constant in the file, and
+        // each project is counted separately so it can be compared with its own budget.
         Assert.Contains("mutants += 1", script, StringComparison.Ordinal);
-        Assert.Contains("MUTANTS=", script, StringComparison.Ordinal);
+        Assert.Contains("print(f\"{project}|{survived}|{killed}|{no_coverage}|{mutants}\")", script, StringComparison.Ordinal);
+        Assert.Contains("budget_for", script, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -68,32 +68,54 @@ command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
 
 # A budget is a measurement or it is nothing. This file used to hold 9999 for both numbers: a value no
 # run can reach, so the comparison below could never fail and the nightly job reported a pass without
-# ever having measured anything. The file therefore has to name the mutant total its budgets were taken
+# ever having measured anything. Each project therefore records the mutant total its budget was taken
 # from, and a budget larger than that total is refused here rather than noticed in a review.
+#
+# The budgets are per project rather than one pair for both: the privacy project is measured and the
+# domain project is not yet, and a single pair of numbers could not say which of the two produced it.
+# A project with no entry is refused before anything starts, because the alternative is comparing its
+# survivors with another project's measurement and calling that a pass.
 budget_field() { python -c "import json;print(json.load(open('$BASELINE')).get('$1',''))"; }
 
+# "mutants survivors noCoverage" for one project, or an empty line when it has no entry.
+budget_for() {
+    python - "$BASELINE" "$1" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+entry = (document.get("projects") or {}).get(sys.argv[2])
+
+if entry:
+    print(entry.get("mutants", ""), entry.get("survivors", ""), entry.get("noCoverage", ""))
+PY
+}
+
 budget_measured=$(budget_field measured)
-budget_mutants=$(budget_field mutants)
-budget_survived=$(budget_field survivors)
-budget_uncovored=$(budget_field noCoverage)
 
 [ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
 
-case "$budget_mutants" in
-    ''|*[!0-9]*) fail "mutation" "$BASELINE does not record the mutant total its budgets were measured against (mutants): a budget nothing can be compared with is a placeholder, not a budget" ;;
-esac
-[ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants, so nothing was measured"
+for project in $PROJECTS; do
+    [ -f "mutation/stryker-$project.json" ] || fail "mutation" "no config for '$project' (mutation/stryker-$project.json)"
 
-case "$budget_survived" in
-    ''|*[!0-9]*) fail "mutation" "$BASELINE:survivors is not a whole number" ;;
-esac
-case "$budget_uncovored" in
-    ''|*[!0-9]*) fail "mutation" "$BASELINE:noCoverage is not a whole number" ;;
-esac
+    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
 
-if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
-    fail "mutation" "a budget in $BASELINE is larger than the $budget_mutants mutants the run it records could produce, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
-fi
+    case "$budget_mutants" in
+        ''|*[!0-9]*) fail "mutation" "$BASELINE has no measured mutant total for '$project' (projects.$project.mutants): a project without a budget cannot be compared, and a placeholder that passes is what this file exists to prevent" ;;
+    esac
+    [ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants for '$project', so nothing was measured"
+
+    case "$budget_survived" in
+        ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.survivors is not a whole number" ;;
+    esac
+    case "$budget_uncovored" in
+        ''|*[!0-9]*) fail "mutation" "$BASELINE projects.$project.noCoverage is not a whole number" ;;
+    esac
+
+    if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
+        fail "mutation" "a budget for '$project' in $BASELINE is larger than the $budget_mutants mutants its run recorded, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
+    fi
+done
 
 printf '\n== mutation: %s, budget in %s\n' "$PROJECTS" "$BASELINE"
 
@@ -122,7 +144,6 @@ tar -cf - --exclude=./.git --exclude=./data --exclude='*/bin' --exclude='*/obj' 
 
 for project in $PROJECTS; do
     config="mutation/stryker-$project.json"
-    [ -f "$config" ] || fail "mutation" "no config for '$project' ($config)"
 
     printf '\n-- %s: %s\n' "$project" "$config"
 
@@ -142,7 +163,8 @@ done
 
 # Count from the JSON reports rather than from the console summary: the number this gate compares
 # has to be the number the report holds, and a log line is one formatting change away from lying.
-python - "$TREE" "$PROJECTS" <<'PY' > "$WORK/counts.env"
+# One row per project, because each project is compared with its own budget.
+python - "$TREE" "$PROJECTS" <<'PY' > "$WORK/counts.txt"
 import json
 import pathlib
 import sys
@@ -150,11 +172,7 @@ import sys
 tree = pathlib.Path(sys.argv[1])
 projects = sys.argv[2].split()
 
-survived = 0
-killed = 0
-no_coverage = 0
-mutants = 0
-files = 0
+total_mutants = 0
 
 for project in projects:
     reports = sorted(tree.glob(f"mutation-reports/{project}/**/*.json"))
@@ -162,6 +180,13 @@ for project in projects:
         raise SystemExit(f"no JSON report for {project} under mutation-reports/{project}")
 
     report = json.loads(reports[-1].read_text(encoding="utf-8"))
+
+    survived = 0
+    killed = 0
+    no_coverage = 0
+    mutants = 0
+    files = 0
+
     for path, entry in report.get("files", {}).items():
         files += 1
         for mutant in entry.get("mutants", []):
@@ -174,39 +199,47 @@ for project in projects:
             elif status == "NoCoverage":
                 no_coverage += 1
 
-print(f"SURVIVED={survived}")
-print(f"KILLED={killed}")
-print(f"NO_COVERAGE={no_coverage}")
-print(f"FILES={files}")
-print(f"MUTANTS={mutants}")
+    if files == 0:
+        raise SystemExit(f"the reports for {project} covered no files, so nothing was mutated")
+
+    total_mutants += mutants
+    print(f"{project}|{survived}|{killed}|{no_coverage}|{mutants}")
+
+print(f"TOTAL|0|0|0|{total_mutants}")
 PY
 
-cat "$WORK/counts.env"
-. "$WORK/counts.env"
+failures=0
 
-[ "${FILES:-0}" -gt 0 ] || fail "mutation" "the reports covered no files, so nothing was mutated"
+while IFS='|' read -r project survived killed no_coverage mutants; do
+    if [ "$project" = TOTAL ]; then
+        printf '\n  mutants in this run: %s\n' "$mutants"
+        continue
+    fi
 
-printf '\n  killed:         %s\n' "${KILLED:-0}"
-printf '  survivors:      %s (budget %s)\n' "$SURVIVED" "$budget_survived"
-printf '  never executed: %s (budget %s)\n' "$NO_COVERAGE" "$budget_uncovored"
-printf '  mutants:        %s (budget measured against the %s this run saw)\n' "${MUTANTS:-0}" "$budget_mutants"
+    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
 
-status=0
-if [ "$SURVIVED" -gt "$budget_survived" ]; then
-    printf 'FAIL  surviving mutants rose: %s > %s\n' "$SURVIVED" "$budget_survived" >&2
-    status=1
-fi
+    printf '\n== %s\n' "$project"
+    printf '  killed:         %s\n' "$killed"
+    printf '  survivors:      %s (budget %s)\n' "$survived" "$budget_survived"
+    printf '  never executed: %s (budget %s)\n' "$no_coverage" "$budget_uncovored"
+    printf '  mutants:        %s (budget measured against the %s that run saw)\n' "$mutants" "$budget_mutants"
 
-if [ "$NO_COVERAGE" -gt "$budget_uncovored" ]; then
-    printf 'FAIL  mutants no test executed rose: %s > %s\n' "$NO_COVERAGE" "$budget_uncovored" >&2
-    status=1
-fi
+    if [ "$survived" -gt "$budget_survived" ]; then
+        printf 'FAIL  %s: surviving mutants rose: %s > %s\n' "$project" "$survived" "$budget_survived" >&2
+        failures=1
+    fi
 
-if [ "$status" -ne 0 ]; then
+    if [ "$no_coverage" -gt "$budget_uncovored" ]; then
+        printf 'FAIL  %s: mutants no test executed rose: %s > %s\n' "$project" "$no_coverage" "$budget_uncovored" >&2
+        failures=1
+    fi
+done < "$WORK/counts.txt"
+
+if [ "$failures" -ne 0 ]; then
     printf '\nThe budget in %s is the number this run must not exceed. Kill the mutant with a test,\n' "$BASELINE"
     printf 'or raise the budget in the same change and say in the message why the extra survivor is\n'
     printf 'acceptable — a budget that moves silently is the hand-run step this gate replaced.\n' >&2
-    exit "$status"
+    exit 1
 fi
 
 printf '\nmutation survivors within budget\n'
