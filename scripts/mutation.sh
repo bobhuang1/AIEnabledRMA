@@ -9,9 +9,9 @@
 # budget that must not rise.
 #
 # Usage:
-#   scripts/mutation.sh              # both projects
-#   MUTATION_PROJECTS=privacy scripts/mutation.sh
-#   MUTATION_MEASURE=1 MUTATION_PROJECTS=domain scripts/mutation.sh   # measure, do not compare
+#   scripts/mutation.sh                                     # every project, in the default order
+#   MUTATION_PROJECTS=privacy scripts/mutation.sh           # one of them
+#   MUTATION_MEASURE=1 MUTATION_PROJECTS=domain-policy scripts/mutation.sh   # measure, do not compare
 #
 # MUTATION_MEASURE=1 runs the projects and reports what they produced without comparing anything.
 # That is how a first budget is taken: the gate refuses a project with no budget, and a refusal that
@@ -42,7 +42,14 @@ DATABASE=rma-mutation-pg
 BASELINE=mutation/baseline.json
 WORK=$(mktemp -d)
 TREE="$WORK/tree"
-PROJECTS=${MUTATION_PROJECTS:-"domain privacy"}
+# One project per concern rather than one for the whole Domain assembly. A mutant pays for its own
+# rebuild and then the whole test filter again, and the measured filter is not spread evenly: six
+# classes are 92% of it (WebhookDedupeTests 56 s, PaymentAuditTests 23 s, WebWizardTests 21 s,
+# RequestConcurrencyTests 13 s, PaymentReconciliationTests 9 s, RetentionPruneTests 6 s) while the 25
+# policy tests cost 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot reach;
+# whole, every mutant of every file paid for all of it. The cheapest shard is also the one whose
+# budget can be measured first, which is how this gate stops being one number nobody can afford.
+PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.
 MEASURE=${MUTATION_MEASURE:-0}
@@ -86,8 +93,8 @@ command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
 # ever having measured anything. Each project therefore records the mutant total its budget was taken
 # from, and a budget larger than that total is refused here rather than noticed in a review.
 #
-# The budgets are per project rather than one pair for both: the privacy project is measured and the
-# domain project is not yet, and a single pair of numbers could not say which of the two produced it.
+# The budgets are per project rather than one pair for everything: the privacy project is measured and
+# the five domain shards are not yet, and a single pair of numbers could not say which of them produced it.
 # A project with no entry is refused before anything starts, because the alternative is comparing its
 # survivors with another project's measurement and calling that a pass.
 budget_field() { python -c "import json;print(json.load(open('$BASELINE')).get('$1',''))"; }

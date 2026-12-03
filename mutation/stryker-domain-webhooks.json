@@ -1,0 +1,23 @@
+{
+  "stryker-config": {
+    "project": "AIEnabledRma.Domain.csproj",
+    "mutate": [
+      "**/Operations/WebhookEvents.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~WebhookDedupeTests",
+    "test-runner": "mtp",
+    "reporters": [
+      "json",
+      "cleartext"
+    ],
+    "report-file-name": "domain-webhooks",
+    "mutation-level": "Standard",
+    "coverage-analysis": "off",
+    "concurrency": 1,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 0
+    }
+  }
+}

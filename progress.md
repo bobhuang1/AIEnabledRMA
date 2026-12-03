@@ -1560,3 +1560,42 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   dispatched runs agree mutant for mutant. A full domain run is still expected to run past six hours
   on one hosted job, so it is dispatched on its own; if it does run past the ceiling, the project has
   to be split across jobs before the measurement can finish.
+
+## 2026-12-03 — The Domain mutation project is measured in shards (plan §9 item 1)
+
+- **What the measurement said.** The question was why a domain mutant costs 2.8 minutes when the
+  filtered suite is 79 seconds. Measured here with the project's own filter: 153 tests, 88.7 s, and a
+  rebuild of the test project after touching one mutated file at **190.6 s** (380.6 s cold). A mutant
+  pays both, plus a test host: the suite was never the whole bill, and the rebuild can be the larger
+  half. The filter is not spread evenly either — TRX durations over that run put
+  **WebhookDedupeTests 56.0 s** (7 tests; the first one alone 36.5 s, a web host boot),
+  **PaymentAuditTests 22.8 s**, **WebWizardTests 20.9 s**, **RequestConcurrencyTests 12.8 s** (a
+  `LiveDatabase` and a migration per test), **PaymentReconciliationTests 8.9 s**,
+  **RetentionPruneTests 5.6 s** — 92% of the filter in six classes — while `RmaPolicyEvaluatorTests`
+  runs 25 tests in **0.1 s**. Per-mutant test selection is not available to fix that here:
+  `coverage-analysis: off` is required because the MTP runner captures aggregate coverage only and
+  scores every test as covering every covered mutant (stryker-net #3629).
+- **The shards.** `mutation/stryker-domain.json` is replaced by five configs, one per concern:
+  `domain-policy` (Rules), `domain-operations` (Operations.cs), `domain-payment`
+  (PaymentReconciler.cs), `domain-retention` (Retention.cs) and `domain-webhooks` (WebhookEvents.cs),
+  each filtered to the classes that actually exercise its file. A policy mutant no longer pays for a
+  web host boot it cannot reach, and each shard can be measured and budgeted on its own.
+- **What changes for the gate.** `scripts/mutation.sh` defaults to the five shards plus `privacy`, the
+  workflow's `projects` input and default say the same, and the budget stays per project: a shard
+  with no entry in `mutation/baseline.json` is still refused before anything runs, so the nightly is
+  red on the shards until each is measured — cheapest first, which is the point of splitting.
+- **The tests.** `MutationGateTests.The_domain_project_is_sharded_by_concern_and_every_file_has_exactly_one_home`
+  pins the partition: every file the old config carried is in exactly one shard, no file is in two (it
+  would be measured twice and charged to two budgets), every shard selects its own tests, and every
+  shard is named in the script's default list. The existing config theories now cover all six
+  configs instead of the two that used to exist.
+- **Gate:** the test project builds with `-warnaserror` — **0 warnings, 0 errors** — and
+  `MutationGateTests` reports **23 passed, 0 failed, 0 skipped** (619 ms). All five configs parse as
+  JSON, `bash -n scripts/mutation.sh` is clean, and the workflow parses as YAML with the new default
+  list. There is no whole-suite number: the full run's build on this host fails with
+  `MSB3026 ... Cannot allocate memory` at ~1.8 GB free (plan §9 item 7), which is why the build above
+  ran single-node, and that is the same limit that keeps the measurement off this machine.
+- **Still open.** No shard budget exists yet. A measurement needs the push and two dispatches per
+  shard whose reports agree mutant for mutant; expected order is `domain-policy` (0.1 s of tests per
+  mutant), then retention and payment, then webhooks and operations, whose filters carry the host
+  boot and the live databases.

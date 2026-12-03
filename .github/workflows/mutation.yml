@@ -11,14 +11,14 @@ on:
     # job is indistinguishable from a broken one when somebody is waiting for it.
     - cron: "17 3 * * *"
   workflow_dispatch:
-    # The domain project has no budget yet, and the run that produces one is hours long, so it has to
-    # be startable on demand, for one project, without the comparison the nightly makes. Two such runs
-    # whose reports agree mutant for mutant are what the budget is written from.
+    # The domain shards have no budget yet, and a run that produces one is hours long, so it has to be
+    # startable on demand, for one project, without the comparison the nightly makes. Two such runs
+    # whose reports agree mutant for mutant are what each budget is written from, cheapest shard first.
     inputs:
       projects:
-        description: "Projects to run, space separated (domain, privacy)"
+        description: "Projects to run, space separated (domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks, privacy)"
         type: string
-        default: "domain privacy"
+        default: "domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"
       measure:
         description: "Measure and report; do not compare with mutation/baseline.json"
         type: boolean
@@ -34,12 +34,12 @@ concurrency:
 jobs:
   mutation:
     # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
-    # 2026-12-02 retired that assumption: the domain project puts 301 mutants through the filtered
-    # suite at about 2.8 minutes each, so a run of it is hours of work and not a stall — and two hours
-    # would have cancelled it part way through, with every report in a temporary directory that no
-    # longer exists. 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would
-    # describe a limit the runner does not have, and a measurement is dispatched for one project at a
-    # time rather than being squeezed in beside the other.
+    # 2026-12-02 retired that assumption: a domain mutant costs about 2.8 minutes — a private rebuild
+    # plus the whole test filter again — so a run of 301 of them is hours of work and not a stall, and
+    # two hours would have cancelled it part way through, with every report in a temporary directory
+    # that no longer exists. 360 is the ceiling GitHub enforces on a hosted job, so a larger number
+    # here would describe a limit the runner does not have, and a measurement is dispatched for one
+    # shard at a time rather than being squeezed in beside the others.
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -47,7 +47,7 @@ jobs:
     # and this form falls back to the defaults there instead of depending on a context that only a
     # manual run populates. Mutation reports outlive the run in an artifact, never in the checkout.
     env:
-      MUTATION_PROJECTS: ${{ github.event.inputs.projects || 'domain privacy' }}
+      MUTATION_PROJECTS: ${{ github.event.inputs.projects || 'domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy' }}
       MUTATION_MEASURE: ${{ github.event.inputs.measure == 'true' && '1' || '0' }}
       MUTATION_REPORTS: mutation-reports-out
 

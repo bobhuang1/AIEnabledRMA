@@ -40,10 +40,12 @@ public sealed class MutationGateTests
     // silently mutated the whole Domain project instead, which is a nightly run of hours rather than
     // minutes and a budget nobody can attribute to a file.
     [Theory]
-    [InlineData("mutation/stryker-domain.json", "AIEnabledRma.Domain.csproj", "**/Rules/RmaPolicyEvaluator.cs")]
-    [InlineData("mutation/stryker-domain.json", "AIEnabledRma.Domain.csproj", "**/Operations/Operations.cs")]
-    [InlineData("mutation/stryker-domain.json", "AIEnabledRma.Domain.csproj", "**/Operations/PaymentReconciler.cs")]
-    [InlineData("mutation/stryker-domain.json", "AIEnabledRma.Domain.csproj", "**/Operations/Retention.cs")]
+    [InlineData("mutation/stryker-domain-policy.json", "AIEnabledRma.Domain.csproj", "**/Rules/RmaPolicyEvaluator.cs")]
+    [InlineData("mutation/stryker-domain-policy.json", "AIEnabledRma.Domain.csproj", "**/Rules/RmaDecisionReason.cs")]
+    [InlineData("mutation/stryker-domain-operations.json", "AIEnabledRma.Domain.csproj", "**/Operations/Operations.cs")]
+    [InlineData("mutation/stryker-domain-payment.json", "AIEnabledRma.Domain.csproj", "**/Operations/PaymentReconciler.cs")]
+    [InlineData("mutation/stryker-domain-retention.json", "AIEnabledRma.Domain.csproj", "**/Operations/Retention.cs")]
+    [InlineData("mutation/stryker-domain-webhooks.json", "AIEnabledRma.Domain.csproj", "**/Operations/WebhookEvents.cs")]
     [InlineData("mutation/stryker-privacy.json", "AIEnabledRma.Privacy.csproj", "**/PiiRedactor.cs")]
     public void The_configs_mutate_the_types_the_gate_promises(string config, string project, string file)
     {
@@ -88,7 +90,11 @@ public sealed class MutationGateTests
     /// is a number that moves without a change.
     /// </remarks>
     [Theory]
-    [InlineData("mutation/stryker-domain.json")]
+    [InlineData("mutation/stryker-domain-policy.json")]
+    [InlineData("mutation/stryker-domain-operations.json")]
+    [InlineData("mutation/stryker-domain-payment.json")]
+    [InlineData("mutation/stryker-domain-retention.json")]
+    [InlineData("mutation/stryker-domain-webhooks.json")]
     [InlineData("mutation/stryker-privacy.json")]
     public void The_runner_that_can_activate_a_mutant_is_the_one_configured(string config)
     {
@@ -310,6 +316,71 @@ public sealed class MutationGateTests
         Assert.True(measures > 0 && refusesTotal > measures, "the budget refusal is not behind the measure check");
         Assert.True(skipsComparison > 0, "the comparison does not skip a project being measured");
         Assert.True(saysMeasured > skipsComparison, "the measure mode does not say it measured rather than passed");
+    }
+
+    /// <summary>
+    /// The Domain project is mutated in shards, one per concern, and every file the single config used
+    /// to carry still belongs to exactly one of them. Two things follow from that: a mutant stops
+    /// paying for the tests of a file it cannot reach — the measured filter was 92% six classes, of
+    /// which the policy's own 25 tests were 0.1 s — and each shard can be measured and budgeted on its
+    /// own, cheapest first, instead of one number that needs a 14-hour run before it can exist.
+    /// </summary>
+    /// <remarks>
+    /// The rules here are a partition: no file in two shards (it would be measured twice and counted
+    /// against two budgets), nothing dropped from the set the old config carried, a filter that selects
+    /// something, and every shard named in the script's default list — a shard missing from it is a
+    /// project nobody runs and nobody gates.
+    /// </remarks>
+    [Fact]
+    public void The_domain_project_is_sharded_by_concern_and_every_file_has_exactly_one_home()
+    {
+        string[] shards =
+        [
+            "mutation/stryker-domain-policy.json",
+            "mutation/stryker-domain-operations.json",
+            "mutation/stryker-domain-payment.json",
+            "mutation/stryker-domain-retention.json",
+            "mutation/stryker-domain-webhooks.json",
+        ];
+
+        var claimed = new List<string>();
+
+        foreach (var shard in shards)
+        {
+            var root = JsonDocument.Parse(RepositoryText(shard)).RootElement.GetProperty("stryker-config");
+            var mutated = root.GetProperty("mutate").EnumerateArray()
+                .Select(entry => entry.GetString()!)
+                .ToList();
+
+            Assert.NotEmpty(mutated);
+            Assert.False(
+                string.IsNullOrWhiteSpace(root.GetProperty("test-case-filter").GetString()),
+                $"{shard} selects no tests, so every mutant in it would run against the whole filtered suite");
+
+            Assert.Empty(mutated.Intersect(claimed));
+            claimed.AddRange(mutated);
+        }
+
+        Assert.Equal(
+            new[]
+            {
+                "**/Operations/Operations.cs",
+                "**/Operations/PaymentReconciler.cs",
+                "**/Operations/Retention.cs",
+                "**/Operations/WebhookEvents.cs",
+                "**/Rules/RmaDecisionReason.cs",
+                "**/Rules/RmaPolicyEvaluator.cs",
+            },
+            claimed.OrderBy(entry => entry, StringComparer.Ordinal));
+
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        foreach (var shard in shards)
+        {
+            var project = Path.GetFileNameWithoutExtension(shard)["stryker-".Length..];
+
+            Assert.Contains(project, script, StringComparison.Ordinal);
+        }
     }
 
     private static string RepositoryText(params string[] parts)

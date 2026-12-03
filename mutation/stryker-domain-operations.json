@@ -1,0 +1,23 @@
+{
+  "stryker-config": {
+    "project": "AIEnabledRma.Domain.csproj",
+    "mutate": [
+      "**/Operations/Operations.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName~OperatorPolicyTests|FullyQualifiedName~PaymentMismatchReasonTests|FullyQualifiedName~ReviewItemMoneyTests|FullyQualifiedName~DbAdminReviewQueueReportTests|FullyQualifiedName~RequestConcurrencyTests|FullyQualifiedName~WebWizardTests",
+    "test-runner": "mtp",
+    "reporters": [
+      "json",
+      "cleartext"
+    ],
+    "report-file-name": "domain-operations",
+    "mutation-level": "Standard",
+    "coverage-analysis": "off",
+    "concurrency": 1,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 0
+    }
+  }
+}
