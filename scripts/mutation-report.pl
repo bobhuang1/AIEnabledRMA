@@ -1,0 +1,179 @@
+#!/usr/bin/env perl
+#
+# Every JSON document scripts/mutation.sh reads: the counts it compares with a budget, and the budget
+# it compares them with.
+#
+# It is a committed file rather than a heredoc inside the script because the counting rule below is
+# the difference between a shard of 18 mutants and a shard of 1066, and a rule that lives inside a
+# shell heredoc is a rule no test can run. Perl rather than python for the same reason: the suite has
+# to exercise this, and the SDK image the suite runs in carries perl and no python.
+#
+# Usage:
+#   mutation-report.pl count <tree> <project>...          # one row per project, then TOTAL
+#   mutation-report.pl field <baseline.json> <name>       # a top-level field, or nothing
+#   mutation-report.pl entry <baseline.json> <project>    # "yes mutants survivors noCoverage" | "no"
+#
+# The row a count prints is
+#
+#   project|survived|detected|timedout|never|mutants|excluded
+#
+# where mutants is the population a budget is measured over - detected + survived + never - and not
+# the number of rows the report holds. Those differ: the webhooks shard's first report carries 1066
+# rows for the 18 mutants it tested, because Stryker writes a row for every mutant it created,
+# including the ones outside the mutate filter and the ones that did not compile.
+
+use strict;
+use warnings;
+
+use File::Find ();
+use JSON::PP ();
+
+# What each status a Stryker report can carry means to this gate. The list is closed on purpose: a
+# status nobody has decided about stops the run instead of falling into whichever branch a reader
+# happened to write, which is how 1066 rows became "the mutants in the webhooks shard".
+#
+#   detected - the run proved the mutant changes what the code does. A failing assertion is one way;
+#              Timeout and RuntimeError are the others, where the mutant hung or crashed the test
+#              host. A timeout used to be counted by neither branch, so a shard whose mutants hang
+#              reported no kill and no survivor for them and looked like a shard with no holes.
+#   survived - the tests ran the mutant and passed. That is the hole this gate exists to count.
+#   never    - no test reached the mutant. Counted, and budgeted on its own line.
+#   excluded - Stryker created the row without running it: outside the mutate filter (Ignored), it
+#              did not compile (CompileError), or the run ended first (Pending). Not a mutant of this
+#              run, and not part of the population a budget describes.
+my %KIND = (
+    'Killed'       => 'detected',
+    'Timeout'      => 'detected',
+    'RuntimeError' => 'detected',
+    'Survived'     => 'survived',
+    'NoCoverage'   => 'never',
+    'Ignored'      => 'excluded',
+    'CompileError' => 'excluded',
+    'Pending'      => 'excluded',
+);
+
+sub usage {
+    die "usage:\n"
+        . "  mutation-report.pl count <tree> <project>...\n"
+        . "  mutation-report.pl field <baseline.json> <name>\n"
+        . "  mutation-report.pl entry <baseline.json> <project>\n";
+}
+
+sub reports {
+    my ($directory) = @_;
+
+    return () unless -d $directory;
+
+    my @files;
+
+    File::Find::find(
+        {
+            no_chdir => 1,
+            wanted   => sub {
+                push @files, $File::Find::name
+                    if -f $File::Find::name && $File::Find::name =~ /[.]json\z/;
+            },
+        },
+        $directory,
+    );
+
+    # The last one, as the python this replaces did: a project that ran twice in one tree writes more
+    # than one report there, and the newest is the one the run just produced.
+    return sort @files;
+}
+
+sub decode_file {
+    my ($path) = @_;
+
+    open my $handle, '<', $path or die "cannot read $path: $!\n";
+    local $/;
+    my $text = <$handle>;
+    close $handle;
+
+    return JSON::PP->new->decode($text);
+}
+
+sub count {
+    my ($tree, @projects) = @_;
+
+    @projects or usage();
+
+    my $total = 0;
+
+    for my $project (@projects) {
+        my @reports = reports("$tree/mutation-reports/$project");
+
+        @reports
+            or die "no JSON report for $project under mutation-reports/$project\n";
+
+        my $report = decode_file($reports[-1]);
+        my $files  = $report->{files} // {};
+
+        keys %$files
+            or die "the reports for $project covered no files, so nothing was mutated\n";
+
+        my %count = (detected => 0, survived => 0, never => 0, excluded => 0, timedout => 0);
+
+        for my $file (values %$files) {
+            for my $mutant (@{ $file->{mutants} // [] }) {
+                my $status = $mutant->{status} // '';
+                my $kind   = $KIND{$status}
+                    // die "the report for $project holds a mutant with status '$status', which "
+                    . "mutation-report.pl has not classified: decide what it means and add it to "
+                    . "%KIND before a budget is counted from a run that carries it\n";
+
+                $count{$kind}++;
+                $count{timedout}++ if $status eq 'Timeout';
+            }
+        }
+
+        my $mutants = $count{detected} + $count{survived} + $count{never};
+        $total += $mutants;
+
+        printf "%s|%d|%d|%d|%d|%d|%d\n",
+            $project,
+            $count{survived}, $count{detected}, $count{timedout}, $count{never}, $mutants, $count{excluded};
+    }
+
+    printf "TOTAL|0|0|0|0|%d|0\n", $total;
+}
+
+sub field {
+    my ($path, $name) = @_;
+
+    defined $name or usage();
+
+    my $value = decode_file($path)->{$name} // '';
+    print $value;
+}
+
+sub entry {
+    my ($path, $project) = @_;
+
+    defined $project or usage();
+
+    my $entry = (decode_file($path)->{projects} // {})->{$project};
+
+    if (!$entry) {
+        print "no\n";
+        return;
+    }
+
+    printf "yes %s %s %s\n",
+        $entry->{mutants} // '', $entry->{survivors} // '', $entry->{noCoverage} // '';
+}
+
+my $mode = shift @ARGV;
+
+if (defined $mode && $mode eq 'count') {
+    count(@ARGV);
+}
+elsif (defined $mode && $mode eq 'field') {
+    field(@ARGV);
+}
+elsif (defined $mode && $mode eq 'entry') {
+    entry(@ARGV);
+}
+else {
+    usage();
+}

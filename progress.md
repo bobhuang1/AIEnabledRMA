@@ -1663,6 +1663,8 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 
 ## 2026-12-03 — What the shard split is actually worth: about 14%
 
+> **Superseded 2026-12-03:** the per-mutant rebuild this entry prices was a whole `--no-incremental` build read as a mutant's cost, so the correct figure is 25% — see "The 190.6 s rebuild was never a per-mutant price, and the split is worth a quarter", below.
+
 - **The question.** With a rebuild at 80–190 s per mutant and a filter at 89–156 s, does five configs
   make the domain measurement affordable, or does it only rename the cost?
 - **The measurements, same host and database, 2026-12-03.** The union of the five filters — what one
@@ -1766,3 +1768,427 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   second retention run was deleted. The tree builds `-warnaserror` with **0 warnings, 0 errors**
   (`--no-incremental`), and `MutationGateTests` plus `PlanDocumentTests` pass **25 passed, 0 failed,
   0 skipped**, re-run against these files after they were written.
+
+## 2026-12-03 — The 190.6 s rebuild was never a per-mutant price, and the split is worth a quarter
+
+- **What was wrong in plan §9.** Item 1 justified the five shards with "a mutant pays a private rebuild
+  of the mutated assembly — 190.6 s on this VM after touching one file", priced the split at "about
+  14%" from 26 h as one run against 22 h as five (37 h against 33 h at the 190 s rebuild), and
+  concluded "sharding is not what makes it cheap ... even the 0.1 s policy shard is hours on this VM".
+  The 190.6 s figure is real but it is a different measurement: a whole `--no-incremental` build of the
+  test project with one file touched, not what Stryker charges a mutant. The earlier entry "What the
+  shard split is actually worth: about 14%" stands as what was believed that morning; this one
+  replaces its arithmetic.
+- **What the runs since then measured.** `domain-retention` at `Standard`: 23 tested mutants in about
+  five minutes against an 11 s filter — roughly 13 s a mutant all in. The runner on `domain-policy`:
+  139 mutants in 2 h 01, about 52 s each against a 131 s filter. Both are the order of the filter and
+  neither is the order of a 190.6 s rebuild, on two very different machines.
+- **The recomputation.** With no rebuild term, a mutant's cost is proportional to the filter it runs,
+  so the split is worth exactly the difference in filter passes: 390 × 156 s ≈ 60,840
+  filter-seconds against 137 × 131 + 179 × 149 + 49 × 11 + 25 × 11 ≈ 45,432, i.e. **25%**. In hours at
+  the runner's own measured pace — the policy shard's 2 h 01 is 39% of the five-shard total — five
+  shards are about **5 h 06** and the single run about **6 h 50**, over the 360-minute ceiling. The
+  split is both a job-sizing device and worth a quarter of the work; the 14% understated it by pricing
+  a rebuild that is never paid.
+- **Also corrected: the shard is not 0.1 s.** `RmaPolicyEvaluatorTests` is 25 tests in 0.1 s, but the
+  shard's filter is 128 tests in 131 s because it must carry `WebWizardTests` and
+  `RequestConcurrencyTests`, the two classes that reach the evaluator and were missing from it until
+  2026-12-03. At this VM's 2.8 minutes a mutant, that shard alone is about six and a half hours here;
+  the small shards are minutes.
+- **Where it was corrected.** plan §9 item 1, in four places: the "why it is hours" sentence, the
+  26/22 and 37/33 arithmetic with its "about 14%" verdict, the "sharding is not what makes it cheap"
+  sentence, and the closing "the split buys attribution, not speed" (now: attribution and about a
+  quarter of the work). The doc comment on
+  `MutationGateTests.The_domain_project_is_sharded_by_concern_and_every_file_has_exactly_one_home`
+  said the same thing and says this now.
+- **Gate:** documentation and one test doc comment — no code, config or assertion changed. The tree
+  builds `-warnaserror --no-incremental` with **0 warnings, 0 errors**, and `MutationGateTests` with
+  `PlanDocumentTests` report **25 passed, 0 failed, 0 skipped**. Nothing pushed.
+
+## 2026-12-03 — The 29 string and statement survivors: 28 are holes, one is Stryker noise
+
+- **What the report left behind.** The policy shard's first report killed 51 mutants and left 51
+  surviving. Triage started with the 29 likeliest to be unpinned reason codes and messages: 22
+  `String mutation` and 7 `Statement mutation`, all in `RmaPolicyEvaluator.cs`.
+- **One is equivalent.** Line 311, `ruleId = string.Empty;` mutated to `"Stryker was here!"`:
+  `MatchesFraudIndicator`'s `out` parameter is read by the caller only when the method returns true,
+  so a junk value on the false path is unobservable. It belongs in the budget as an excluded mutant,
+  not in the tests.
+- **Twenty-eight are holes, in three shapes.**
+  - Sixteen empty or truncate a customer-facing explanation (lines 70, 83, 84, 96, 97, 119, 120,
+    132, 133, 150, 151, 164, 165, 182, 198, 209). Every decision's sentence was unasserted: a policy
+    that answers in an enum and says nothing is not auditable.
+  - Ten blank or drop a rule id in `MatchedRuleIds` (the `fired.Add` statements on 78, 145, 159, 177
+    and 193, and the id strings on 145, 159, 177, 193 and 306). The trace saying which rule fired was
+    never asserted, so a fraud escalation could lose the prefix that caused it.
+  - Two remove an `ArgumentNullException.ThrowIfNull` guard (61, 222): `Evaluate(null)` and
+    `SelectWarranty(null)` would throw `NullReferenceException` and the contract the class advertises
+    would be gone.
+- **The branch with no test at all.** Nothing in the suite set `ProofOfPurchaseOnFile`, so rule 6 -
+  escalate when the purchase record is missing - had no scenario test, not merely an unpinned
+  message. `Missing_proof_of_purchase_escalates_and_says_so` is new; it pins the escalation, the
+  reason and the message.
+- **Red first, one mutant at a time.** Each of the 28 was applied to its own line of
+  `RmaPolicyEvaluator.cs`, the Domain assembly rebuilt, and only the test that owns that mutant run:
+  **28 killed, 0 survived**, no apply failure and no build failure. Restoring the file and rebuilding
+  left the evaluator class at 29 passed, 0 failed, 0 skipped.
+- **What that cost and what it bought.** The trial is a script - line, old text, new text, owning
+  test - run once per mutant inside the SDK container, about 70 s each for 28 of them. Every
+  assertion added is an exact explanation, a rule id or a guard, so a survivor now fails a named test
+  rather than disappearing into a number.
+- **What is left.** The other 22 survivors are untriaged: 9 equality, 7 LINQ, 4 logical, 1 boolean
+  and 1 block removal. And no budget is written - `domain-policy` still has one report, and the
+  second dispatch is the report it has to agree with mutant for mutant.
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**;
+  `RmaPolicyEvaluatorTests` reports **29 passed, 0 failed, 0 skipped**, and `MutationGateTests` with
+  `PlanDocumentTests` **25 passed, 0 failed, 0 skipped**. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The webhooks shard resolves, but its report counts 1066 mutants where 18 were tested
+
+- **Why the probe.** The shard was repointed from `Operations/WebhookEvents.cs` to
+  `EfWebhookEventLedger.cs` in the Data project and had never been run since. Before it takes a
+  runner slot: `MUTATION_MEASURE=1 MUTATION_PROJECTS=domain-webhooks` locally, report kept in
+  `/tmp/rma-webhooks-probe`.
+- **It resolves.** 25 mutants for the ledger file, 18 executed - 14 killed, 3 survived, 1 timeout -
+  and 7 ignored block removals. The config's `project` name resolves to `AIEnabledRma.Data.csproj`
+  and the mutate glob applies: nothing outside that file was tested.
+- **The three survivors and the timeout.**
+  - line 31, `ArgumentNullException.ThrowIfNull(delivery)` - a real hole, the same contract shape as
+    the evaluator guards that were pinned on the same day.
+  - line 50, `await transaction.RollbackAsync(cancellationToken)` - equivalent: `await using var
+    transaction` rolls back on dispose when nothing was committed, so the explicit call changes
+    nothing a test could see.
+  - line 80, the blank-number `return;` in `LinkAsync` - equivalent: a query for a null or empty
+    number matches no row and the `named is null` guard returns anyway; only a round trip differs.
+  - line 58, `db.ReviewItems.Add(effect.Item)`, timed out instead of failing. Stryker counts a
+    timeout as detected (its score for the file is 15/18); the gate's counter does not.
+- **The 1066.** The JSON holds 1066 mutant rows: 1006 `Ignored` and 42 `CompileError` for the rest
+  of the Data project, because Stryker reports every file in the project and marks what the mutate
+  filter excludes. `scripts/mutation.sh` counts every row as `mutants`, so a budget written from
+  this run would record 1066 for a shard with 18 testable mutants - and because the placeholder
+  guard only compares survivors with that total, it would accept a survivors budget 59 times too
+  large. Second defect: `Timeout` is counted as neither a kill nor a survivor, so it inflates the
+  total and any timeout-detected mutant would read as a hole.
+- **What the tests need.** With no reachable PostgreSQL the four ledger tests skip - `LiveDatabase`
+  calls `Assert.Skip`, and the run reports 4 skipped, 0 passed, 0 failed - so a run without the
+  container kills nothing and would look like 18 survivors. With a server, each test creates its own
+  throwaway database and calls `Database.MigrateAsync`, so the schema - including the unique
+  `event_id` key the dedupe rests on - is the test's own doing: the shard needs a bare PostgreSQL
+  and no pre-migrated schema, which is what `mutation.sh` already provides.
+- **Cost.** Whole run 24 min 10 s: 10 min 49 s of analysis and first build, then 13 min 21 s for the
+  18 mutants - 44 s a mutant all-in, against a filter of 11 tests in 35 s (58 s including the host).
+  A CLI rebuild after touching the ledger costs 105 s for the Data assembly and 124 s for the test
+  project, which Stryker does not pay per mutant; the retention shard's 13 s a mutant says the same.
+- **What is not done.** No budget written (this is one report), no survivor pinned, and no change to
+  `scripts/mutation.sh`: the counting fix needs its own test and its own change.
+- **Gate:** documentation only, plus a `touch` of the ledger that changed no content (no diff).
+  `MutationGateTests` and `PlanDocumentTests` pass after the edits, and the tree builds
+  `-warnaserror` with 0 warnings and 0 errors.
+
+## 2026-12-03 — The gate now runs what it can gate, and privacy's budget is compared again
+
+- **What was wrong.** `scripts/mutation.sh` validated every project in its list before starting
+  anything, so one project with no entry refused the whole run. The five domain shards have no entry
+  and privacy does, and the default list is all six: from 2026-12-02 the only measured budget in the
+  repository was never compared with a run, because a shard's missing entry cancelled it.
+- **The change.** The preflight is per project. An entry that exists is validated - a total, whole
+  numbers, not larger than the run it records - and the project is gated; a project with no entry
+  joins an `UNBUDGETED` list and is skipped; `GATED` is what the run loop, the report counting and the
+  comparison are built from. An entry that exists and cannot be read is still refused, because that
+  is a broken number rather than a missing one. The summary names the ungated projects and the
+  command that measures them, and a run in which nothing could be gated exits 1 rather than printing
+  a pass.
+- **`MUTATION_SELECT=1`** prints `gated:` and `not gated (no budget):` and exits before docker is
+  required, so what a run would gate is readable without spending a job.
+- **A defect in the first version, found by the first real run.** `budget_for` gained a presence
+  field, but the comparison still read three fields: `read` shifted every number by one, so privacy's
+  0 survivors were compared against its own 178 mutants and the run printed "within budget" for a
+  budget it had misread. Fixed to a four-field read, and
+  `MutationGateTests.The_run_gates_the_projects_with_budgets_and_reports_the_ones_without` now
+  asserts that both readers take `budget_present`.
+- **The run.** `bash ./scripts/mutation.sh` on the default list: `gated: privacy`, `not gated, no
+  budget: domain-policy domain-operations domain-payment domain-retention domain-webhooks`. privacy
+  reported 178 mutants, 158 killed, 0 survivors and 0 never executed against the budget's 178/0/0, and
+  the script printed `mutation survivors within budget: privacy` - about 17 minutes here.
+- **Checked without docker as well.** `MUTATION_SELECT=1` names the split for the default list and for
+  a single shard; a run whose whole list is unbudgeted exits 1 with "nothing was gated" and starts no
+  container.
+- **What is not done.** The five shards still have no budgets, the counting fix for `Ignored` and
+  `CompileError` rows is not in, and nothing is pushed.
+- **Gate:** build `-warnaserror` with **0 warnings, 0 errors**; `MutationGateTests` with
+  `PlanDocumentTests` and `GateScriptTests` report **42 passed, 0 failed, 0 skipped**; the gated
+  privacy run passed against its budget.
+
+## 2026-12-03 — The other 22 policy survivors are pinned, and none of them is equivalent
+
+- **What was left.** After the 29 string and statement survivors were pinned, 22 remained: 9 equality,
+  7 LINQ, 4 logical, 1 boolean and 1 block removal.
+- **Boundaries that decide a customer's outcome.** Confidence exactly at the human-review threshold
+  is not low confidence; a warranty starting tomorrow is in force and one ending today is still
+  covered; inside `IsInWarranty`, all four comparisons had to be pinned (`<=`/`>=` mutated to `<`/`>`,
+  and both directions swapped).
+- **Ordering that decides which plan governs.** `OrderByDescending` mutated to `OrderBy` let a
+  still-valid older record shadow the live one, so a covered unit was offered a paid repair;
+  `ThenByDescending` mutated to `ThenBy` answered with the plan the customer had already replaced
+  when two records end on the same day.
+- **Matching that decides whether a rule fires.** The region gate's `&&` mutated to `||` escalated
+  every request carrying a region; `Any` mutated to `All` meant a two-region list never escalated;
+  the inactive-rule filter with `||` applied a rule the deployment had switched off; a termless
+  all-terms rule and a blank term each matched every description; all-terms and contains modes were
+  swapped; `needleToken is null` inverted turned whole-word matching into substring matching
+  ("screened" denied a return for a "screen" rule); `First()` threw on a term with no word in it, and
+  removing the literal-containment block made such a term unmatchable.
+- **Seven of them sat in dead code.** `RmaPolicyEvaluator.IsInWarranty` is public, documented and
+  called by nothing in `src` or `tests` - which is why four equality, two logical and one LINQ mutant
+  survived there while the product was unaffected. They are not equivalent mutants (the method's
+  answer changes), so the helper is pinned instead of deleted; deleting it is the cleaner choice if
+  it is never meant to be API.
+- **Red first.** Each of the 22 was applied alone to its line of `RmaPolicyEvaluator.cs`, the Domain
+  assembly rebuilt, and the one test that owns it run: **22 killed, 0 survived**, no apply failure and
+  no build failure. With the file restored, the evaluator class is **44 passed, 0 failed, 0 skipped**
+  - 15 new tests, none of them a theory over the same scenario.
+- **A gap in my own trial, caught by counting rather than by the log looking right.** The first pass
+  logged 21 results: the LINQ `Any` to `All` mutant on the region list had been folded into the
+  logical `&&` row, so one mutant was never applied. Counting the list against the log found it, and
+  the missing mutant was run on its own and killed. A survivor count is only worth what the per-mutant
+  rows behind it are worth.
+- **What is left.** No policy budget yet - the shard has one report and the second dispatch is the
+  report it must agree with - and the seven dead-code mutants are pinned API rather than removed.
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**, and
+  `RmaPolicyEvaluatorTests` with `MutationGateTests` and `PlanDocumentTests` report **70 passed, 0
+  failed, 0 skipped**. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The red-first trial is a committed script, and both survivor lists live beside it
+
+- **Why it moved out of `/tmp`.** The harness that turned two survivor lists into pinned tests existed
+  only on this machine: the 28 string and statement mutants and the 20 distinct boundary, ordering and
+  matching mutants were each applied one at a time, rebuilt, run against the owning test and restored,
+  and the script that did it was a temp file nobody else could run. A harness that only exists on one
+  machine is a claim, not a measurement.
+- **What the script does.** `scripts/mutation-trial.sh <list>` reads rows of
+  `line@text in that line@replacement@test`, applies one at a time with `perl`, rebuilds only the
+  project that file belongs to, copies that assembly into the test host, runs the one test that owns
+  the mutant, and records `KILLED`, `SURVIVED`, `APPLY-FAILED`, `BUILD-FAILED` or `ERROR` per row. `@`
+  is the separator because the replacements include `||`; a blank replacement is a statement deletion,
+  which is how the block-removal mutant is written.
+- **Three failures it now refuses.** A row whose text no longer sits on its line (`--check`, which needs
+  no docker and is what the tests exercise), a run with fewer results than rows, and a run whose
+  control pass leaves the unmutated file failing. The first matters most: without it, a line that moved
+  a few rows turns into a mutant that was never applied and a green test that proves nothing.
+- **The file is restored after every mutant and by an EXIT trap**, because a trial that leaves the
+  evaluator mutated is worse than no trial - the next build compiles it.
+- **What committing the rows exposed.** The 22-row pass was 22 rows of 20 distinct mutants: lines 239
+  and 240 were each listed three times, against seven comparison sites in the whole evaluator. The run's
+  log kept the line and the test but not the replaced text, so which two rows repeated cannot be
+  recovered - the committed list keeps the text, and the two-row difference is now stated in the file
+  itself rather than smoothed over.
+- **Verified, not assumed.** `--check` resolves 28 and 20 rows against
+  `RmaPolicyEvaluator.cs`; a deliberately wrong row exits 1 with "does not contain"; one real row went
+  through the docker path end to end - `1/1 line 191 ... KILLED`, control `44 passed, 0 skipped`,
+  exit 0, file restored. `MutationTrialTests` pins the row counts, the four-field split, the `--check`
+  contract and the script's three refusals.
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**, and
+  `MutationTrialTests` with `MutationGateTests`, `PlanDocumentTests` and `RmaPolicyEvaluatorTests`
+  report **76 passed, 0 failed, 0 skipped**. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The per-mutant rebuild price is gone from the four places still quoting it
+
+- **What the sweep found.** plan §9 was corrected, but the superseded model was still stated in four
+  other places a reader meets first: the job timeout's justification in `.github/workflows/mutation.yml`
+  ("a domain mutant costs about 2.8 minutes - a private rebuild plus the whole test filter again"), the
+  shard comment at the top of `scripts/mutation.sh` ("a mutant pays for its own rebuild ... 190 s
+  measured on the development VM ... even the cheapest shard is hours there"), the README's run time
+  (`scripts/mutation.sh   # both projects, about half an hour`), and the doc comment on the timeout test
+  in `MutationGateTests` ("301 mutants ... at about 2.8 minutes each"). plan §9 itself still carried two
+  figures derived from the rebuild ("against the 2.8 minutes this VM charges", "at this VM's 2.8 minutes
+  ... about six and a half hours").
+- **What each says now.** All five state one model: a mutant pays the filter its shard runs. The
+  workflow keeps its 360-minute argument - 301 mutants is hours whatever a mutant costs - and prices it
+  at the measured rate (retention about 13 s each against an 11 s filter, policy about 52 s each
+  against a 131 s filter). The script says the same and keeps the reason the split exists (attribution
+  and about a quarter of the work), not the reason it used to give. The README's run line now says
+  "every shard; about five hours on one runner", which is the measured five-shard total. plan §9's two
+  derived numbers are now 131 s a mutant on this VM, and the policy shard's own five hours.
+- **Why it was worth the sweep.** The 190.6 s figure was one `--no-incremental` build of the test
+  project read as a per-mutant price, and it survived in the two files an operator reads before
+  deciding whether to start a run - the timeout's comment and the script's header - which is where a
+  wrong price does the most damage: it argues against sharding, and against running at all.
+- **A test rather than a note.** `MutationGateTests.No_document_prices_a_mutant_at_a_rebuild` fails on
+  "private rebuild", "2.8 minutes" or "about half an hour" in the workflow, the script or the README, so
+  the sentence cannot come back in one file while the plan says otherwise.
+- **Left alone deliberately.** `progress.md` is a dated journal of what was believed and measured at the
+  time - the entries that quote 190 s say so and are superseded by this one. `plan.md` line 962 keeps
+  the phrase "corrected 2026-12-03" beside the 190.6 s figure on purpose: it is the correction, not a
+  surviving claim. Separately, the README still says the script "refuses the domain project by name",
+  which the gating change of the same day made untrue; that is a behaviour claim rather than a cost one,
+  is outside this sweep, and is recorded here so it is not lost.
+- **What is not claimed.** No run was repeated for this: every corrected number is arithmetic over
+  measurements already in this journal (139 mutants x 131 s filter, 390 x 156 s against 137 x 131 +
+  179 x 149 + 49 x 11 + 25 x 11).
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**, and
+  `MutationGateTests`, `PlanDocumentTests`, `MutationTrialTests`, `CiWorkflowTests` and
+  `ToolDocumentationTests` report **46 passed, 0 failed, 0 skipped**. Nothing committed and nothing
+  pushed.
+
+## 2026-12-03 — The mutation gate counts the mutants it tested, not the rows a report holds
+
+- **What was wrong, in the plan's own figures.** The gate's population was the report's row count, not the
+  mutants the run put through the tests: the webhooks shard's report holds 1066 rows for its 18 mutants (1006
+  Ignored, 42 CompileError, the other 1048 created but never run), so a budget taken from that run would have
+  been 59 times the shard's real size and every survivor a fraction of the number a budget compares. A `Timeout`
+  was counted by neither branch either: that report's 18 executed mutants - 14 killed, 3 surviving, 1 timed out -
+  were counted as 17, and the mutant that hung the runner vanished from the numbers entirely.
+- **Red first, measured.** A report of the same shape (1056 rows: 16 Killed, 2 Timeout, 1 Survived, 1
+  NoCoverage, 1030 Ignored, 6 CompileError) run through the counting that was committed reported
+  `webhooks|1|16|1|1056` — 1056 mutants, and the two timeouts in neither the kill nor the survivor count
+  (16 + 1 + 1 = 18, not 1056).
+- **The counting moved into a committed file, because the suite has to run it.** The rule lived in a python
+  heredoc inside `scripts/mutation.sh`, which no test can execute. `scripts/mutation-report.pl` now reads every
+  JSON document the gate looks at — the run's reports and `mutation/baseline.json`, the budget readers' `field`
+  and `entry` modes included — with a closed status table: Killed, Timeout and RuntimeError are detected,
+  Survived is a survivor, NoCoverage is never executed, Ignored, CompileError and Pending are counted apart,
+  and a status the table has not classified stops the run instead of falling into a branch. Perl rather than the
+  heredoc's python because the SDK image the suite runs in carries perl and no python — measured, not assumed:
+  `command -v python python3 py` finds nothing there and `perl -MJSON::PP` works.
+- **Same fixture through the new reader:** `webhooks|1|18|2|1|20|1036` — 20 mutants, 18 detected (2 of them
+  by timeout), the 1036 created-but-never-run rows counted apart. The shell prints detected, survivors, never
+  executed, mutants and not counted, so the row and the comparison stay in one place.
+- **The old budgets are created-row totals, and here only a ceiling.** Read from plan §9 and this journal, no
+  run repeated: the webhooks shard's 1066 rows are 18 mutants (15 detected, 3 surviving); `domain-policy`'s
+  148 are 102 (51 killed, 51 surviving) with 46 rows counted apart; privacy's 178 are 158. `mutants` in
+  `mutation/baseline.json` is only the ceiling a budget must not exceed, so privacy's 0 survivors still
+  compare against it — and it restates itself on privacy's next measurement rather than being rewritten by
+  arithmetic here.
+- **Pinned by tests rather than by reading.** `MutationGateTests.Only_the_mutants_the_run_tested_are_counted_and_a_timeout_is_detected`
+  builds that report and asserts the row; `A_status_the_counting_has_not_classified_stops_the_run` asserts a
+  status nobody decided about is refused with no row printed. The first fails on the counting that was committed,
+  measured above. Four assertions that pinned the heredoc's python now pin the committed reader, and the README's
+  mutant-total sentences moved with them.
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**, and `MutationGateTests` with
+  `MutationTrialTests`, `PlanDocumentTests` and `ToolDocumentationTests` report **40 passed, 0 failed, 0 skipped**
+  in the SDK container; `MUTATION_SELECT=1 ... bash scripts/mutation.sh` runs there with perl and no python, which
+  it could not while the budget was read by the heredoc's python.
+
+## 2026-12-03 — The README stops saying the gate refuses an unmeasured project
+
+- **The false claim, and how long it stood.** The gating change earlier the same day made the script gate
+  the projects with a budget and report the rest, but the README still said "The domain project has no
+  entry, so the script still refuses it by name until it is measured the same way". That sentence was
+  flagged here and twice in the session and deliberately left until asked. The paragraph above it made the
+  same claim in its refusal list ("a project with no entry"), which the same change had made untrue; that
+  one was not flagged, and both are corrected together.
+- **Red first.** `MutationGateTests.The_readme_describes_gating_and_reporting_rather_than_refusing_a_project`
+  was added before the sentence changed, and failed on the README as committed —
+  `Not found: "It no longer refuses a project with no entry"`, 1 failed, 0 passed.
+- **What the README says now.** Every run gates the projects that have one and reports the rest instead of
+  refusing the list, naming each ungated shard with the command that measures it, and a run in which
+  nothing could be gated still fails rather than passing with no number behind it. The refusals that remain
+  are a file with no date, an entry that exists without a mutant total, and a budget larger than that
+  total — all of them pinned by the script's ordering assertions.
+- **Repaired in the same passage.** The mutant paragraph an earlier edit inserted was indented six and eight
+  spaces inside a paragraph, which Markdown renders as a code block; it is prose again. A duplicated
+  placeholder sentence the rewrite left behind (`The placeholder this file used to hold (9999) ...` twice)
+  is gone, checked by reading the section back.
+- **Gate:** `MutationGateTests` with `MutationTrialTests`, `PlanDocumentTests` and `ToolDocumentationTests`
+  report **41 passed, 0 failed, 0 skipped** against the corrected README, run with `--no-build` over the
+  red run's build. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The README names the ungated shards, and says they are still ungated
+
+- **What the sentence said.** After the refusal correction earlier the same day, the README still said the
+  "domain project has no entry, so every run gates the projects that have one and reports the rest instead of
+  refusing the list: each domain shard is named as ungated" — no shard was named, and the Domain project is
+  five shards. A reader could not tell a shard with no budget from one the run leaves out.
+- **Whether they are still ungated: yes, read from the files.** `mutation/baseline.json` has one project,
+  `privacy` (`mutants` 178, `survivors` 0, `noCoverage` 0); `scripts/mutation.sh` runs six by default —
+  `domain-policy`, `domain-operations`, `domain-payment`, `domain-retention`, `domain-webhooks`, `privacy` —
+  so all five domain shards have no budget and every run reports them as ungated, until the `measure` dispatch
+  input (or `MUTATION_MEASURE=1 MUTATION_PROJECTS=<shard>`) produces a budget for one.
+- **Red first.** `MutationGateTests.The_readme_names_every_shard_that_has_no_budget_as_still_ungated` was added
+  before the README changed and failed on it: `Not found: "still ungated"`, 1 failed, 0 passed. The first draft
+  of the fact did not compile — `\"` inside a verbatim string literal — and was measured as a build failure with
+  six errors before that line became a regular string.
+- **What it says now.** No domain shard has an entry, so they are still ungated: every run gates `privacy` and
+  reports `domain-policy`, `domain-operations`, `domain-payment`, `domain-retention` and `domain-webhooks` as
+  ungated, with the command that measures each, and a run in which nothing could be gated still fails. The fact
+  derives the five from the baseline and the script's default list rather than naming them by hand, so measuring
+  one shard moves it out of that sentence in the same change that records the budget.
+- **Gate:** the test project builds `-warnaserror` with **0 warnings, 0 errors**, and `MutationGateTests` with
+  `MutationTrialTests`, `PlanDocumentTests` and `ToolDocumentationTests` report **42 passed, 0 failed, 0 skipped**
+  against the corrected README, with `--no-build` over the red run's build. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The boundary rows reconcile with the report: seven equality mutants, not nine, and one survivor the list never carried
+
+- **The question.** The policy shard's report counts nine "equality" survivors; the committed boundary list
+  carries seven equality rows; the 22-row pass was reduced to 20 distinct mutants. So a survivor or two could
+  have been trialled and never written down.
+- **Counted from the source.** `RmaPolicyEvaluator.cs` holds eleven equality-family mutant sites: six
+  comparison operators whose mutants the report listed as survivors (191 `<`, 229 `<=`, 230 `>=`, 239 `<=`,
+  240 `>=`, 249 `> 0`), the null check on 287, and four the rows never carried (66 `== Guid.Empty`,
+  115 `> ReturnWindowDays`, 126 `== false`, 140 `warranty is null`).
+- **The nine are not nine equality sites.** `IsInWarranty` has exactly two comparison operators, so "four
+  boundaries inside `IsInWarranty`" cannot be four equality mutants: the extra two are the `&&` to `||`
+  mutants on the same lines 239 and 240, which the same journal sentence records under logical. Six
+  comparison mutants + the null check + those two = the report's nine, and all nine are rows here. Per
+  site, the report's equality survivors are seven, not nine.
+- **Measured, one at a time.** All eleven equality mutants were run through `scripts/mutation-trial.sh`
+  against the whole `RmaPolicyEvaluatorTests` class on 2026-12-03: **11 killed, 0 survived**. That includes
+  the inverted variant of every covered comparison and the four sites no row carried, so no equality hole is
+  open. 66, 126 and 140 are killed by tests that already existed — they were never survivors, and no row for
+  them is owed.
+- **The one survivor with no row was line 115**, and it is not one of the report's nine: `daysSinceShip >
+  window` turned into `>=` was found by the separate hand trial (plan §9) and pinned by
+  `The_last_day_of_the_return_window_is_still_inside_it`, but no committed list carried it. It is row 21 now,
+  run as written against its named test — `line 115 ... KILLED`, control 44 passed, source restored — and the
+  list's header and footer state the reconciliation so the next reader does not re-derive it.
+- **What cannot be recovered.** The report itself is a CI artifact (`mutation-reports-<run>-<attempt>`);
+  neither it nor `gh` is on this machine, and the pass log kept the line and the test but not the replaced
+  text. Which two of its 22 rows repeated therefore remains unknown. This entry does not claim the 22nd row
+  was identified; it claims every equality-family survivor is either a row or measured as killed.
+- **Gate:** the test project builds `-warnaserror` with **0 errors** over the final tree, `--check` resolves
+  **21 rows** against the evaluator, and `MutationTrialTests`, `MutationGateTests`, `PlanDocumentTests` and
+  `ToolDocumentationTests` report **42 passed, 0 failed, 0 skipped**. Nothing committed and nothing pushed.
+
+## 2026-12-03 — Both committed trial lists run end to end: 49 rows, 49 killed, both controls green
+
+- **What was run.** `scripts/mutation-trial.sh` over both lists through docker, one mutant at a time: each
+  applied alone to `RmaPolicyEvaluator.cs`, the Domain assembly rebuilt, the owning test run, the file
+  restored. `policy-strings-and-statements.txt` is 28 rows; `policy-boundaries-and-matching.txt` is 21 - the
+  20 distinct mutants of the 22-row pass plus the return-window row (line 115) added in the previous entry.
+- **Verdicts.** **28 of 28 KILLED** and **21 of 21 KILLED**, with no SURVIVED, no APPLY-FAILED, no
+  BUILD-FAILED and no row without a verdict. Both runs exited 0, and each control pass on the unmutated file
+  was **44 passed, 0 skipped**. No row needed fixing.
+- **What it proves.** Every row still applies to the line it names and every named test still fails on its
+  mutant alone, so the lists are rerunnable evidence rather than a record of one pass. It also re-measures
+  line 115 as a committed row, not as a hand mutation.
+- **Gate:** the runs are the check; `git diff` on `RmaPolicyEvaluator.cs` is empty afterwards, so the file is
+  restored, and the two verdict logs are `/tmp/final-strings.log` and `/tmp/final-boundaries.log`. Nothing
+  committed and nothing pushed.
+
+## 2026-12-03 — RmaPolicyEvaluator.IsInWarranty is deleted, and its five pinned rows go with it
+
+- **Why it went.** It was public and documented, and called by nothing: not src, not the tests beyond one
+  test written to read it, not the MCP tools, not the wizard, not the docs. The only `IsInWarranty` in the
+  product is the unrelated `DeviceLookupResult`/`TriageVerdict` property, which stays. The journal had
+  already called deletion the alternative "if it is never meant to be API"; no interface, package or doc
+  promises it, so it was never meant to be, and a survivor inside it could only be killed by a test whose
+  subject is the dead code itself.
+- **What went.** The six-line helper and
+  `RmaPolicyEvaluatorTests.IsInWarranty_is_true_only_for_an_active_record_running_today` (its six
+  assertions). The five rows that sat inside it — the `Any` to `All`, both comparisons and both `&&` to
+  `||` on 239 and 240 — were removed from the boundary list rather than re-pointed, because the mutants can
+  no longer exist.
+- **Renumbered, not hand-adjusted.** The deletion shifted every row below it by six lines: the boundary list's
+  249 became 243 (twice), 269 to 263, 270 to 264, 282 to 276, 286 to 280, 287 to 281, 289 to 283, and the
+  strings list's 306 became 300. `--check` resolves 16 boundary rows and 28 strings rows against the
+  shortened file, so each row is applying where it says.
+- **Measured after the deletion.** The boundary list is now 16 rows — the pass's 20 distinct mutants minus
+  these five, plus the return-window row on line 115 — and it was re-run end to end through docker:
+  **16 of 16 KILLED**, no survivor and no failed application, with the control at **43 passed, 0 skipped**
+  (the class lost exactly the test that was deleted). The strings list was **not** re-run: the deletion
+  touches none of its mutants or tests, and `--check` resolves all 28 rows, so its measured 28/28 stands.
+- **Gate:** `dotnet build -warnaserror` reports **0 warnings, 0 errors**; the evaluator class,
+  `MutationTrialTests`, `MutationGateTests`, `PlanDocumentTests` and `ToolDocumentationTests` report
+  **85 passed, 0 failed, 0 skipped**; `git diff` on the evaluator is the six-line deletion and nothing else.
+  The plan's row now records the deletion instead of arguing for the pin, and the trial file's header says
+  why those five rows are gone. Nothing committed and nothing pushed.

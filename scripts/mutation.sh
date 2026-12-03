@@ -22,13 +22,28 @@
 # deleted. CI uploads that directory: a report is the only form in which a run can be checked later,
 # and two runs are compared mutant for mutant from the files rather than from a summary line.
 #
+# A project with no entry in the budget is reported and skipped, not fatal. Refusing the whole list
+# over one unmeasured project meant the budgets that do exist were never compared with a run: privacy
+# was measured on 2026-12-02 and its 178 mutants went unchecked from then on, because the five domain
+# shards had no entry. The projects that have budgets are gated and the rest are named with the
+# command that measures them. An entry that exists but cannot be read is still refused: that is a
+# broken number, not a missing one.
+#
+# MUTATION_SELECT=1 prints which projects a run would gate and which it would report, and exits.
+#
 # Exit status:
 #   0  survivors at or below the budget in mutation/baseline.json — or, measuring, every project
-#      finished and its report was counted (a measurement is not a pass, and says so)
-#   1  a survivor count rose (or the run could not be counted at all)
+#      finished and its report was counted (a measurement is not a pass, and says so). A run with
+#      budgets for some projects gates those and reports the rest, so 0 means every project it
+#      gated stayed within its budget
+#   1  a survivor count rose, no project in the run had a budget to compare against, or the run
+#      could not be counted at all
 #
-# Requirements: docker. Stryker runs inside the pinned SDK image, the same way every other gate here
-# runs, and needs a PostgreSQL for the live suites that cover the operations.
+# Requirements: docker and perl. Stryker runs inside the pinned SDK image, the same way every other
+# gate here runs, and needs a PostgreSQL for the live suites that cover the operations. Perl reads
+# every JSON document the gate looks at - the run's reports and the budget - through
+# scripts/mutation-report.pl: the counting rule has to be runnable by the suite, and the SDK image the
+# suite runs in carries perl and no python.
 
 set -euo pipefail
 
@@ -42,14 +57,18 @@ DATABASE=rma-mutation-pg
 BASELINE=mutation/baseline.json
 WORK=$(mktemp -d)
 TREE="$WORK/tree"
-# One project per concern rather than one for the whole Domain assembly. A mutant pays for its own
-# rebuild and then the whole test filter again, and the measured filter is not spread evenly: six
-# classes are 92% of it (WebhookDedupeTests 56 s, PaymentAuditTests 23 s, WebWizardTests 21 s,
-# RequestConcurrencyTests 13 s, PaymentReconciliationTests 9 s, RetentionPruneTests 6 s) while the 25
-# policy tests cost 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot
-# reach. Sharding does not make a run affordable: the mutated assembly is still rebuilt for every
-# mutant (190 s measured on the development VM), so even the cheapest shard is hours there, and a
-# shard is split because its report can then be attributed, checked and budgeted on its own.
+# One project per concern rather than one for the whole Domain assembly. A mutant pays for the test
+# filter its shard runs, and the measured filter is not spread evenly: six classes are 92% of it
+# (WebhookDedupeTests 56 s, PaymentAuditTests 23 s, WebWizardTests 21 s, RequestConcurrencyTests
+# 13 s, PaymentReconciliationTests 9 s, RetentionPruneTests 6 s) while the 25 policy tests cost
+# 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot reach.
+#
+# What a mutant does not pay is a rebuild of its own. The 190.6 s figure this comment used to carry
+# was a whole `--no-incremental` build of the test project with one file touched, not a per-mutant
+# price: measured all-in, retention was about 13 s a mutant against an 11 s filter and the policy
+# shard about 52 s against a 131 s filter. So the split is worth the difference in filter passes -
+# about a quarter of the work - and a shard exists so its report can be attributed, checked and
+# budgeted on its own, not because the split is what makes a run affordable.
 PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.
@@ -86,8 +105,9 @@ winpath() {
     fi
 }
 
-command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
 [ -f "$BASELINE" ] || fail "mutation" "$BASELINE is missing: the run has nothing to compare against"
+
+command -v perl >/dev/null 2>&1 || fail "mutation" "perl is required: scripts/mutation-report.pl counts the reports and reads the budget with it"
 
 # A budget is a measurement or it is nothing. This file used to hold 9999 for both numbers: a value no
 # run can reach, so the comparison below could never fail and the nightly job reported a pass without
@@ -98,40 +118,42 @@ command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
 # the five domain shards are not yet, and a single pair of numbers could not say which of them produced it.
 # A project with no entry is refused before anything starts, because the alternative is comparing its
 # survivors with another project's measurement and calling that a pass.
-budget_field() { python -c "import json;print(json.load(open('$BASELINE')).get('$1',''))"; }
+#
+# The budget is read by the same perl file that counts the reports: one reader, so the two cannot
+# disagree about what a field means.
+budget_field() { perl scripts/mutation-report.pl field "$BASELINE" "$1"; }
 
-# "mutants survivors noCoverage" for one project, or an empty line when it has no entry.
-budget_for() {
-    python - "$BASELINE" "$1" <<'PY'
-import json
-import sys
-
-document = json.load(open(sys.argv[1], encoding="utf-8"))
-entry = (document.get("projects") or {}).get(sys.argv[2])
-
-if entry:
-    print(entry.get("mutants", ""), entry.get("survivors", ""), entry.get("noCoverage", ""))
-PY
-}
+# "yes mutants survivors noCoverage" for one project, "no" when it has no entry at all: the caller
+# has to tell a measurement that never happened from an entry it cannot read, and only the second one
+# is worth refusing the run over.
+budget_for() { perl scripts/mutation-report.pl entry "$BASELINE" "$1"; }
 
 for project in $PROJECTS; do
     [ -f "mutation/stryker-$project.json" ] || fail "mutation" "no config for '$project' (mutation/stryker-$project.json)"
 done
 
-# The budget checks come before anything is started, and not at all while measuring: a measurement is
-# the run a budget is taken from, so requiring a budget first would refuse the only run that can
-# produce one. Everything else is shared, because a measurement counted by some other rule would not
-# be the number the gate later compares.
-if [ "$MEASURE" = 0 ]; then
-    budget_measured=$(budget_field measured)
+# Which projects this run gates, and which it only reports. A budget is a measurement or it is
+# nothing, so an entry that exists is validated before anything starts; an entry that does not exist
+# is a measurement that has not happened yet, which is reported with the command that takes it. The
+# two lists are what the run, the counting and the comparison are built from.
+GATED=""
+UNBUDGETED=""
 
-    [ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
-
+if [ "$MEASURE" = 1 ]; then
+    # A measurement is the run a budget is taken from, so every project asked for is run and nothing
+    # is compared: requiring a budget first would refuse the only run that can produce one.
+    GATED=$PROJECTS
+else
     for project in $PROJECTS; do
-        read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
+        read -r budget_present budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
+
+        if [ "$budget_present" != yes ]; then
+            UNBUDGETED="$UNBUDGETED $project"
+            continue
+        fi
 
         case "$budget_mutants" in
-            ''|*[!0-9]*) fail "mutation" "$BASELINE has no measured mutant total for '$project' (projects.$project.mutants): a project without a budget cannot be compared, and a placeholder that passes is what this file exists to prevent" ;;
+            ''|*[!0-9]*) fail "mutation" "$BASELINE has no measured mutant total for '$project' (projects.$project.mutants): an entry without a total cannot say what it was measured over" ;;
         esac
         [ "$budget_mutants" -gt 0 ] || fail "mutation" "$BASELINE records 0 mutants for '$project', so nothing was measured"
 
@@ -145,9 +167,38 @@ if [ "$MEASURE" = 0 ]; then
         if [ "$budget_survived" -gt "$budget_mutants" ] || [ "$budget_uncovored" -gt "$budget_mutants" ]; then
             fail "mutation" "a budget for '$project' in $BASELINE is larger than the $budget_mutants mutants its run recorded, so it cannot fail. That is the placeholder this file used to hold (9999), not a measurement."
         fi
+
+        GATED="$GATED $project"
     done
 
-    printf '\n== mutation: %s, budget in %s\n' "$PROJECTS" "$BASELINE"
+    GATED=${GATED# }
+    UNBUDGETED=${UNBUDGETED# }
+
+    # A date beside a budget is what makes it somebody's measurement, and only a run that gates
+    # something needs one.
+    if [ -n "$GATED" ]; then
+        budget_measured=$(budget_field measured)
+
+        [ -n "$budget_measured" ] || fail "mutation" "$BASELINE records no measurement date, so its budgets are nobody's measurement"
+    fi
+fi
+
+if [ "${MUTATION_SELECT:-0}" = 1 ]; then
+    printf 'gated: %s\n' "${GATED:-none}"
+    printf 'not gated (no budget): %s\n' "${UNBUDGETED:-none}"
+    exit 0
+fi
+
+command -v docker >/dev/null 2>&1 || fail "mutation" "docker is required"
+
+if [ -z "$GATED" ]; then
+    printf 'FAIL  mutation\n        no project in this run has a budget (%s), so nothing was gated. Measure one with\n        MUTATION_MEASURE=1 MUTATION_PROJECTS=<project> bash ./scripts/mutation.sh\n' "$PROJECTS" >&2
+    exit 1
+fi
+
+if [ "$MEASURE" = 0 ]; then
+    printf '\n== mutation: %s, budget in %s\n' "$GATED" "$BASELINE"
+    [ -z "$UNBUDGETED" ] || printf '   not gated, no budget: %s\n' "$UNBUDGETED"
 else
     printf '\n== mutation: %s, measured and not compared (MUTATION_MEASURE=1)\n' "$PROJECTS"
 fi
@@ -176,7 +227,7 @@ mkdir -p "$TREE"
 tar -cf - --exclude=./.git --exclude=./data --exclude=./mutation-reports \
     --exclude=./mutation-reports-out --exclude='*/bin' --exclude='*/obj' . | tar -xf - -C "$TREE"
 
-for project in $PROJECTS; do
+for project in $GATED; do
     config="mutation/stryker-$project.json"
 
     printf '\n-- %s: %s\n' "$project" "$config"
@@ -214,70 +265,45 @@ done
 # Count from the JSON reports rather than from the console summary: the number this gate compares
 # has to be the number the report holds, and a log line is one formatting change away from lying.
 # One row per project, because each project is compared with its own budget.
-python - "$TREE" "$PROJECTS" <<'PY' > "$WORK/counts.txt"
-import json
-import pathlib
-import sys
-
-tree = pathlib.Path(sys.argv[1])
-projects = sys.argv[2].split()
-
-total_mutants = 0
-
-for project in projects:
-    reports = sorted(tree.glob(f"mutation-reports/{project}/**/*.json"))
-    if not reports:
-        raise SystemExit(f"no JSON report for {project} under mutation-reports/{project}")
-
-    report = json.loads(reports[-1].read_text(encoding="utf-8"))
-
-    survived = 0
-    killed = 0
-    no_coverage = 0
-    mutants = 0
-    files = 0
-
-    for path, entry in report.get("files", {}).items():
-        files += 1
-        for mutant in entry.get("mutants", []):
-            status = mutant.get("status")
-            mutants += 1
-            if status == "Survived":
-                survived += 1
-            elif status == "Killed":
-                killed += 1
-            elif status == "NoCoverage":
-                no_coverage += 1
-
-    if files == 0:
-        raise SystemExit(f"the reports for {project} covered no files, so nothing was mutated")
-
-    total_mutants += mutants
-    print(f"{project}|{survived}|{killed}|{no_coverage}|{mutants}")
-
-print(f"TOTAL|0|0|0|{total_mutants}")
-PY
+#
+# Only the mutants the run put through the tests are mutants here. A report carries a row for every
+# mutant Stryker created, including the ones outside the mutate filter and the ones that did not
+# compile: the webhooks shard's first report holds 1066 rows for the 18 mutants it tested, 1006 of
+# them Ignored and 42 CompileError. Counting rows made the total a number no budget could describe -
+# 59 times that shard's real size - and each survivor a fraction of it. Those rows are counted apart
+# and printed below the run; they are not part of the population a budget is measured over.
+#
+# A mutant that timed out is detected. The run was killed because the mutant changed what the code
+# does, which is the evidence a failing assertion is; counting it as neither a kill nor a survivor
+# reported a shard whose mutants hang as one with no mutants and no holes at all. Runtime errors are
+# read the same way, and a status the reader has not classified stops the run rather than falling into
+# a branch by accident.
+perl scripts/mutation-report.pl count "$TREE" $GATED > "$WORK/counts.txt"
 
 failures=0
 
-while IFS='|' read -r project survived killed no_coverage mutants; do
+while IFS='|' read -r project survived detected timedout no_coverage mutants excluded; do
     if [ "$project" = TOTAL ]; then
         printf '\n  mutants in this run: %s\n' "$mutants"
         continue
     fi
 
     printf '\n== %s\n' "$project"
-    printf '  killed:         %s\n' "$killed"
+    printf '  detected:       %s (%s of them timed out)\n' "$detected" "$timedout"
     printf '  survivors:      %s\n' "$survived"
     printf '  never executed: %s\n' "$no_coverage"
-    printf '  mutants:        %s\n' "$mutants"
+    printf '  mutants:        %s (detected + survivors + never executed)\n' "$mutants"
+    printf '  not counted:    %s (Ignored, CompileError and Pending rows: created, never run)\n' "$excluded"
 
     # Measuring reports the numbers and stops there: there is no budget to compare them with, and a
     # comparison with one that does not exist would either fail a working run or print a pass for a
     # project nobody has measured.
     [ "$MEASURE" = 0 ] || continue
 
-    read -r budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
+    # Four fields, because budget_for prints the presence marker first: a three-field read here
+    # shifts every number by one and compares survivors against the mutant total, which is a gate
+    # that cannot fail.
+    read -r budget_present budget_mutants budget_survived budget_uncovored <<<"$(budget_for "$project")"
 
     printf '  budget:         %s survivors, %s never executed, of %s mutants\n' \
         "$budget_survived" "$budget_uncovored" "$budget_mutants"
@@ -309,4 +335,9 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
-printf '\nmutation survivors within budget\n'
+printf '\nmutation survivors within budget: %s\n' "$GATED"
+
+if [ -n "$UNBUDGETED" ]; then
+    printf 'not gated, no budget: %s\n' "$UNBUDGETED"
+    printf '  measure one with: MUTATION_MEASURE=1 MUTATION_PROJECTS="%s" bash ./scripts/mutation.sh\n' "$UNBUDGETED"
+fi

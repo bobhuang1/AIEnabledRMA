@@ -510,7 +510,7 @@ mechanically over the types where a wrong branch is a wrong decision: the policy
 `OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, and `PiiRedactor`.
 
 ```bash
-scripts/mutation.sh                      # both projects, about half an hour
+scripts/mutation.sh                      # every shard; about five hours on one runner
 MUTATION_PROJECTS=privacy scripts/mutation.sh   # one of them, while working on it
 ```
 
@@ -520,12 +520,17 @@ what survived from the JSON report, and compares the counts with `mutation/basel
 are compared per project: mutants no test killed (`survivors`) and mutants no test even reached
 (`never executed`).
 
+A mutant is a mutant the run put through the tests. Rows Stryker creates and never runs — Ignored,
+CompileError and Pending — are outside the population: they are counted apart and printed as not
+counted, and a mutant that times out is detected rather than counted as neither a kill nor a survivor.
+
 A budget is a measurement or it is nothing. The file records the date it was measured (`measured`) and,
 under `projects`, the mutant total each project's budgets were taken from; the script refuses a file
-with no date, a project with no entry, or a budget larger than that project's total, because a number
-nothing can exceed cannot fail. The placeholder this file used to hold (`9999`) passed every night for
-exactly that reason, and the run prints each project's counts beside its budgets and the total they were
-compared with.
+with no date, an entry that exists without a mutant total, or a budget larger than that total, because
+a number nothing can exceed cannot fail. It no longer refuses a project with no entry: every run gates
+the projects that have one and reports the rest, naming each ungated shard with the command that
+measures it. The placeholder this file used to hold (`9999`) passed every night for exactly that reason,
+and the run prints each project's counts beside its budgets and the total they were compared with.
 
 The budgets are per project because the measurements arrive separately, so one pair of numbers could not
 say which project produced it, and a budget borrowed from the other project would be a measurement of
@@ -535,10 +540,12 @@ The budget must not rise. A survivor is either a missing test or an equivalent m
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
-The privacy project is measured: 178 mutants, **158 killed, none surviving and none that no test
-executed**, from two consecutive runs on 2026-12-02 whose reports match mutant for mutant, the killing
-test included. The domain project has no entry, so the script still refuses it by name until it is
-measured the same way.
+The privacy project is measured: **158 mutants tested** (178 rows in the report), **158 killed, none
+surviving and none that no test executed**, from two consecutive runs on 2026-12-02 whose reports match
+mutant for mutant, the killing test included. No domain shard has an entry, so they are still ungated: every run gates the projects that have one —
+`privacy` — and reports `domain-policy`, `domain-operations`, `domain-payment`, `domain-retention` and
+`domain-webhooks` as ungated, with the command that measures each, and a run in which nothing could
+be gated still fails rather than passing with no number behind it.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The
 committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions

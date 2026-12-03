@@ -35,6 +35,13 @@ public sealed class RmaPolicyEvaluatorTests
         Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.InWarrantyConfirmedDefect, decision.Reason);
         Assert.True(decision.AllowsRmaCreation);
+
+        // The approval is also the sentence the customer reads. A string mutation that emptied
+        // this explanation survived the whole policy filter on 2026-12-03: the decision was
+        // pinned and the words that explain it were not.
+        Assert.Equal(
+            "This item is covered and the fault has been confirmed by troubleshooting.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -49,6 +56,14 @@ public sealed class RmaPolicyEvaluatorTests
         Assert.Equal(RmaEligibility.EligibleForPaidRepair, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.OutOfWarranty, decision.Reason);
         Assert.True(decision.AllowsRmaCreation);
+
+        // The rule id is the audit trail and the sentence is what the customer is told: both
+        // were unpinned, and emptying either half of the message left the filter green.
+        Assert.Contains("warranty.expired", decision.MatchedRuleIds);
+        Assert.Equal(
+            "This item is not currently covered by a warranty, so a free replacement is not "
+            + "available. It can still be repaired for a fee.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -63,6 +78,14 @@ public sealed class RmaPolicyEvaluatorTests
         Assert.Equal(RmaEligibility.EligibleForPaidRepair, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.OutOfWarranty, decision.Reason);
         Assert.True(decision.AllowsRmaCreation);
+
+        // The tier id names the plan that decided it, and the message quotes the plan name the
+        // customer holds — "Standard Coverage", not the stored tier key.
+        Assert.Contains("warranty.tier:no-service", decision.MatchedRuleIds);
+        Assert.Equal(
+            "The 'Standard Coverage' plan does not include a free replacement. It can still be "
+            + "repaired for a fee.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -174,6 +197,10 @@ public sealed class RmaPolicyEvaluatorTests
         // Escalate, not deny: the customer may already be mid-return and deserves an answer.
         Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.DuplicateOpenRequest, decision.Reason);
+        Assert.Equal(
+            "A return for this item is already on its way to us. A specialist will confirm its "
+            + "status for you.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -247,6 +274,13 @@ public sealed class RmaPolicyEvaluatorTests
 
         Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.EscalatedToAgent, decision.Reason);
+
+        // The region that triggered the escalation is the audit record, and the sentence is the
+        // only explanation the customer gets for why a person is now looking at it.
+        Assert.Contains("region:XX", decision.MatchedRuleIds);
+        Assert.Equal(
+            "Returns from your region are reviewed by a specialist before approval.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -261,6 +295,14 @@ public sealed class RmaPolicyEvaluatorTests
         // return, so this escalates.
         Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.SuspectedFraud, decision.Reason);
+
+        // The prefix that matched is the only record of why the unit was escalated, and the
+        // message is what the customer is told while it is checked.
+        Assert.Contains("fraud.prefix:STOLEN-", decision.MatchedRuleIds);
+        Assert.Equal(
+            "This serial number has been flagged for manual verification. A support specialist "
+            + "will take it from here.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -273,6 +315,9 @@ public sealed class RmaPolicyEvaluatorTests
 
         Assert.Equal(RmaDecisionReason.DeviceNotFound, decision.Reason);
         Assert.False(decision.AllowsRmaCreation);
+        Assert.Equal(
+            "That item is not in our product catalog, so we cannot check its coverage.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -286,6 +331,36 @@ public sealed class RmaPolicyEvaluatorTests
         var decision = Build(options).Evaluate(new RmaPolicyRequest { Device = device, Today = Today });
 
         Assert.Equal(RmaDecisionReason.OutsideReturnWindow, decision.Reason);
+        Assert.Equal(
+            "This item was shipped more than 30 days ago, so it falls outside our return window.",
+            decision.Explanation);
+    }
+
+    /// <summary>
+    /// A missing purchase record escalates, and says why.
+    /// </summary>
+    /// <remarks>
+    /// Nothing in the suite set <c>ProofOfPurchaseOnFile</c> before 2026-12-03 — the branch had no
+    /// scenario test at all, so a report counted its escalation and its message as unpinned.
+    /// </remarks>
+    [Fact]
+    public void Missing_proof_of_purchase_escalates_and_says_so()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+
+        var decision = Build().Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProofOfPurchaseOnFile = false,
+        });
+
+        Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
+        Assert.Equal(RmaDecisionReason.ProofOfPurchaseMissing, decision.Reason);
+        Assert.Equal(
+            "We could not find proof of purchase for this item. A specialist will review the "
+            + "purchase record.",
+            decision.Explanation);
     }
 
     /// <summary>
@@ -370,6 +445,12 @@ public sealed class RmaPolicyEvaluatorTests
         // falling through to an approval.
         Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.LowConfidenceTriage, decision.Reason);
+
+        // The escape hatch leaves a trace, and tells the customer why no answer came back.
+        Assert.Contains("ai.confidence.low", decision.MatchedRuleIds);
+        Assert.Equal(
+            "We could not confirm the fault automatically, so a specialist will review it.",
+            decision.Explanation);
     }
 
     [Fact]
@@ -396,6 +477,353 @@ public sealed class RmaPolicyEvaluatorTests
 
         Assert.Equal(RmaEligibility.NotEligible, decision.Eligibility);
         Assert.Equal(RmaDecisionReason.OutsideReturnWindow, decision.Reason);
+    }
+
+    // ---------- boundaries, ordering and excluded-cause matching ----------
+
+    [Fact]
+    public void Confidence_exactly_at_the_threshold_is_not_low_confidence()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            AiIsAdvisoryOnly = false,
+            HumanReviewConfidenceThreshold = 0.45,
+            Tiers = [new WarrantyTierPolicy { Name = "standard", IsCovered = true }],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            AiConfidence = 0.45,
+        });
+
+        // "Below this confidence" is the documented rule, so the threshold itself is enough to
+        // proceed. The test above this one uses 0.1 against 0.45 and pinned only the far side of the
+        // comparison; `<` to `<=` survived the filter on 2026-12-03.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_warranty_starting_tomorrow_is_already_in_force()
+    {
+        // The day of grace on the start date exists for time zones: a record beginning tomorrow is
+        // accepted today. `<` instead of `<=` refuses a unit whose cover starts the next morning.
+        var startsTomorrow = TestData.Device(start: Today.AddDays(1), end: new DateOnly(2027, 1, 1));
+
+        var decision = Build().Evaluate(new RmaPolicyRequest { Device = startsTomorrow, Today = Today });
+
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_warranty_ending_today_is_still_in_force()
+    {
+        var endsToday = TestData.Device(start: new DateOnly(2024, 1, 1), end: Today);
+
+        var decision = Build().Evaluate(new RmaPolicyRequest { Device = endsToday, Today = Today });
+
+        // The last day of cover is a day of cover. `>=` turned into `>` makes it expire a day early,
+        // which sends a covered unit to the paid-repair path.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_termless_excluded_cause_cannot_match_everything()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.empty",
+                    Description = "A rule with no terms.",
+                    Terms = [],
+                    MatchMode = CauseMatchMode.AllTerms,
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the screen is cracked",
+        });
+
+        // An all-terms rule with no terms matches every text there is, so the filter that drops it is
+        // the difference between an unused rule and a rule that denies every return.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_blank_term_matches_nothing()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.blank",
+                    Description = "A rule whose term is whitespace.",
+                    Terms = ["   "],
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the screen is cracked",
+        });
+
+        // A blank term is punctuation in the config, not a phrase: treating it as one would match
+        // every problem description ever typed.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void An_inactive_excluded_cause_is_not_applied()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.retired",
+                    Description = "No longer applied.",
+                    Terms = ["liquid"],
+                    IsActive = false,
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "liquid damage",
+        });
+
+        // A rule switched off in configuration must not deny anything, whatever its terms say.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_region_that_is_not_restricted_does_not_escalate()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions { HumanReviewOnlyRegions = ["XX"] };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            RegionCode = "YY",
+        });
+
+        // Only the listed regions are reviewed. A `&&` that became `||` escalates every request that
+        // carries a region at all, which is a policy change nobody asked for.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void Every_listed_region_escalates_not_only_the_first()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions { HumanReviewOnlyRegions = ["XX", "YY"] };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            RegionCode = "XX",
+        });
+
+        // Any listed region matching is enough; All would ask every configured region to equal this
+        // one, so a list of two would never escalate at all.
+        Assert.Equal(RmaEligibility.RequiresHumanReview, decision.Eligibility);
+    }
+
+    [Fact]
+    public void The_latest_starting_record_wins_when_two_end_together()
+    {
+        var device = TestData.Device(withWarranty: false);
+        var endsOn = Today.AddDays(30);
+
+        device.Warranties =
+        [
+            new Warranty
+            {
+                Id = Guid.NewGuid(), DeviceId = device.Id, PlanName = "Older", Tier = "standard",
+                StartDate = Today.AddDays(-300), EndDate = endsOn, IsActive = true,
+            },
+            new Warranty
+            {
+                Id = Guid.NewGuid(), DeviceId = device.Id, PlanName = "Newer", Tier = "standard",
+                StartDate = Today.AddDays(-10), EndDate = endsOn, IsActive = true,
+            },
+        ];
+
+        var warranty = Build().SelectWarranty(device, Today);
+
+        // Two records ending the same day are ordered by start, newest first: the superseding plan is
+        // the one that covers the unit, and ascending order would answer with the plan it replaced.
+        Assert.NotNull(warranty);
+        Assert.Equal("Newer", warranty.PlanName);
+    }
+
+    [Fact]
+    public void A_still_valid_older_record_does_not_shadow_the_live_one()
+    {
+        var device = TestData.Device(withWarranty: false);
+
+        device.Warranties =
+        [
+            new Warranty
+            {
+                Id = Guid.NewGuid(), DeviceId = device.Id, PlanName = "Old", Tier = "no-service",
+                StartDate = Today.AddDays(-300), EndDate = Today.AddDays(5), IsActive = true,
+            },
+            new Warranty
+            {
+                Id = Guid.NewGuid(), DeviceId = device.Id, PlanName = "Live", Tier = "standard",
+                StartDate = Today.AddDays(-10), EndDate = new DateOnly(2027, 1, 1), IsActive = true,
+            },
+        ];
+
+        var decision = Build().Evaluate(new RmaPolicyRequest { Device = device, Today = Today });
+
+        // Both records are still running and the one ending later governs. Ordering by the earliest
+        // end would pick the superseded, uncovered plan and offer a paid repair for a covered unit.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+        Assert.Equal("Live", Build().SelectWarranty(device, Today)?.PlanName);
+    }
+
+    [Fact]
+    public void An_all_terms_rule_needs_every_term()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.liquid",
+                    Description = "Liquid damage is not covered.",
+                    Terms = ["liquid", "spilled"],
+                    MatchMode = CauseMatchMode.AllTerms,
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the unit has liquid damage",
+        });
+
+        // All-terms means all of them: one term present is not the failure the rule describes.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
+    [Fact]
+    public void A_contains_rule_needs_only_one_term()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.liquid",
+                    Description = "Liquid damage is not covered.",
+                    Terms = ["liquid", "spilled"],
+                    MatchMode = CauseMatchMode.Contains,
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "coffee spilled on it",
+        });
+
+        // A contains rule is an any-of list of substrings; requiring all of them turns it into a
+        // rule that only matches a description quoting the whole config.
+        Assert.Equal(RmaDecisionReason.ExcludedCause, decision.Reason);
+    }
+
+    [Fact]
+    public void A_term_with_no_word_in_it_still_matches_literally()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.marker",
+                    Description = "A serial marker in the text.",
+                    Terms = ["!!!"],
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the port is brok3n!!!",
+        });
+
+        // A term with nothing word-like in it cannot be found by a token scan, so the matcher falls
+        // back to literal containment. Removing that fallback makes such a term unmatchable, and
+        // `First()` instead of `FirstOrDefault()` throws on it instead of falling back at all.
+        Assert.Equal(RmaDecisionReason.ExcludedCause, decision.Reason);
+    }
+
+    [Fact]
+    public void Whole_word_matching_does_not_become_substring_matching()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.screen",
+                    Description = "Screen damage.",
+                    Terms = ["screen"],
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the unit was screened at the depot",
+        });
+
+        // "screened" is not "screen": the whole-word scan is what stops a substring from denying a
+        // return the rule was never written for.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
     }
 
     // ---------- tier lookup ----------
@@ -432,6 +860,16 @@ public sealed class RmaPolicyEvaluatorTests
     [InlineData("   ")]
     public void TryGetTier_is_null_for_blank_input(string? input) =>
         Assert.Null(new RmaPolicyOptions().TryGetTier(input));
+
+    // ---------- argument contracts ----------
+
+    [Fact]
+    public void Evaluate_rejects_a_null_request() =>
+        Assert.Throws<ArgumentNullException>(() => Build().Evaluate(null!));
+
+    [Fact]
+    public void SelectWarranty_rejects_a_null_device() =>
+        Assert.Throws<ArgumentNullException>(() => Build().SelectWarranty(null!, Today));
 
     [Fact]
     public void TryGetTier_ignores_surrounding_whitespace_and_case() =>

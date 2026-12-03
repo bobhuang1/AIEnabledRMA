@@ -1,0 +1,40 @@
+# The other policy survivors - 5 equality, 6 LINQ, 2 logical, 1 boolean and 1 block removal - from the
+# same report (run 47024996061), proven red first on 2026-12-03, plus the return-window boundary the
+# separate hand trial found (line 115). One mutant per line:
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+# This is 16 distinct mutants: fifteen of the pass's twenty, and line 115. The first pass ran 22 rows
+# because lines 239 and 240 were each listed three times; the run's log kept the line and the test, not
+# the text, so which two rows repeated cannot be recovered - which is why this file keeps the text.
+# Five rows went with `RmaPolicyEvaluator.IsInWarranty` when that helper was deleted on 2026-12-03. It
+# was public, documented and called by nothing in src or tests, so the mutants inside it could only be
+# killed by a test written to read it: pinning dead code is not protecting behaviour. Deleting the helper
+# and its test removes those mutants from the report's population instead of pinning them.
+191@confidence < _options.HumanReviewConfidenceThreshold@confidence <= _options.HumanReviewConfidenceThreshold@Confidence_exactly_at_the_threshold_is_not_low_confidence
+229@.Where(w => w.StartDate <= today.AddDays(1)@.Where(w => w.StartDate < today.AddDays(1)@A_warranty_starting_tomorrow_is_already_in_force
+230@&& w.EndDate.AddDays(_options.GracePeriodDays) >= today)@&& w.EndDate.AddDays(_options.GracePeriodDays) > today)@A_warranty_ending_today_is_still_in_force
+231@.OrderByDescending(w => w.EndDate)@.OrderBy(w => w.EndDate)@A_still_valid_older_record_does_not_shadow_the_live_one
+232@.ThenByDescending(w => w.StartDate)@.ThenBy(w => w.StartDate)@The_latest_starting_record_wins_when_two_end_together
+243@r.Terms.Count > 0))@r.Terms.Count >= 0))@A_termless_excluded_cause_cannot_match_everything
+243@r.IsActive && r.Terms.Count > 0@r.IsActive || r.Terms.Count > 0@An_inactive_excluded_cause_is_not_applied
+263@rule.Terms.All(t => ContainsWholeWord@rule.Terms.Any(t => ContainsWholeWord@An_all_terms_rule_needs_every_term
+264@rule.Terms.Any(t => text.Contains@rule.Terms.All(t => text.Contains@A_contains_rule_needs_only_one_term
+276@return false;@return true;@A_blank_term_matches_nothing
+280@.FirstOrDefault();@.First();@A_term_with_no_word_in_it_still_matches_literally
+281@if (needleToken is null)@if (needleToken is not null)@Whole_word_matching_does_not_become_substring_matching
+283@return haystack.Contains(needle, StringComparison.OrdinalIgnoreCase);@@A_term_with_no_word_in_it_still_matches_literally
+174@&& _options.HumanReviewOnlyRegions.Any(@|| _options.HumanReviewOnlyRegions.Any(@A_region_that_is_not_restricted_does_not_escalate
+174@HumanReviewOnlyRegions.Any(@HumanReviewOnlyRegions.All(@Every_listed_region_escalates_not_only_the_first
+
+# Not from the pass: line 115's comparison, the survivor the separate hand trial found on 2026-12-03
+# (plan §9: it passed the whole 127-test filter before that test existed). It is a row because it was a
+# survivor trialled red first - the run of this row fails that test and nothing else was needed.
+115@daysSinceShip > _options.ReturnWindowDays@daysSinceShip >= _options.ReturnWindowDays@The_last_day_of_the_return_window_is_still_inside_it
+
+# Why a report that counts nine "equality" survivors does not mean a row is missing. The nine were the six
+# comparison mutants the report listed (191, 229, 230, 239, 240 and 249 in the file as it then was), the
+# null check on 287, and the two `&&` to `||` mutants on 239 and 240 - which the same journal sentence
+# records as logical. The four on 239 and 240 were inside `IsInWarranty` and went with it, so five of the
+# nine can still recur: 191, 229, 230, 243 (249 then) and 281 (287 then), all rows here, plus line 115 from
+# the separate hand trial. The other comparison sites in the file - 66, 126 and 140 - are not in the
+# survivor list the journal records, and each was measured on 2026-12-03 against the whole evaluator
+# class: all three are killed, so no row for them is owed.

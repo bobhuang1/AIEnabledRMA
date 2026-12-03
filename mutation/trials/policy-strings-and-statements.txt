@@ -1,0 +1,34 @@
+# The 29 string and statement survivors of the policy shard's first report (run 47024996061),
+# proven red first on 2026-12-03. One mutant per line:
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+# A blank replacement deletes the statement. Line numbers are the file's own; `--check` fails when
+# they stop matching. The 29th survivor (line 311, an `out` parameter nobody reads) is equivalent and
+# is deliberately absent: there is no test that can kill it.
+61@ArgumentNullException.ThrowIfNull(request);@@Evaluate_rejects_a_null_request
+70@"That item is not in our product catalog, so we cannot check its coverage."@""@An_empty_device_id_is_not_a_coverage_decision
+78@fired.Add(fraudRuleId);@@A_fraud_flagged_serial_escalates_rather_than_denying
+83@"This serial number has been flagged for manual verification. "@""@A_fraud_flagged_serial_escalates_rather_than_denying
+84@"A support specialist will take it from here."@""@A_fraud_flagged_serial_escalates_rather_than_denying
+96@"A return for this item is already on its way to us. "@""@An_existing_open_request_escalates_rather_than_denying
+97@"A specialist will confirm its status for you."@""@An_existing_open_request_escalates_rather_than_denying
+119@$"This item was shipped more than {_options.ReturnWindowDays} days ago, "@$""@An_item_shipped_beyond_the_return_window_is_denied
+120@"so it falls outside our return window."@""@An_item_shipped_beyond_the_return_window_is_denied
+132@"We could not find proof of purchase for this item. "@""@Missing_proof_of_purchase_escalates_and_says_so
+133@"A specialist will review the purchase record."@""@Missing_proof_of_purchase_escalates_and_says_so
+145@fired.Add("warranty.expired");@@Out_of_warranty_device_routes_to_a_paid_repair
+145@"warranty.expired"@""@Out_of_warranty_device_routes_to_a_paid_repair
+150@"This item is not currently covered by a warranty, so a free "@""@Out_of_warranty_device_routes_to_a_paid_repair
+151@"replacement is not available. It can still be repaired for a fee."@""@Out_of_warranty_device_routes_to_a_paid_repair
+159@fired.Add($"warranty.tier:{tier.Name}");@@An_uncovered_tier_routes_to_a_paid_repair
+159@$"warranty.tier:{tier.Name}"@$""@An_uncovered_tier_routes_to_a_paid_repair
+164@$"The '{warranty.PlanName}' plan does not include a free "@$""@An_uncovered_tier_routes_to_a_paid_repair
+165@"replacement. It can still be repaired for a fee."@""@An_uncovered_tier_routes_to_a_paid_repair
+177@fired.Add($"region:{request.RegionCode}");@@A_human_review_region_escalates
+177@$"region:{request.RegionCode}"@$""@A_human_review_region_escalates
+182@"Returns from your region are reviewed by a specialist before approval."@""@A_human_review_region_escalates
+193@fired.Add("ai.confidence.low");@@Low_confidence_escalates_once_the_lockdown_is_relaxed
+193@"ai.confidence.low"@""@Low_confidence_escalates_once_the_lockdown_is_relaxed
+198@"We could not confirm the fault automatically, so a specialist will review it."@""@Low_confidence_escalates_once_the_lockdown_is_relaxed
+209@"This item is covered and the fault has been confirmed by troubleshooting."@""@In_warranty_device_is_eligible
+222@ArgumentNullException.ThrowIfNull(device);@@SelectWarranty_rejects_a_null_device
+300@$"fraud.prefix:{prefix}"@$""@A_fraud_flagged_serial_escalates_rather_than_denying

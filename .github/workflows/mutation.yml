@@ -34,12 +34,15 @@ concurrency:
 jobs:
   mutation:
     # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
-    # 2026-12-02 retired that assumption: a domain mutant costs about 2.8 minutes — a private rebuild
-    # plus the whole test filter again — so a run of 301 of them is hours of work and not a stall, and
-    # two hours would have cancelled it part way through, with every report in a temporary directory
-    # that no longer exists. 360 is the ceiling GitHub enforces on a hosted job, so a larger number
-    # here would describe a limit the runner does not have, and a measurement is dispatched for one
-    # shard at a time rather than being squeezed in beside the others.
+    # 2026-12-02 retired that assumption: a run of 301 domain mutants is hours of work and not a
+    # stall, and two hours would have cancelled it part way through, with every report in a temporary
+    # directory that no longer exists. What a mutant pays is the filter its shard runs - retention
+    # measured about 13 s each against an 11 s filter, the policy shard about 52 s each against a
+    # 131 s filter - not the 190.6 s rebuild this comment used to price in, which was a whole
+    # `--no-incremental` build of the test project with one file touched (plan §9, corrected
+    # 2026-12-03). 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would
+    # describe a limit the runner does not have, and a measurement is dispatched for one shard at a
+    # time rather than being squeezed in beside the others.
     runs-on: ubuntu-latest
     timeout-minutes: 360
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -145,14 +146,18 @@ public sealed class MutationGateTests
         Assert.Contains("if [ \"$no_coverage\" -gt \"$budget_uncovored\" ]", script, StringComparison.Ordinal);
 
         // The count comes from the report, not from a summary line: a log is one formatting change
-        // away from reporting a number nobody verified.
-        Assert.Contains("\"Survived\"", script, StringComparison.Ordinal);
-        Assert.Contains("\"NoCoverage\"", script, StringComparison.Ordinal);
+        // away from reporting a number nobody verified. The reading is a committed file rather than a
+        // heredoc, so the rules it applies can be run against a report instead of read.
+        var reporter = RepositoryText("scripts", "mutation-report.pl");
+
+        Assert.Contains("'Survived'", reporter, StringComparison.Ordinal);
+        Assert.Contains("'NoCoverage'", reporter, StringComparison.Ordinal);
+        Assert.Contains("mutation-report.pl count \"$TREE\" $GATED", script, StringComparison.Ordinal);
 
         // No report means the run proved nothing, and a gate that treats a missing report as zero
         // survivors is the exact failure this file exists to prevent.
-        Assert.Contains("no JSON report for", script, StringComparison.Ordinal);
-        Assert.Contains("covered no files, so nothing was mutated", script, StringComparison.Ordinal);
+        Assert.Contains("no JSON report for", reporter, StringComparison.Ordinal);
+        Assert.Contains("covered no files, so nothing was mutated", reporter, StringComparison.Ordinal);
 
         var baseline = JsonDocument.Parse(RepositoryText("mutation/baseline.json")).RootElement;
         var projects = baseline.GetProperty("projects");
@@ -209,9 +214,83 @@ public sealed class MutationGateTests
 
         // The total comes from the report's own mutant entries, not from a constant in the file, and
         // each project is counted separately so it can be compared with its own budget.
-        Assert.Contains("mutants += 1", script, StringComparison.Ordinal);
-        Assert.Contains("print(f\"{project}|{survived}|{killed}|{no_coverage}|{mutants}\")", script, StringComparison.Ordinal);
+        var reporter = RepositoryText("scripts", "mutation-report.pl");
+
+        Assert.Contains("$mutants = $count{detected} + $count{survived} + $count{never}", reporter, StringComparison.Ordinal);
+        Assert.Contains("\"%s|%d|%d|%d|%d|%d|%d\\n\"", reporter, StringComparison.Ordinal);
         Assert.Contains("budget_for", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Only the mutants a run put through the tests are mutants. A report holds a row for every mutant
+    /// Stryker created, and the ones outside the mutate filter or that did not compile are rows about
+    /// the build, not about the code: the webhooks shard's first report held 1066 rows for the 18
+    /// mutants it tested, so counting rows priced a shard at 59 times its size and made every survivor
+    /// look like a fraction of it.
+    /// </summary>
+    /// <remarks>
+    /// A timeout is detected. The run was killed because the mutant changed what the code does, which
+    /// is the evidence a failing assertion is, and it used to be counted as neither a kill nor a
+    /// survivor: a shard whose mutants hang reported no mutants and no holes at all.
+    /// </remarks>
+    [Fact]
+    public void Only_the_mutants_the_run_tested_are_counted_and_a_timeout_is_detected()
+    {
+        var tree = ReportTree(
+            "webhooks",
+            Enumerable.Repeat("Killed", 16)
+                .Concat(Enumerable.Repeat("Timeout", 2))
+                .Concat(new[] { "Survived", "NoCoverage" })
+                .Concat(Enumerable.Repeat("Ignored", 1030))
+                .Concat(Enumerable.Repeat("CompileError", 6)));
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "count", tree, "webhooks");
+
+            Assert.True(exit == 0, $"the reader refused a report it has a rule for: {error}");
+
+            // project|survived|detected|timedout|never|mutants|excluded. The old counting printed
+            // 1056 mutants and 16 detected for this report, with the two timeouts in neither figure.
+            Assert.Equal(
+                "webhooks|1|18|2|1|20|1036",
+                output.Split('\n')
+                    .Select(line => line.Trim())
+                    .First(line => line.StartsWith("webhooks|", StringComparison.Ordinal)));
+
+            Assert.Contains("TOTAL|0|0|0|0|20|0", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(tree, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A status nobody has decided about stops the run. The alternative is a mutant counted by
+    /// whichever branch a reader happened to write, which is how a timeout came to be neither a kill
+    /// nor a survivor and how 1056 rows came to be "the mutants in the webhooks shard".
+    /// </summary>
+    [Fact]
+    public void A_status_the_counting_has_not_classified_stops_the_run()
+    {
+        var tree = ReportTree("webhooks", new[] { "Killed", "Exploded" });
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "count", tree, "webhooks");
+
+            Assert.NotEqual(0, exit);
+            Assert.Contains("status 'Exploded'", error, StringComparison.Ordinal);
+
+            // No row at all: a count printed before the refusal is a number a caller could compare
+            // with a budget, and it would be missing a mutant.
+            Assert.DoesNotContain("webhooks|", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(tree, recursive: true);
+        }
     }
 
     [Fact]
@@ -249,9 +328,12 @@ public sealed class MutationGateTests
     /// <summary>
     /// The job used to allow two hours, on the stated assumption that a longer run had hung. The
     /// 2026-12-02 measurement retired that assumption: the domain project put 301 mutants through the
-    /// filtered suite at about 2.8 minutes each, so a run of it is hours of work and not a stall. Two
-    /// hours would have cancelled it part way through, and the report of every project that had run
-    /// would have gone with the temporary directory the script deletes.
+    /// filtered suite, and a run of it is hours of work and not a stall. Two hours would have
+    /// cancelled it part way through, and the report of every project that had run would have gone
+    /// with the temporary directory the script deletes. What a mutant pays is its shard's filter -
+    /// retention measured about 13 s each, the policy shard about 52 s each - not the 190.6 s rebuild
+    /// this comment used to price in, which was a whole `--no-incremental` build of the test project
+    /// (plan §9, corrected 2026-12-03).
     /// </summary>
     /// <remarks>
     /// 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would describe a
@@ -264,6 +346,29 @@ public sealed class MutationGateTests
 
         Assert.Contains("timeout-minutes: 360", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("timeout-minutes: 120", workflow, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// One cost model, in every file that states one: a mutant pays the filter its shard runs.
+    /// </summary>
+    /// <remarks>
+    /// The other model - a 190.6 s rebuild per mutant plus the filter - was measured, contradicted by
+    /// the runs, and corrected in plan §9 on 2026-12-03, but it stayed in the timeout's justification,
+    /// the shard comment and the README's run time, where a reader deciding whether a run fits would
+    /// meet it first. Those three sentences are the reason this test exists rather than a note: a
+    /// figure that is corrected in the plan and left in the script is a figure nobody corrects.
+    /// </remarks>
+    [Theory]
+    [InlineData(".github/workflows/mutation.yml")]
+    [InlineData("scripts/mutation.sh")]
+    [InlineData("README.md")]
+    public void No_document_prices_a_mutant_at_a_rebuild(string file)
+    {
+        var text = RepositoryText(file);
+
+        Assert.DoesNotContain("private rebuild", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("2.8 minutes", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("about half an hour", text, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -293,7 +398,7 @@ public sealed class MutationGateTests
         // before the counts are read: cleanup is an EXIT trap, so a copy there would find nothing.
         var run = script.IndexOf("dotnet stryker -f", StringComparison.Ordinal);
         var copy = script.IndexOf("cp -f {} \"$REPORTS/$project/\"", StringComparison.Ordinal);
-        var counting = script.IndexOf("python - \"$TREE\" \"$PROJECTS\"", StringComparison.Ordinal);
+        var counting = script.IndexOf("mutation-report.pl count \"$TREE\" $GATED", StringComparison.Ordinal);
 
         Assert.True(copy > 0, "the script does not copy the reports out of the working tree");
         Assert.True(run > 0 && copy > run, "the copy has to follow the run that writes the report");
@@ -301,11 +406,15 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
-    /// The gate refuses a project with no budget, which is right — survivors compared with another
-    /// project's number is not a pass. That refusal also refused the run which could produce the
-    /// budget, so there is a mode that measures and compares nothing, and a dispatch input for it: the
-    /// domain measurement is hours long and is started deliberately rather than by the clock.
+    /// A budget that has never been taken has a mode of its own: measuring runs the projects asked
+    /// for and compares nothing, and a dispatch input starts it deliberately, because a domain
+    /// measurement is hours long rather than something the clock should start.
     /// </summary>
+    /// <remarks>
+    /// Unmeasured projects no longer refuse the run — they are reported, and the projects that do
+    /// have budgets are gated (see <c>The_run_gates_the_projects_with_budgets_and_reports_the_ones_without</c>).
+    /// What this pins is that a measurement still runs everything it is given and never claims a pass.
+    /// </remarks>
     [Fact]
     public void A_project_with_no_budget_can_be_measured_without_being_called_a_pass()
     {
@@ -316,15 +425,133 @@ public sealed class MutationGateTests
         Assert.Contains("measure:", workflow, StringComparison.Ordinal);
         Assert.Contains("MUTATION_MEASURE:", workflow, StringComparison.Ordinal);
 
-        var measures = script.IndexOf("if [ \"$MEASURE\" = 0 ]", StringComparison.Ordinal);
-        var refusesTotal = script.IndexOf("has no measured mutant total", StringComparison.Ordinal);
+        var measures = script.IndexOf("GATED=$PROJECTS", StringComparison.Ordinal);
         var skipsComparison = script.IndexOf("[ \"$MEASURE\" = 0 ] || continue", StringComparison.Ordinal);
         var saysMeasured = script.IndexOf("measured, not compared", StringComparison.Ordinal);
 
-        Assert.True(refusesTotal > 0, "the script no longer refuses a project with no budget");
-        Assert.True(measures > 0 && refusesTotal > measures, "the budget refusal is not behind the measure check");
+        Assert.True(measures > 0, "the measure mode no longer runs every project it was asked for");
         Assert.True(skipsComparison > 0, "the comparison does not skip a project being measured");
         Assert.True(saysMeasured > skipsComparison, "the measure mode does not say it measured rather than passed");
+    }
+
+    /// <summary>
+    /// The preflight is per project. Refusing the whole list over one project with no entry stopped
+    /// the budgets that do exist from being compared with any run: privacy was measured on 2026-12-02
+    /// and its 178 mutants went unchecked from that day on, because the five domain shards had no
+    /// entry and their absence cancelled the one check that could have run.
+    /// </summary>
+    /// <remarks>
+    /// A missing entry is a measurement that has not happened, so it is reported with the command
+    /// that takes it; an entry that exists and cannot be read is a broken number and is still
+    /// refused; and a run in which nothing could be gated exits non-zero rather than reporting a pass
+    /// it never made. The gated list is what the run, the counting and the comparison are built from,
+    /// so a project cannot be named as ungated and still be run.
+    /// </remarks>
+    [Fact]
+    public void The_run_gates_the_projects_with_budgets_and_reports_the_ones_without()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        // The two lists, and the entry check that fills them.
+        Assert.Contains("GATED=", script, StringComparison.Ordinal);
+        Assert.Contains("UNBUDGETED=", script, StringComparison.Ordinal);
+        // Both readers take the presence field that budget_for now prints first. A three-field read
+        // shifts every number by one and compares survivors with the mutant total: the first run of
+        // this change reported "0 survivors within a budget of 178" and passed, because the budget
+        // it read was the run's own mutant count.
+        Assert.Equal(
+            2,
+            Regex.Matches(script, "read -r budget_present budget_mutants budget_survived budget_uncovored").Count);
+
+        // Nothing runs, counts or compares the requested list: each of those reads $GATED.
+        Assert.Contains("for project in $GATED; do", script, StringComparison.Ordinal);
+        Assert.Contains("mutation-report.pl count \"$TREE\" $GATED", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("for project in $PROJECTS; do\n    config=", script, StringComparison.Ordinal);
+
+        // An absent entry is reported, not fatal, and the refusal for an entry that exists but
+        // cannot be read follows it rather than replacing it.
+        var missing = script.IndexOf("if [ \"$budget_present\" != yes ]", StringComparison.Ordinal);
+        var reported = script.IndexOf("UNBUDGETED=\"$UNBUDGETED $project\"", StringComparison.Ordinal);
+        var unreadable = script.IndexOf("has no measured mutant total", StringComparison.Ordinal);
+
+        Assert.True(missing > 0, "the script does not check whether a project has an entry");
+        Assert.True(reported > missing, "a project with no entry is not added to the reported list");
+        Assert.True(unreadable > reported, "an unreadable entry is refused before the missing-entry check");
+
+        // The summary names what was not gated, and the command that would measure it.
+        Assert.Contains("not gated, no budget:", script, StringComparison.Ordinal);
+        Assert.Contains("MUTATION_MEASURE=1 MUTATION_PROJECTS=", script, StringComparison.Ordinal);
+
+        // A run that gated nothing is a failure rather than a quiet pass, which is the shape of the
+        // gate this replaces: a green nightly that compared no number with anything.
+        var nothingGated = script.IndexOf("nothing was gated", StringComparison.Ordinal);
+        var exitOne = script.IndexOf("exit 1", nothingGated, StringComparison.Ordinal);
+
+        Assert.True(nothingGated > 0, "the script does not refuse a run that gates nothing");
+        Assert.True(exitOne > nothingGated, "the run that gates nothing does not exit non-zero");
+
+        // And the split can be read without docker, so an operator sees what a run would gate before
+        // a job is started rather than after it was billed for.
+        var select = script.IndexOf("MUTATION_SELECT", StringComparison.Ordinal);
+        var requiresDocker = script.IndexOf("docker is required", StringComparison.Ordinal);
+
+        Assert.Contains("gated: %s", script, StringComparison.Ordinal);
+        Assert.True(select > 0 && requiresDocker > select, "the selection cannot be printed without docker");
+    }
+
+    /// <summary>
+    /// The README describes the gating the script does. It said the script "still refuses it by name"
+    /// for a project with no entry, and that it refuses "a project with no entry, or a budget larger
+    /// than that project's total" — the gating change of 2026-12-03 made both untrue, and a reader
+    /// would have concluded that an unmeasured shard stops the whole run instead of being reported.
+    /// </summary>
+    [Fact]
+    public void The_readme_describes_gating_and_reporting_rather_than_refusing_a_project()
+    {
+        var readme = RepositoryText("README.md");
+
+        Assert.Contains("It no longer refuses a project with no entry", readme, StringComparison.Ordinal);
+        Assert.Contains("the projects that have one and reports the rest", readme, StringComparison.Ordinal);
+        Assert.Contains("refuses a file", readme, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("refuses it by name", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("a project with no entry, or a budget larger", readme, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Which shards are ungated is a fact in mutation/baseline.json, not a wording choice: only privacy
+    /// has an entry, so every run reports all five domain shards as ungated. The README said the domain
+    /// project "has no entry, so the script still refuses it by name" until the gating change made that
+    /// untrue, and it then said "each domain shard is named as ungated" without naming one — a reader
+    /// could not tell a shard that has no budget from a shard the run leaves out.
+    /// </summary>
+    [Fact]
+    public void The_readme_names_every_shard_that_has_no_budget_as_still_ungated()
+    {
+        var readme = RepositoryText("README.md");
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        var budgeted = JsonDocument.Parse(RepositoryText("mutation", "baseline.json"))
+            .RootElement.GetProperty("projects").EnumerateObject()
+            .Select(project => project.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var defaults = Regex.Match(script, "PROJECTS=\\$\\{MUTATION_PROJECTS:-\"([^\"]*)\"\\}")
+            .Groups[1].Value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.NotEmpty(budgeted);
+
+        var ungated = defaults.Where(project => !budgeted.Contains(project)).ToList();
+
+        // Five, because the Domain project is five shards and no run has measured any of them. A shard
+        // that gains a budget moves out of this list in the same change that records it.
+        Assert.Equal(5, ungated.Count);
+        Assert.Contains("still ungated", readme, StringComparison.Ordinal);
+
+        Assert.All(
+            ungated,
+            project => Assert.Contains($"`{project}`", readme, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -332,9 +559,11 @@ public sealed class MutationGateTests
     /// single config used to carry still belongs to exactly one of them. Two things follow from that: a mutant stops
     /// paying for the tests of a file it cannot reach — the measured filter was 92% six classes, of
     /// which the policy's own 25 tests were 0.1 s — and each shard can be measured and budgeted on its
-    /// own, cheapest first. Splitting does not make a run cheap: every mutant still rebuilds the
-    /// mutated assembly, so a shard is hours on the development VM too; what the split buys is a
-    /// report that can be attributed to one concern and checked before it is written as a budget.
+    /// own, cheapest first. A mutant pays for the filter it runs, not for a rebuild of its own: the
+    /// 190.6 s build measured on 2026-12-03 was a whole `--no-incremental` build, while mutants cost
+    /// about their filter (retention 23 tested in five minutes, the runner 52 s each on policy), so the
+    /// split is worth the difference in filter passes — about a quarter of the work — and a report that
+    /// can be attributed to one concern and checked before it is written as a budget.
     /// </summary>
     /// <remarks>
     /// The rules here are a partition: no file in two shards (it would be measured twice and counted
@@ -483,6 +712,50 @@ public sealed class MutationGateTests
                     + "that file could kill would be reported as a survivor and budgeted as one");
             }
         }
+    }
+
+    /// <summary>
+    /// A Stryker-shaped report under a tree of its own, with one row per status, so the counting rules
+    /// can be run against a report whose answer is known without a run of hours.
+    /// </summary>
+    private static string ReportTree(string project, IEnumerable<string> statuses)
+    {
+        var tree = Path.Combine(Path.GetTempPath(), $"mutation-report-{Guid.NewGuid():N}");
+        var directory = Path.Combine(tree, "mutation-reports", project);
+        Directory.CreateDirectory(directory);
+
+        var mutants = statuses.Select(status =>
+            "{\"id\":\"1\",\"mutatorName\":\"String\",\"replacement\":\"r\",\"status\":\"" + status + "\"}");
+
+        File.WriteAllText(
+            Path.Combine(directory, "mutation-report.json"),
+            "{\"schemaVersion\":\"1\",\"files\":{\"src/A.cs\":{\"mutants\":[" + string.Join(",", mutants) + "]}}}");
+
+        return tree;
+    }
+
+    private static (int ExitCode, string Output, string Error) Run(string file, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(file)
+        {
+            WorkingDirectory = RepositoryRoot().FullName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"{file} could not be started.");
+
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, error);
     }
 
     private static DirectoryInfo RepositoryRoot()
