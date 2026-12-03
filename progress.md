@@ -1730,3 +1730,39 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 - **Gate:** `MutationGateTests` **24 passed, 0 failed, 0 skipped** after the assertion's comment
   recorded the measurement. This cycle changed no config and no behaviour — the probe config was
   deleted — and the tree is clean.
+
+## 2026-12-03 — The policy shard fits in a third of the ceiling, and Basic is not the lever
+
+- **The first policy report landed.** Run 47024996061 finished at 05:07:48 after 2 h 01 m and
+  uploaded `domain-policy/domain-policy.json`. The shard's filter holds 139 mutants (137 in
+  `RmaPolicyEvaluator.cs`, 2 in `RmaDecisionReason.cs`): the run killed 51, left 51 surviving,
+  ignored 22 and could not compile 24. The script's total reads 148 because it also counts the nine
+  `BuildRevision.cs` rows the mutate filter ignores. That is about 52 s a mutant against the 2.8
+  minutes this VM charges, so the runner is why the shard fits a third of the 360-minute ceiling -
+  the plan's expectation that a runner matching this VM would be cut off and force a second split
+  was wrong, and §9 says so now. Nothing is written to `mutation/baseline.json`: the second run
+  (47025010556, started 05:07:54) is the report the first has to agree with.
+- **Lowering the level was measured, not argued.** `domain-retention` was run twice on this machine,
+  once from the committed config at `Standard` and once from a copy whose only change was
+  `"mutation-level": "Basic"` - same file, same filter, `concurrency: 1`, about five minutes each
+  (`killed 19 / survivors 4 / mutants 34` against `killed 16 / survivors 4 / mutants 26`). For
+  `Retention.cs` itself `Basic` produced 21 rows against 25, an exact subset, and the four it
+  dropped were a `Negate expression` on line 84, a `Statement mutation` on 90, the `String mutation`
+  of the exception message on 91 and a `Sum() to Max()` on 137 - all four killed. The survivors were
+  the same four rows at both levels: `McpToolCalls <= TimeSpan.Zero` and its four neighbours in
+  `EnsureUsable`, which nothing pins.
+- **What that means for the shard the question was about.** `Basic` costs one shard 3 of its 23
+  tested mutants, **13%**, and changes nothing about what survives. On `domain-policy` the same
+  setting would remove much more, because 67 of the 139 mutants are `String mutation`, `Statement`,
+  `Negate expression` or LINQ - but 22 of its 51 survivors are string mutations and 7 are statement
+  mutations, so the report would lose 29 of the 51 holes it just found, which are reason codes,
+  messages and trace strings no test pins. A cheaper level that hides half the failures is not a
+  cheaper gate. `Standard` stays, and the shard needs no second split: it fits three times over.
+- **What is left is the 51.** They are the real finding of the run, not the two hours: 22 string
+  mutations, 9 equality, 7 statement, 7 LINQ, 4 logical, 1 boolean and 1 block removal. The next
+  cycle reads them, separates the equivalent from the unpinned, and pins what is unpinned; only then
+  are the two dispatched reports a budget worth having.
+- **Gate:** documentation only - no code, config or test changed, and the probe config used for the
+  second retention run was deleted. The tree builds `-warnaserror` with **0 warnings, 0 errors**
+  (`--no-incremental`), and `MutationGateTests` plus `PlanDocumentTests` pass **25 passed, 0 failed,
+  0 skipped**, re-run against these files after they were written.
