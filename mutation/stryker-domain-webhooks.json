@@ -1,10 +1,10 @@
 {
   "stryker-config": {
-    "project": "AIEnabledRma.Domain.csproj",
+    "project": "AIEnabledRma.Data.csproj",
     "mutate": [
-      "**/Operations/WebhookEvents.cs"
+      "**/EfWebhookEventLedger.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~WebhookDedupeTests|FullyQualifiedName~DbAdminStatsTests|FullyQualifiedName~RetentionPruneTests",
+    "test-case-filter": "FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~WebhookDedupeTests",
     "test-runner": "mtp",
     "reporters": [
       "json",

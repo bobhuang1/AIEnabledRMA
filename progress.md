@@ -1611,8 +1611,8 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   unkilled, and that survivor becomes a budget entry rather than a hole in the tests.
 - **The filters now.** Policy carries both classes; operations adds the four classes that construct
   its types (`DbAdminStatsTests`, `PaymentReconciliationTests`, `RetentionPruneTests`,
-  `WebhookEventLedgerTests`), payment adds `DbAdminReconcileReportTests`, and webhooks adds
-  `DbAdminStatsTests` and `RetentionPruneTests`. Retention needed nothing. Per-mutant time rises on
+  `WebhookEventLedgerTests`), payment adds `DbAdminReconcileReportTests`, and webhooks instead moves to the Data project's
+  ledger, covered by `WebhookEventLedgerTests` and `WebhookDedupeTests`. Retention needed nothing. Per-mutant time rises on
   those shards, which is the deliberate trade for not recording a false survivor.
 - **The test that keeps them honest.** `MutationGateTests.Every_shard_filter_names_its_tests_by_reachability_and_not_by_grep`
   requires every selected class to exist (a typo selects nothing, and Stryker then falls back to the
@@ -1636,3 +1636,27 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   runs **128 passed, 0 skipped** unmutated and **1 failed** on the trial mutant, which was reverted
   and rebuilt clean. The five shard configs parse as JSON and `bash -n scripts/mutation.sh` is clean.
   Nothing was pushed and no budget was written.
+
+## 2026-12-03 — Three more trial mutants die, and the webhooks shard is repointed
+
+- **The trials.** One mutant per shard, cheapest first, each built and run against that shard's own
+  filter on a live pgvector database: `RetentionPolicy.ResolvedReviewItemsBefore` from `-` to `+`
+  failed three tests (12 in the filter, 0 skipped), `PaymentReconciler`'s cutoff from `-` to `+`
+  failed one (13, 0 skipped), and the operator's `!=` to `==` status gate failed two (90, 0 skipped).
+  Unlike the policy trial, all three were killed by the filters as they stood.
+- **The webhooks shard gated nothing.** A Stryker run of `stryker-domain-webhooks.json` finished in
+  3m22s having created **no mutants**, ending "unable to calculate a mutation score": the file it
+  mutated, `Operations/WebhookEvents.cs`, is an entity, a record and an interface, so there is no
+  statement for a mutator to touch, and the dedupe logic — the
+  `INSERT ... ON CONFLICT (event_id) DO NOTHING` that stops a retried delivery filing a second review
+  item — is `EfWebhookEventLedger` in the Data project, which nothing mutated. The shard now runs on
+  `AIEnabledRma.Data.csproj` and mutates `**/EfWebhookEventLedger.cs` against
+  `WebhookEventLedgerTests|WebhookDedupeTests`; the two classes added only for constructing
+  `ProcessedWebhookEvent` are gone with the file they were added for.
+- **Still open.** Five shards, no Stryker report and no budget: two agreeing runs per shard at a
+  rebuild per mutant is what this VM cannot do beside the development containers, so the nightly
+  stays red on them until it can be measured on a runner.
+- **Gate:** the test project builds with `-warnaserror` — **0 warnings, 0 errors** — and
+  `MutationGateTests` reports **24 passed, 0 failed, 0 skipped**. The three trial mutants were
+  reverted and the tree rebuilt clean, every shard config parses as JSON, and no budget was written
+  and nothing pushed.
