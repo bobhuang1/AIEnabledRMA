@@ -1660,3 +1660,34 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   `MutationGateTests` reports **24 passed, 0 failed, 0 skipped**. The three trial mutants were
   reverted and the tree rebuilt clean, every shard config parses as JSON, and no budget was written
   and nothing pushed.
+
+## 2026-12-03 — What the shard split is actually worth: about 14%
+
+- **The question.** With a rebuild at 80–190 s per mutant and a filter at 89–156 s, does five configs
+  make the domain measurement affordable, or does it only rename the cost?
+- **The measurements, same host and database, 2026-12-03.** The union of the five filters — what one
+  config would run — is **193 tests in 156 s**. `domain-policy` is 128 of those in **131 s**,
+  `domain-operations` 90 in **149 s**, `domain-retention` 12 in **11 s**, `domain-payment` 13 in
+  **11 s**. Stryker's own per-file counts, from a run whose mutate filter picked only the logic-free
+  webhook entity, are **137, 179, 49 and 25** mutants — 390 in all, of which **81% sit in the two
+  shards whose filter is 84% and 96% of the whole**.
+- **The arithmetic.** At 80 s a rebuild, one run is 390 × (80 + 156) ≈ **26 h** and five shards are
+  137 × 211 + 179 × 229 + 49 × 91 + 25 × 91 ≈ **22 h**; at 190 s a rebuild it is **37 h** against
+  **33 h**. The split is worth **about 14%**, because the rebuild is per-mutant and unchanged, and
+  the cheap shards are only 19% of the mutants. Retention and payment each save 93% of their filter
+  and together save under an hour and a half.
+- **So: adjust, do not keep it as an affordability story and do not scrap it.** It is the only way
+  to fit the runner's six-hour job ceiling, so the configs stay for sizing — two would do where
+  there are five — while the claim that sharding makes the run affordable is removed from plan §9.
+  What actually changes the arithmetic is per-mutant test selection, which is unavailable here only
+  because the MTP runner reports aggregate coverage (stryker-net #3629); the inexpensive way to test
+  that is `test-runner: vstest` with `coverage-analysis: perTest` on the `privacy` project, whose 178
+  mutants took 18 minutes and whose suite is seconds — not another reshuffle of the Domain configs.
+  Until that is answered, the honest shape is nightly rotation: one shard a night, each under the
+  ceiling, each budgeted from its own two agreeing reports.
+- **Gate:** documentation only — no code or config changed. The tree was rebuilt with
+  `--no-incremental` (**0 warnings, 0 errors**) and the whole union filter runs **193 passed, 0
+  failed, 0 skipped** in 2 m 36 s, which is also the measurement above. `PlanDocumentTests` and
+  `MutationGateTests` pass. One earlier 156 s run of that filter failed 45 tests because Stryker's
+  build artifacts were still in `bin/`; `--no-incremental` cleared it, and that is worth knowing
+  before trusting any `--no-build` run after a mutation run on this tree.
