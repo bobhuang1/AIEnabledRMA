@@ -1691,3 +1691,21 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   `MutationGateTests` pass. One earlier 156 s run of that filter failed 45 tests because Stryker's
   build artifacts were still in `bin/`; `--no-incremental` cleared it, and that is worth knowing
   before trusting any `--no-build` run after a mutation run on this tree.
+
+## 2026-12-03 — The mutation workflow could not start on a runner: exit 126
+
+- **What happened.** The two `domain-policy` dispatches (runs 47024377755 and 47024365348) failed
+  inside a minute at the mutation step with `./scripts/mutation.sh: Permission denied`, exit 126.
+  The script is committed `100644` while every other script in `scripts/` is `100755`, and Git Bash
+  on Windows hid it completely: it runs the file through bash whatever the bit says, so the local
+  checks — `bash -n`, the config parsing, the budget refusals — all passed. The nightly has never
+  got this far on a runner either; it has always stopped at the budget check first, which is a
+  different failure in the same step, so nothing had exercised the mode.
+- **The fix.** The committed mode is now `100755`, and `prod-up.sh` — the only other `100644` script
+  — with it. The workflow also invokes the script as `bash ./scripts/mutation.sh`, because a
+  checkout does not carry a file mode onto every machine, and `MutationGateTests.The_gate_runs_nightly_and_runs_the_script`
+  pins that form so a mode that drifts again cannot stop a measurement from starting.
+- **Gate:** `MutationGateTests` **24 passed, 0 failed, 0 skipped**; the test project builds with
+  `-warnaserror` — **0 warnings, 0 errors**; the workflow parses as YAML with
+  `bash ./scripts/mutation.sh` as its only run step. Both runs were re-dispatched for
+  `domain-policy` with `measure` on after the push.

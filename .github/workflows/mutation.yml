@@ -54,8 +54,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Run through bash rather than by path. A checkout does not carry the file mode onto every
+      # machine, and on 2026-12-03 this step failed with "Permission denied" (exit 126) before a
+      # single mutant ran because the script was committed 100644 while every other script here is
+      # 100755. The mode is fixed, and this form means a mode that drifts again cannot stop the
+      # measurement from starting.
       - name: Mutation-test the policy, the operations and the redactor against the committed budget
-        run: ./scripts/mutation.sh
+        run: bash ./scripts/mutation.sh
 
       # The report is the run. Stryker writes it into a temporary copy of the tree that the script
       # deletes on the way out, so the script copies the JSON to mutation-reports-out first and this

@@ -23,7 +23,9 @@ public sealed class MutationGateTests
 
         Assert.Contains("schedule:", workflow, StringComparison.Ordinal);
         Assert.Contains("cron:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/mutation.sh", workflow, StringComparison.Ordinal);
+        // Through bash, deliberately: the committed file mode is not something a checkout
+        // guarantees, and the 2026-12-03 dispatch failed with exit 126 before any mutant ran.
+        Assert.Contains("run: bash ./scripts/mutation.sh", workflow, StringComparison.Ordinal);
 
         // A nightly job that nobody can also start by hand is a job whose first failure is met at
         // three in the morning, a day later.
