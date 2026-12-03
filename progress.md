@@ -1583,7 +1583,7 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 - **What changes for the gate.** `scripts/mutation.sh` defaults to the five shards plus `privacy`, the
   workflow's `projects` input and default say the same, and the budget stays per project: a shard
   with no entry in `mutation/baseline.json` is still refused before anything runs, so the nightly is
-  red on the shards until each is measured — cheapest first, which is the point of splitting.
+  red on the shards until each is measured — cheapest first, though nothing about the split makes a run cheap: the per-mutant rebuild still dominates.
 - **The tests.** `MutationGateTests.The_domain_project_is_sharded_by_concern_and_every_file_has_exactly_one_home`
   pins the partition: every file the old config carried is in exactly one shard, no file is in two (it
   would be measured twice and charged to two budgets), every shard selects its own tests, and every
@@ -1599,3 +1599,40 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   shard whose reports agree mutant for mutant; expected order is `domain-policy` (0.1 s of tests per
   mutant), then retention and payment, then webhooks and operations, whose filters carry the host
   boot and the live databases.
+
+## 2026-12-03 — The shard filters are checked, and the policy trial found a survivor
+
+- **What was wrong with the filters.** They were written by grepping the test tree for each mutated
+  type's name, which is not the same question as which tests can reach the code. The policy shard
+  had left out `RequestConcurrencyTests` (it constructs an `RmaPolicyEvaluator`) and `WebWizardTests`
+  (it drives one through the wizard and asserts on its reason and rule trace). With
+  `coverage-analysis: off` every in-filter test is scored as covering every covered mutant
+  (stryker-net #3629), so a missing test does not lower a mutant's score — it makes the mutant look
+  unkilled, and that survivor becomes a budget entry rather than a hole in the tests.
+- **The filters now.** Policy carries both classes; operations adds the four classes that construct
+  its types (`DbAdminStatsTests`, `PaymentReconciliationTests`, `RetentionPruneTests`,
+  `WebhookEventLedgerTests`), payment adds `DbAdminReconcileReportTests`, and webhooks adds
+  `DbAdminStatsTests` and `RetentionPruneTests`. Retention needed nothing. Per-mutant time rises on
+  those shards, which is the deliberate trade for not recording a false survivor.
+- **The test that keeps them honest.** `MutationGateTests.Every_shard_filter_names_its_tests_by_reachability_and_not_by_grep`
+  requires every selected class to exist (a typo selects nothing, and Stryker then falls back to the
+  whole suite) and every test file that constructs a type declared in the shard's mutated files to
+  have one of its classes selected. Dropping `RequestConcurrencyTests` from the policy filter fails
+  it by name, with the reason — checked, not asserted in a comment.
+- **The trial mutant, and what it found.** One equality mutant on the policy shard —
+  `daysSinceShip > _options.ReturnWindowDays` changed to `>=` — was built and run against the
+  shard's 127 tests on a live pgvector database: **all of them passed**. The only return-window test
+  ships a unit 90 days ago against a 30-day window, so nothing pinned the last day.
+  `RmaPolicyEvaluatorTests.The_last_day_of_the_return_window_is_still_inside_it` now asserts the
+  boundary in both directions, and the same mutant fails exactly that test (127 passed, 1 failed).
+  Unmutated, the filter is 128 passed, 0 skipped.
+- **What is still not done.** Four shards have had no trial, and no shard has a Stryker report: that
+  needs a 190 s rebuild per mutant several hundred times, which this 4 GB VM cannot hold beside the
+  development containers. Nothing was added to `mutation/baseline.json`, and the wording that said
+  sharding makes the run affordable is corrected in plan §9, in the entry above and in the script's
+  header: the split buys attribution, not speed.
+- **Gate:** the test project builds with `-warnaserror` — **0 warnings, 0 errors** — and
+  `MutationGateTests` reports **24 passed, 0 failed, 0 skipped** (12 s). The policy shard's filter
+  runs **128 passed, 0 skipped** unmutated and **1 failed** on the trial mutant, which was reverted
+  and rebuilt clean. The five shard configs parse as JSON and `bash -n scripts/mutation.sh` is clean.
+  Nothing was pushed and no budget was written.

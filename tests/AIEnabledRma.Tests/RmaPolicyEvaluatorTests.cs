@@ -288,6 +288,42 @@ public sealed class RmaPolicyEvaluatorTests
         Assert.Equal(RmaDecisionReason.OutsideReturnWindow, decision.Reason);
     }
 
+    /// <summary>
+    /// The last day of the window is still inside it: "shipped more than N days ago" is a
+    /// comparison at the boundary, not a description of it.
+    /// </summary>
+    /// <remarks>
+    /// The test above ships a unit 90 days ago against a 30-day window, which pins the refusal and
+    /// nothing about the edge. A shard trial on 2026-12-03 turned `daysSinceShip > window` into
+    /// `>=` — the equality mutant Stryker raises for every comparison — and the whole policy filter,
+    /// the wizard and the concurrency tests included, still passed. That survivor would have been
+    /// written into the shard's budget as a hole in the policy rather than a hole in its tests.
+    /// </remarks>
+    [Fact]
+    public void The_last_day_of_the_return_window_is_still_inside_it()
+    {
+        var options = new RmaPolicyOptions
+        {
+            Tiers = [new WarrantyTierPolicy { Name = "standard", IsCovered = true }],
+            ReturnWindowDays = 30,
+        };
+        var midnight = Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var onTheLastDay = TestData.Device(
+            end: new DateOnly(2027, 1, 1),
+            shipped: new DateTimeOffset(midnight).AddDays(-30));
+        var theDayAfter = TestData.Device(
+            end: new DateOnly(2027, 1, 1),
+            shipped: new DateTimeOffset(midnight).AddDays(-31));
+
+        var inside = Build(options).Evaluate(new RmaPolicyRequest { Device = onTheLastDay, Today = Today });
+        var outside = Build(options).Evaluate(new RmaPolicyRequest { Device = theDayAfter, Today = Today });
+
+        Assert.Equal(RmaEligibility.Eligible, inside.Eligibility);
+        Assert.Equal(RmaDecisionReason.InWarrantyConfirmedDefect, inside.Reason);
+        Assert.Equal(RmaDecisionReason.OutsideReturnWindow, outside.Reason);
+    }
+
     [Fact]
     public void Ai_confidence_is_ignored_while_the_lockdown_is_on()
     {

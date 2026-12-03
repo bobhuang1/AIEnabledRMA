@@ -46,9 +46,10 @@ TREE="$WORK/tree"
 # rebuild and then the whole test filter again, and the measured filter is not spread evenly: six
 # classes are 92% of it (WebhookDedupeTests 56 s, PaymentAuditTests 23 s, WebWizardTests 21 s,
 # RequestConcurrencyTests 13 s, PaymentReconciliationTests 9 s, RetentionPruneTests 6 s) while the 25
-# policy tests cost 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot reach;
-# whole, every mutant of every file paid for all of it. The cheapest shard is also the one whose
-# budget can be measured first, which is how this gate stops being one number nobody can afford.
+# policy tests cost 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot
+# reach. Sharding does not make a run affordable: the mutated assembly is still rebuilt for every
+# mutant (190 s measured on the development VM), so even the cheapest shard is hours there, and a
+# shard is split because its report can then be attributed, checked and budgeted on its own.
 PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.

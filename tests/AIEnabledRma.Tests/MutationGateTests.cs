@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AIEnabledRma.Tests;
 
@@ -323,7 +324,9 @@ public sealed class MutationGateTests
     /// to carry still belongs to exactly one of them. Two things follow from that: a mutant stops
     /// paying for the tests of a file it cannot reach — the measured filter was 92% six classes, of
     /// which the policy's own 25 tests were 0.1 s — and each shard can be measured and budgeted on its
-    /// own, cheapest first, instead of one number that needs a 14-hour run before it can exist.
+    /// own, cheapest first. Splitting does not make a run cheap: every mutant still rebuilds the
+    /// mutated assembly, so a shard is hours on the development VM too; what the split buys is a
+    /// report that can be attributed to one concern and checked before it is written as a budget.
     /// </summary>
     /// <remarks>
     /// The rules here are a partition: no file in two shards (it would be measured twice and counted
@@ -383,7 +386,98 @@ public sealed class MutationGateTests
         }
     }
 
-    private static string RepositoryText(params string[] parts)
+    /// <summary>
+    /// A shard's filter names real test classes, and names a class from every test file whose tests
+    /// construct a type declared in one of the shard's mutated files.
+    /// </summary>
+    /// <remarks>
+    /// The filters were first written by grepping the test tree for each mutated type's name. That is
+    /// not the same question as "which tests can reach this code", and it answered wrong: the policy
+    /// shard left out <c>RequestConcurrencyTests</c>, which constructs an <c>RmaPolicyEvaluator</c>, and
+    /// <c>WebWizardTests</c>, which drives one through the wizard and asserts on its reason and rule
+    /// trace. With coverage analysis off every in-filter test is scored as covering every covered
+    /// mutant (stryker-net #3629), so a test missing from a filter does not lower a mutant's score —
+    /// it makes the mutant look unkilled, and that survivor is then written into the budget as a fact.
+    ///
+    /// So the property pinned here is reachability rather than a name: a selected class must exist (a
+    /// typo selects nothing, and Stryker then falls back to the whole suite), and a test file that
+    /// constructs a type from the shard's own mutated files must have one of its classes selected.
+    /// Enums are excluded because naming a decision reason is data, not a call; the records are not,
+    /// deliberately — constructing one runs the file's code, and a shard that cannot see such a test
+    /// cannot rule it out as a killer either.
+    /// </remarks>
+    [Fact]
+    public void Every_shard_filter_names_its_tests_by_reachability_and_not_by_grep()
+    {
+        string[] shards =
+        [
+            "mutation/stryker-domain-policy.json",
+            "mutation/stryker-domain-operations.json",
+            "mutation/stryker-domain-payment.json",
+            "mutation/stryker-domain-retention.json",
+            "mutation/stryker-domain-webhooks.json",
+        ];
+
+        var testClasses = typeof(MutationGateTests).Assembly.GetTypes()
+            .Where(type => type.Name.EndsWith("Tests", StringComparison.Ordinal))
+            .Select(type => type.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var testSources = RepositoryFiles("tests", "AIEnabledRma.Tests").ToList();
+
+        foreach (var shard in shards)
+        {
+            var root = JsonDocument.Parse(RepositoryText(shard)).RootElement.GetProperty("stryker-config");
+            var selected = root.GetProperty("test-case-filter").GetString()!
+                .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(entry => entry.Trim()["FullyQualifiedName~".Length..])
+                .ToHashSet(StringComparer.Ordinal);
+
+            foreach (var name in selected)
+            {
+                Assert.Contains(name, testClasses);
+            }
+
+            var declared = root.GetProperty("mutate").EnumerateArray()
+                .SelectMany(entry => SourceFilesFor(entry.GetString()!))
+                .SelectMany(path => Regex.Matches(File.ReadAllText(path), @"\b(?:class|record|struct)\s+([A-Z]\w+)")
+                    .Select(match => match.Groups[1].Value))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            Assert.NotEmpty(declared);
+
+            foreach (var file in testSources)
+            {
+                if (Path.GetFileName(file) == "MutationGateTests.cs")
+                {
+                    continue;
+                }
+
+                var text = File.ReadAllText(file);
+                var constructed = declared.Any(name =>
+                    Regex.IsMatch(text, $@"\bnew\s+{Regex.Escape(name)}\s*[({{\[]"));
+
+                if (!constructed)
+                {
+                    continue;
+                }
+
+                var classes = Regex.Matches(text, @"\b(?:class|record|struct)\s+(\w+Tests)\b")
+                    .Select(match => match.Groups[1].Value)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+
+                Assert.True(
+                    classes.Count == 0 || classes.Any(selected.Contains),
+                    $"{shard} mutates a type that {Path.GetFileName(file)} constructs, but no class from "
+                    + $"that file ({string.Join(", ", classes)}) is in its filter, so every mutant only "
+                    + "that file could kill would be reported as a survivor and budgeted as one");
+            }
+        }
+    }
+
+    private static DirectoryInfo RepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
 
@@ -396,6 +490,29 @@ public sealed class MutationGateTests
 
         Assert.NotNull(directory);
 
-        return File.ReadAllText(Path.Combine([directory!.FullName, .. parts]));
+        return directory!;
     }
+
+    private static IEnumerable<string> RepositoryFiles(params string[] parts) =>
+        Directory.EnumerateFiles(
+            Path.Combine([RepositoryRoot().FullName, .. parts]),
+            "*.cs",
+            SearchOption.AllDirectories);
+
+    /// <summary>
+    /// Resolves a Stryker <c>mutate</c> glob such as <c>**/Rules/RmaPolicyEvaluator.cs</c> against the
+    /// source tree. The globs are rooted with <c>**/</c> because Stryker resolves them from the test
+    /// project, so only the tail after it identifies the file here.
+    /// </summary>
+    private static IEnumerable<string> SourceFilesFor(string glob)
+    {
+        var marker = glob.IndexOf("**/", StringComparison.Ordinal);
+        var suffix = (marker < 0 ? glob : glob[(marker + 3)..]).Replace('/', Path.DirectorySeparatorChar);
+
+        return RepositoryFiles("src")
+            .Where(path => path.EndsWith(Path.DirectorySeparatorChar + suffix, StringComparison.Ordinal));
+    }
+
+    private static string RepositoryText(params string[] parts) =>
+        File.ReadAllText(Path.Combine([RepositoryRoot().FullName, .. parts]));
 }

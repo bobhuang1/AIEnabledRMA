@@ -4,7 +4,7 @@
     "mutate": [
       "**/Operations/WebhookEvents.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~WebhookDedupeTests",
+    "test-case-filter": "FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~WebhookDedupeTests|FullyQualifiedName~DbAdminStatsTests|FullyQualifiedName~RetentionPruneTests",
     "test-runner": "mtp",
     "reporters": [
       "json",

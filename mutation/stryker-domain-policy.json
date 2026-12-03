@@ -5,7 +5,7 @@
       "**/Rules/RmaPolicyEvaluator.cs",
       "**/Rules/RmaDecisionReason.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~RmaPolicyEvaluatorTests|FullyQualifiedName~RmaWorkflowTests|FullyQualifiedName~McpPolicyToolTests",
+    "test-case-filter": "FullyQualifiedName~RmaPolicyEvaluatorTests|FullyQualifiedName~RmaWorkflowTests|FullyQualifiedName~McpPolicyToolTests|FullyQualifiedName~RequestConcurrencyTests|FullyQualifiedName~WebWizardTests",
     "test-runner": "mtp",
     "reporters": [
       "json",

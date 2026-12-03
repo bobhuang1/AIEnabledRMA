@@ -4,7 +4,7 @@
     "mutate": [
       "**/Operations/PaymentReconciler.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~PaymentReconciliationTests",
+    "test-case-filter": "FullyQualifiedName~PaymentReconciliationTests|FullyQualifiedName~DbAdminReconcileReportTests",
     "test-runner": "mtp",
     "reporters": [
       "json",
