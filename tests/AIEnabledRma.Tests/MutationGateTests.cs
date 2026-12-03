@@ -70,6 +70,12 @@ public sealed class MutationGateTests
         // fact below says what does work), and the filter is what keeps a nightly run to minutes. A
         // filter that stops matching a renamed test class is a survivor count that rises, which the
         // budget catches.
+        //
+        // Measured again on 2026-12-03 under the VSTest runner, which does find and run the filtered
+        // tests: with `coverage-analysis: perTest` Stryker captured nothing, logged "It looks like
+        // the test coverage capture failed. Disable coverage based optimisation", fell back to
+        // running every test, and tested its mutants that way. So `off` is measured rather than
+        // assumed, and nothing available here runs only the tests that cover a mutant.
         Assert.Equal("off", root.GetProperty("coverage-analysis").GetString());
         Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("test-case-filter").GetString()));
 

@@ -1709,3 +1709,24 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   `-warnaserror` — **0 warnings, 0 errors**; the workflow parses as YAML with
   `bash ./scripts/mutation.sh` as its only run step. Both runs were re-dispatched for
   `domain-policy` with `measure` on after the push.
+
+## 2026-12-03 — Per-test coverage is measured unavailable, and CI is green on the pushed head
+
+- **The experiment.** The cost analysis left one question: could per-test coverage replace the five
+  filters? `test-runner: vstest` with `coverage-analysis: perTest`, on a one-mutant file
+  (`Rma/RmaRequest.cs`) against `RmaWorkflowTests`. The VSTest runner itself works — it found and ran
+  that filter's 49 tests — but seven seconds into coverage capture Stryker logged "It looks like the
+  test coverage capture failed. Disable coverage based optimisation", fell back to running every
+  test, and tested its single mutant that way (3m36s; 2115 mutants created, 333 compile errors, 1781
+  excluded by the mutate filter). So `coverage-analysis: off` is measured, not assumed, and nothing
+  available here runs only the tests that cover a mutant: the shard split stands as job sizing.
+- **CI.** Both pushed commits are green on the runner — `47024326678` for `5bb568e` and
+  `47024925448` for `e8a3907`, the second including the full suite plus the auth, image, compose and
+  restore-drill jobs. That clears the verification debt this VM could not: the whole suite has now
+  run on a real host, against the code that is pushed.
+- **In flight.** Two `domain-policy` measurement runs on `e8a3907`: 47024996061 running, 47025010556
+  queued behind it by the concurrency group. Nothing is written to `mutation/baseline.json` until
+  the two reports agree mutant for mutant.
+- **Gate:** `MutationGateTests` **24 passed, 0 failed, 0 skipped** after the assertion's comment
+  recorded the measurement. This cycle changed no config and no behaviour — the probe config was
+  deleted — and the tree is clean.
