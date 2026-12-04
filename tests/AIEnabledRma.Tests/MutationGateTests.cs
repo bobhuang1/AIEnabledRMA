@@ -370,6 +370,81 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// One job per shard, because the ceiling belongs to a job and the six shards are the sum of
+    /// their filters.
+    /// </summary>
+    /// <remarks>
+    /// Costed from this runner's own measurement — 121.6 minutes for the policy shard's 139 mutants,
+    /// which is 0.407 s of wall per filter-second — the five domain shards are about 312 minutes and
+    /// the privacy shard roughly 156 more: about 7.8 hours in one job against the 360 minutes GitHub
+    /// allows. A cancelled Stryker writes no JSON and the report lives in a tree the script deletes,
+    /// so the upload would find nothing and the night would leave no report to compare. Split, the
+    /// wall clock is the slowest shard instead of the total, and a shard that hangs costs its own
+    /// report rather than the other five.
+    /// </remarks>
+    /// <remarks>
+    /// The matrix is also the list of shards that are gated at all, so it is asserted to be exactly
+    /// the set of configs in <c>mutation/</c>: a config no job runs is a budget nothing compares,
+    /// which is the state this file exists to keep out of the tree.
+    /// </remarks>
+    [Fact]
+    public void The_nightly_is_one_job_per_shard_so_a_cancelled_shard_costs_one_report()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        // The default would cancel every sibling the moment one shard goes red.
+        Assert.Contains("fail-fast: false", workflow, StringComparison.Ordinal);
+
+        var matrix = MatrixProjects(workflow);
+
+        // Each job runs the shard it is named for, and says which one it is in its artifact name: two
+        // shards uploading to one name would take each other's report.
+        Assert.Contains("MUTATION_PROJECTS: ${{ matrix.project }}", workflow, StringComparison.Ordinal);
+        Assert.Contains("name: mutation-reports-${{ matrix.project }}-", workflow, StringComparison.Ordinal);
+
+        // And the nightly has to run them. The selection lives on the step, not on the job: GitHub
+        // evaluates `jobs.<job_id>.if` before the matrix expands, so a job-level condition naming
+        // `matrix` does not skip a shard, it makes the workflow invalid - "Unrecognized named-value:
+        // 'matrix'" - and the gate stops running altogether.
+        Assert.DoesNotMatch(
+            new Regex(@"(?m)^    if:.*\bmatrix\b", RegexOptions.CultureInvariant),
+            workflow);
+        Assert.Contains(
+            "if: ${{ !github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}",
+            workflow,
+            StringComparison.Ordinal);
+
+        // One source for the shard list: the matrix. A second copy - a fallback list in the condition,
+        // a default in the dispatch input - is the copy somebody forgets, and the shard that is in
+        // the matrix and not in the copy is skipped every night while reporting nothing, which reads
+        // as a quiet night rather than a broken one. Comments may name shards; code may not.
+        var code = string.Join(
+            "\n",
+            workflow.Split('\n').Where(line => !line.TrimStart().StartsWith("#", StringComparison.Ordinal)));
+
+        foreach (var shard in matrix)
+        {
+            var occurrences = Regex.Matches(code, Regex.Escape(shard)).Count;
+
+            Assert.True(
+                occurrences == 1,
+                $"'{shard}' appears {occurrences} times in the workflow outside its comments; the matrix is the only list it may appear in");
+        }
+
+        // A run with no projects named is every shard, and the dispatch input's default has to be
+        // that empty value for it to be true of a dispatch nobody edited.
+        Assert.Contains("default: \"\"", workflow, StringComparison.Ordinal);
+
+        var configured = Directory
+            .GetFiles(Path.Combine(RepositoryRoot().FullName, "mutation"), "stryker-*.json")
+            .Select(path => Path.GetFileNameWithoutExtension(path)["stryker-".Length..])
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(configured, matrix.OrderBy(name => name, StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
     /// One cost model, in every file that states one: a mutant pays the filter its shard runs.
     /// </summary>
     /// <remarks>
@@ -810,6 +885,25 @@ public sealed class MutationGateTests
         process.WaitForExit();
 
         return (process.ExitCode, output, error);
+    }
+
+    /// <summary>
+    /// The shards the mutation job declares. Read from the matrix rather than repeated here, so the
+    /// assertion is between the workflow and the configs on disk rather than between two copies of a
+    /// list.
+    /// </summary>
+    private static List<string> MatrixProjects(string workflow)
+    {
+        var match = Regex.Match(
+            workflow,
+            @"matrix:\s*\r?\n\s+project:\s*\[([^\]]*)\]",
+            RegexOptions.CultureInvariant);
+
+        Assert.True(match.Success, "the mutation job declares no project matrix");
+
+        return match.Groups[1].Value
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
     }
 
     private static DirectoryInfo RepositoryRoot()

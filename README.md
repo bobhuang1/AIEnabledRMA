@@ -510,7 +510,7 @@ mechanically over the types where a wrong branch is a wrong decision: the policy
 `OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, and `PiiRedactor`.
 
 ```bash
-scripts/mutation.sh                      # every shard; about five hours on one runner
+scripts/mutation.sh                      # every shard, one after another
 MUTATION_PROJECTS=privacy scripts/mutation.sh   # one of them, while working on it
 ```
 
@@ -581,6 +581,16 @@ suite fact keeps a measured project on the runner its budget was taken from.
 
 `.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
+
+It runs **one job per shard**, each with all six hours GitHub allows and its own artifact. The shards
+together are more than one job may take — the five domain shards were costed at about 5 h 06 when they
+were split, and the privacy shard is hours of its own — and a single job that runs all six is cancelled
+inside the last one. A cancelled Stryker writes no JSON and the report lives in a tree the script
+deletes, so that night would leave nothing to compare and no shard would have had the ceiling it could
+have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
+rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
+the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
+six.
 
 ## Run the web wizard
 

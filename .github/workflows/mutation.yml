@@ -16,9 +16,9 @@ on:
     # whose reports agree mutant for mutant are what each budget is written from, cheapest shard first.
     inputs:
       projects:
-        description: "Projects to run, space separated (domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks, privacy)"
+        description: "Projects to run, space separated; leave empty to run every shard in the matrix"
         type: string
-        default: "domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"
+        default: ""
       measure:
         description: "Measure and report; do not compare with mutation/baseline.json"
         type: boolean
@@ -46,11 +46,47 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
-    # Read from github.event.inputs rather than the inputs context: the nightly has no dispatch inputs,
-    # and this form falls back to the defaults there instead of depending on a context that only a
-    # manual run populates. Mutation reports outlive the run in an artifact, never in the checkout.
+    # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
+    # shards are the sum of their filters: costed from this runner's own measurement (121.6 minutes
+    # for the policy shard's 139 mutants, 0.407 s of wall per filter-second) the five domain shards
+    # are about 312 minutes and the privacy shard roughly 156 more, so a single job runs about 7.8
+    # hours against 360 minutes and is cut somewhere inside the last shard. A cancelled Stryker
+    # writes no JSON, the report lives in a temporary tree the script deletes on the way out, and
+    # the upload step below then finds an empty directory: the night leaves no report to compare, so
+    # no budget can be written from it and no shard gets the ceiling it could have used alone. Split,
+    # the wall clock is the slowest shard instead of the total, every job gets all 360 minutes, and a
+    # shard that hangs costs its own report rather than the other five.
+    #
+    # fail-fast is off for the same reason: the default cancels every sibling the moment one of them
+    # goes red, which is the loss this split exists to prevent. The matrix is also the list of shards
+    # that get gated at all, so a config it does not name is a budget nothing compares - which is
+    # what MutationGateTests.The_nightly_is_one_job_per_shard_so_a_cancelled_shard_costs_one_report
+    # holds it to.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [privacy, domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks]
+
+    # Which shards this run is: a dispatch names them, so a measurement is still one shard at a
+    # time; the nightly passes no inputs and gets all six, and so does a dispatch that leaves the
+    # input at its default. That decision is on the steps below and not here, because
+    # `jobs.<job_id>.if` is evaluated before the matrix expands: `matrix` is not available in it, and
+    # naming it there does not skip a shard, it makes the whole workflow invalid ("Unrecognized
+    # named-value: 'matrix'") and the gate stops running altogether.
+    #
+    # There is no list in the condition either. `!github.event.inputs.projects` is the nightly and an
+    # untouched dispatch, and anything else is a list to match against - so a shard added to the
+    # matrix is a shard every night runs, with no second copy of the list to add it to. A fallback
+    # list here is exactly the kind of copy that goes stale silently: the shard that is in the matrix
+    # and not in the copy is skipped every night and reports nothing, which reads as a quiet night.
+
+    # The shard this job is, rather than the list: one job holding one project is what keeps the
+    # report attributable to it. Read from github.event.inputs rather than the inputs context: the
+    # nightly has no dispatch inputs, and this form falls back to the defaults there instead of
+    # depending on a context that only a manual run populates. Mutation reports outlive the run in an
+    # artifact, never in the checkout.
     env:
-      MUTATION_PROJECTS: ${{ github.event.inputs.projects || 'domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy' }}
+      MUTATION_PROJECTS: ${{ matrix.project }}
       MUTATION_MEASURE: ${{ github.event.inputs.measure == 'true' && '1' || '0' }}
       MUTATION_REPORTS: mutation-reports-out
 
@@ -62,19 +98,21 @@ jobs:
       # single mutant ran because the script was committed 100644 while every other script here is
       # 100755. The mode is fixed, and this form means a mode that drifts again cannot stop the
       # measurement from starting.
-      - name: Mutation-test the policy, the operations and the redactor against the committed budget
+      - name: Mutation-test ${{ matrix.project }} against its committed budget
+        if: ${{ !github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}
         run: bash ./scripts/mutation.sh
 
       # The report is the run. Stryker writes it into a temporary copy of the tree that the script
       # deletes on the way out, so the script copies the JSON to mutation-reports-out first and this
       # step keeps it: two runs are compared mutant for mutant from these files, which is the only
       # form in which a budget may be written. Uploaded when the gate ran too — the failing run is the
-      # one whose report gets read — and the name carries the run id so two dispatches stay apart.
+      # one whose report gets read — and the name carries the shard beside the run id: the shard so two
+      # jobs of one run do not take each other's report, the run id so two dispatches stay apart.
       - name: Keep the reports so two runs can be compared mutant for mutant
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mutation-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mutation-reports-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: mutation-reports-out
           if-no-files-found: warn
           retention-days: 30

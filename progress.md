@@ -2353,3 +2353,37 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 - **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests` reported **33
   passed, 0 failed, 0 skipped** and `WebhookEventLedgerTests` **5 passed, 0 failed, 0 skipped**. Nothing
   pushed.
+
+## 2026-12-04 — The mutation night is one job per shard, because six shards are more than one job may take
+
+The nightly ran every shard in one job against a ceiling GitHub enforces per job. Costed from this
+runner's own policy run — 121.6 minutes for 139 created and 102 tested mutants, which is 0.407 s of
+wall per filter-second — the five domain shards are about 312 minutes and the privacy shard roughly
+156 more, so the sum is about 7.8 hours against 360. A cancelled Stryker writes no JSON, the report is
+written into a temporary tree the script deletes on the way out, and the upload step then finds an
+empty directory: that night would leave no report to compare, so no budget could be written from it,
+and no shard would have had the ceiling it could have used alone.
+
+- **The operations shard itself fits, so it is not split.** Its 179 mutants at the policy shard's costs
+  are 157 to 243 minutes depending on how the filter is scaled — 81.4 s a tested mutant from
+  operations' 149 s filter against policy's 131 s — and 254 minutes with the analysis and first build,
+  against 360. Break-even is 120.7 s a tested mutant, 1.5x the scaled estimate, so it would have to be
+  half again as expensive per mutant to reach the ceiling. Splitting it would have cost two budget
+  entries and a partition test for headroom nobody needs.
+- **The change.** `mutation.yml` declares a `project` matrix over the six shards with
+  `fail-fast: false`, sets `MUTATION_PROJECTS: ${{ matrix.project }}` per job, names each artifact
+  `mutation-reports-<shard>-<run>-<attempt>`, and leaves the 360-minute timeout on the job that now
+  reaches it. The `projects` dispatch input still selects which shards run, but its default is empty
+  and the selection is a step condition rather than a job one: `jobs.<job_id>.if` is evaluated
+  before the matrix expands, and naming `matrix` there does not skip a shard — it makes the workflow
+  invalid ("Unrecognized named-value: 'matrix'"), so the gate would have stopped running
+  altogether. That was the first cut of this change, written with a fallback list in a job-level
+  condition, and it is why neither a job-level condition nor a second copy of the shard list exists
+  now: the matrix is the only copy, a run naming no projects is every shard, and the test fails if a
+  shard name appears anywhere else in the workflow or if a job-level `if:` names `matrix`.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests` reported **34
+  passed, 0 failed, 0 skipped**, the new one being
+  `The_nightly_is_one_job_per_shard_so_a_cancelled_shard_costs_one_report`, which also asserts that
+  the matrix and `mutation/stryker-*.json` are the same set because a config no job runs is a budget
+  nothing compares. The workflow also parses and reads back as intended: a matrix of six, `fail-fast`
+  false, `timeout-minutes: 360`, and the shard in the artifact name. This change is not pushed.
