@@ -2192,3 +2192,47 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   **85 passed, 0 failed, 0 skipped**; `git diff` on the evaluator is the six-line deletion and nothing else.
   The plan's row now records the deletion instead of arguing for the pin, and the trial file's header says
   why those five rows are gone. Nothing committed and nothing pushed.
+
+## 2026-12-03 — The strings list re-run on the tree after the deletion: 28 of 28 killed, control green
+
+- **Why it was re-run.** The 28/28 in the previous entry was measured before `RmaPolicyEvaluator.IsInWarranty`
+  was deleted, and after the deletion that list was only `--check`ed: the rows applied where they claim, but
+  no docker run had re-measured them against the tree that was committed. This closes that gap on commit
+  `75d99f3` itself: `scripts/mutation-trial.sh mutation/trials/policy-strings-and-statements.txt`, one mutant
+  at a time, each applied alone and the Domain assembly rebuilt between rows.
+- **Result.** **28 rows, 28 killed, 0 survived, 0 without a verdict**, no SURVIVED, APPLY-FAILED or
+  BUILD-FAILED row, script exit 0. The control pass on the unmutated file was **43 passed, 0 failed,
+  0 skipped** - the evaluator class after the deleted helper took its test with it.
+- **Per-row verdicts, in file order:**
+- `line 61` - `Evaluate_rejects_a_null_request` - KILLED
+- `line 70` - `An_empty_device_id_is_not_a_coverage_decision` - KILLED
+- `line 78` - `A_fraud_flagged_serial_escalates_rather_than_denying` - KILLED
+- `line 83` - `A_fraud_flagged_serial_escalates_rather_than_denying` - KILLED
+- `line 84` - `A_fraud_flagged_serial_escalates_rather_than_denying` - KILLED
+- `line 96` - `An_existing_open_request_escalates_rather_than_denying` - KILLED
+- `line 97` - `An_existing_open_request_escalates_rather_than_denying` - KILLED
+- `line 119` - `An_item_shipped_beyond_the_return_window_is_denied` - KILLED
+- `line 120` - `An_item_shipped_beyond_the_return_window_is_denied` - KILLED
+- `line 132` - `Missing_proof_of_purchase_escalates_and_says_so` - KILLED
+- `line 133` - `Missing_proof_of_purchase_escalates_and_says_so` - KILLED
+- `line 145` - `Out_of_warranty_device_routes_to_a_paid_repair` - KILLED
+- `line 145` - `Out_of_warranty_device_routes_to_a_paid_repair` - KILLED
+- `line 150` - `Out_of_warranty_device_routes_to_a_paid_repair` - KILLED
+- `line 151` - `Out_of_warranty_device_routes_to_a_paid_repair` - KILLED
+- `line 159` - `An_uncovered_tier_routes_to_a_paid_repair` - KILLED
+- `line 159` - `An_uncovered_tier_routes_to_a_paid_repair` - KILLED
+- `line 164` - `An_uncovered_tier_routes_to_a_paid_repair` - KILLED
+- `line 165` - `An_uncovered_tier_routes_to_a_paid_repair` - KILLED
+- `line 177` - `A_human_review_region_escalates` - KILLED
+- `line 177` - `A_human_review_region_escalates` - KILLED
+- `line 182` - `A_human_review_region_escalates` - KILLED
+- `line 193` - `Low_confidence_escalates_once_the_lockdown_is_relaxed` - KILLED
+- `line 193` - `Low_confidence_escalates_once_the_lockdown_is_relaxed` - KILLED
+- `line 198` - `Low_confidence_escalates_once_the_lockdown_is_relaxed` - KILLED
+- `line 209` - `In_warranty_device_is_eligible` - KILLED
+- `line 222` - `SelectWarranty_rejects_a_null_device` - KILLED
+- `line 300` - `A_fraud_flagged_serial_escalates_rather_than_denying` - KILLED
+- **Gate:** the run is the check, and it was made on the committed tree: `git status` is clean afterwards,
+  so every mutant was restored, and the verdict log is `/tmp/postdelete-strings.log`. With the boundary
+  list's 16 of 16 from the previous entry, both committed lists now rest on docker runs against the code as
+  committed rather than on `--check` alone. Nothing committed for this entry; nothing pushed.
