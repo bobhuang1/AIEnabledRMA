@@ -2411,3 +2411,46 @@ done nothing, and the evidence was a log nobody opened.
   the run's. Proved red first: with the job's `name:` line removed the fact fails on the missing name,
   and with the skip condition un-negated it fails on the conditioned pair; the file was restored and the
   suite passes. Nothing pushed.
+
+## 2026-12-04 — The operator service gets the tests its mutation report said it had none of
+
+The operations shard's first report — 141 tested mutants, 4 h 53 m of runner time — came back with **79
+surviving and 62 killed**. Mapped mutant by mutant onto `Operations.cs`, they were almost all one shape:
+a refusal whose `false` was flipped to `true`, or the sentence beside it emptied, with nothing in the
+suite asserting either. The reason is that `OperatorService` had no test class of its own;
+`RequestConcurrencyTests` drives its two money transitions against PostgreSQL and every other branch was
+reached by accident if at all. A budget of 79 survivors is not a budget, it is a list of holes, so the
+second measurement was cancelled (`47442290794`) rather than spending another five hours measuring a tree
+that was about to change.
+
+- **The change.** `tests/AIEnabledRma.Tests/OperatorServiceTests.cs`: 55 cases over in-memory doubles.
+  Each refusal is pinned with its exact wording — the status-naming receive message, the blank-note,
+  wrong-status, no-fee and provider-refused captures, the reason-required and moved-on voids, the
+  not-found, blank-resolution and already-resolved review items — plus the success messages, and the
+  audit row of every attempt: who, which action, the target the operator typed, the detail, `Succeeded`,
+  and that it was saved exactly once (twice on the conflict path). Both halves of the fee guard are
+  covered and so is its zero boundary; the five voided statuses are a case each because the guard is one
+  chained pattern; the operator name, cancellation reason, inspection note and resolution are checked at
+  and past their column bounds; the log line is checked to end `ok` on a success and `refused` on a
+  refusal; and the three conflict paths are reached by telling the unit of work to lose a chosen save.
+- **The doubles.** `FakeRmaRepository` gained `GuardedTransitionCommits` so a test can be the second
+  writer the row lock refuses, and `FakePaymentGateway` gained `CaptureResult`/`VoidResult` so a provider
+  can refuse with a reason and with none; both default to the behaviour every existing test relies on.
+  `OperatorServiceTests` is added to `domain-operations`'s `test-case-filter`, which the reachability fact
+  in `MutationGateTests` requires of a test file that constructs the shard's types.
+- **Why not a live database.** A mutant pays the filter its shard runs, and that filter is already 149 s;
+  fifty-five tests that each created a database would add a minute to each of the shard's mutants. The
+  concurrency token itself stays proved where only real rows can prove it.
+- **Four mutants are expected to be equivalent**, and are to be recorded rather than pinned: the
+  always-`ConflictDetail` arm of the return-conflict detail and its `" "`, the always-`Truncate` arm of
+  the money-transition detail, and the `resolution is null` arm of the review-item detail. Each needs a
+  caller that cannot exist — a non-null detail in the non-money conflict catch, a null detail in the
+  guarded one, a blank resolution that conflicts. The measurement decides whether that is true.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `OperatorServiceTests` **55 passed, 0
+  failed, 0 skipped**, and with `MutationGateTests` and `RequestConcurrencyTests` **97 passed, 0 failed, 0
+  skipped**. Three pins were proved red on their own mutants before that: the blank-note refusal flipped
+  to `true` failed `Capturing_without_an_inspection_note_is_refused`, `"Marked as received."` emptied
+  failed the receive success fact, and `ignoreCase: false` flipped to `true` failed the mismatch-reason
+  theory — each applied alone with `Operations.cs` restored byte-identical afterwards. The other 76 are
+  proved only by the mutation report, which has not run. Nothing pushed, and no second operations
+  measurement is queued.

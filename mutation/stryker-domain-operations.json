@@ -4,7 +4,7 @@
     "mutate": [
       "**/Operations/Operations.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~OperatorPolicyTests|FullyQualifiedName~PaymentMismatchReasonTests|FullyQualifiedName~ReviewItemMoneyTests|FullyQualifiedName~DbAdminReviewQueueReportTests|FullyQualifiedName~RequestConcurrencyTests|FullyQualifiedName~WebWizardTests|FullyQualifiedName~DbAdminStatsTests|FullyQualifiedName~PaymentReconciliationTests|FullyQualifiedName~RetentionPruneTests|FullyQualifiedName~WebhookEventLedgerTests",
+    "test-case-filter": "FullyQualifiedName~OperatorPolicyTests|FullyQualifiedName~PaymentMismatchReasonTests|FullyQualifiedName~ReviewItemMoneyTests|FullyQualifiedName~DbAdminReviewQueueReportTests|FullyQualifiedName~RequestConcurrencyTests|FullyQualifiedName~WebWizardTests|FullyQualifiedName~DbAdminStatsTests|FullyQualifiedName~PaymentReconciliationTests|FullyQualifiedName~RetentionPruneTests|FullyQualifiedName~WebhookEventLedgerTests|FullyQualifiedName~OperatorServiceTests",
     "test-runner": "mtp",
     "reporters": [
       "json",

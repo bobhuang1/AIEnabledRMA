@@ -305,13 +305,26 @@ internal sealed class FakeRmaRepository : IRmaRepository
                 .ToList());
 
     /// <summary>
-    /// The in-memory repository hands out the only copy of each return, so there is no second writer
-    /// for the guard to lose to: the transition always runs. The workflow tests that use this fake
-    /// never reach a provider either, so the lock has nothing to protect.
+    /// Whether the guarded transition commits. Defaults to true: the in-memory repository hands out the
+    /// only copy of each return, so there is no second writer for the guard to lose to. Set it false to
+    /// be the second writer, which is the one branch of the money transitions a repository fake can
+    /// reach and a live row race is otherwise needed to produce.
+    /// </summary>
+    public bool GuardedTransitionCommits { get; set; } = true;
+
+    /// <summary>
+    /// Runs the transition when <see cref="GuardedTransitionCommits"/> allows it, and reports the
+    /// refusal without running it otherwise — the contract the service relies on to promise that no
+    /// money moved.
     /// </summary>
     public async Task<bool> TryRunGuardedAsync(
         RmaRequest request, Func<Task> transition, CancellationToken cancellationToken = default)
     {
+        if (!GuardedTransitionCommits)
+        {
+            return false;
+        }
+
         await transition();
         return true;
     }
@@ -396,6 +409,15 @@ internal sealed class FakePaymentGateway : IPaymentGateway
     /// <summary>Every authorisation the service asked this provider to release, in order.</summary>
     public List<string> Voids { get; } = [];
 
+    /// <summary>
+    /// What a capture answers, when the test needs the provider to refuse one. Left null the double
+    /// accepts, which is what every other test expects of it.
+    /// </summary>
+    public Result<PaymentReceipt>? CaptureResult { get; set; }
+
+    /// <summary>What a release answers, when the test needs the provider to refuse one.</summary>
+    public Result? VoidResult { get; set; }
+
     public Task<bool> IsPaymentRequiredAsync(
         PaymentRequestContext context, CancellationToken cancellationToken = default)
     {
@@ -415,6 +437,11 @@ internal sealed class FakePaymentGateway : IPaymentGateway
     {
         Captures.Add(authorizationId);
 
+        if (CaptureResult is { } refused)
+        {
+            return Task.FromResult(refused);
+        }
+
         return Task.FromResult<Result<PaymentReceipt>>(
             Result<PaymentReceipt>.Success(
                 new PaymentReceipt
@@ -430,7 +457,7 @@ internal sealed class FakePaymentGateway : IPaymentGateway
     {
         Voids.Add(authorizationId);
 
-        return Task.FromResult(Result.Success());
+        return Task.FromResult(VoidResult ?? Result.Success());
     }
 
     /// <summary>What this double's provider would answer a reconciliation run with.</summary>
