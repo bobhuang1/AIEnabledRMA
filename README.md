@@ -542,10 +542,18 @@ budget that moves silently is the hand-run step this replaced.
 
 The privacy project is measured: **158 mutants tested** (178 rows in the report), **158 killed, none
 surviving and none that no test executed**, from two consecutive runs on 2026-12-02 whose reports match
-mutant for mutant, the killing test included. No domain shard has an entry, so they are still ungated: every run gates the projects that have one —
-`privacy` — and reports `domain-policy`, `domain-operations`, `domain-payment`, `domain-retention` and
-`domain-webhooks` as ungated, with the command that measures each, and a run in which nothing could
-be gated still fails rather than passing with no number behind it.
+mutant for mutant, the killing test included. `domain-retention` is measured on
+2026-12-03 the same way: **23 mutants tested, 23 killed, none surviving and none that no test executed**, again from
+two consecutive runs whose reports agree mutant for mutant. Its four survivors were pinned before the
+measurement rather than after it — each of the four `<=` to `<` mutants of `EnsureUsable` was applied
+alone, the class went red on exactly its own window, and the pin is one theory over all five windows.
+
+The other four domain shards have no entry, so they are still ungated: every run gates the projects
+that have one — `privacy` and `domain-retention` — and reports `domain-policy`, `domain-operations`,
+`domain-payment` and `domain-webhooks` as ungated, with the command that measures each, and a run in
+which nothing could be gated still fails rather than passing with no number behind it. Budgets arrive
+one shard at a time, so the file's `measured` date is the newest one it records and each project
+carries the day its own numbers came from.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The
 committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions

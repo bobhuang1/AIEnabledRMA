@@ -2236,3 +2236,34 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   so every mutant was restored, and the verdict log is `/tmp/postdelete-strings.log`. With the boundary
   list's 16 of 16 from the previous entry, both committed lists now rest on docker runs against the code as
   committed rather than on `--check` alone. Nothing committed for this entry; nothing pushed.
+
+## 2026-12-03 — The retention shard's four survivors are pinned, and its budget comes from two agreeing runs
+
+- **What the first measurement said.** `MUTATION_MEASURE=1 MUTATION_PROJECTS=domain-retention` on the tree
+  as committed: 23 mutants tested, 19 killed, **4 surviving**, 0 never executed, and 11 rows outside the
+  population (6 Ignored, 5 CompileError). The four were one mutation, `<=` to `<`, on `McpToolCalls`,
+  `ResolvedReviewItems`, `WebhookEvents` and `TriageRefusals`: `EnsureUsable` refuses a zero window, and the
+  test that pins that refusal zeroed only `OperatorActions`, so the other four comparisons were never asked
+  the one question only they answer.
+- **Pinned red first.** Each of the four was applied alone to `Retention.cs`, the owning class run, the file
+  restored: each failed exactly `Every_window_is_refused_when_it_is_zero_or_negative(window: "<its window>")`
+  with 1 failed and 10 passed, and `git diff` was empty after each. The pin is one theory over the five
+  windows and their zero and negative spans, so a window added later is a new row in the same test rather
+  than a comparison nobody tests again.
+- **Measured twice, and compared mutant for mutant.** Two consecutive runs on the pinned tree, each keeping
+  its JSON report: 23 mutants, 23 killed, 0 surviving, 0 never executed in both, 34 report rows each with
+  6 Ignored and 5 CompileError. The two reports were compared by file, line, column, mutator and replacement:
+  identical mutants, identical statuses, AGREE.
+- **The budget is written from those two runs:** `domain-retention` records 23 mutants, 0 survivors and
+  0 never executed, dated 2026-12-03. Budgets now arrive one shard at a time, so each entry carries the date
+  its own numbers came from and the file carries the newest; `MutationGateTests` refuses an entry with no
+  date and one dated after the file's.
+- **The gate itself was run, not only the measurement.** `MUTATION_PROJECTS=domain-retention
+  scripts/mutation.sh` with the budget in place read the report, printed `detected: 23`, `survivors: 0`,
+  `budget: 0 survivors, 0 never executed, of 23 mutants`, and ended `mutation survivors within budget:
+  domain-retention`, exit 0. The README now names `privacy` and `domain-retention` as measured and the other
+  four shards as ungated, `plan.md` §9's row says the same, and the gate test that lists the ungated shards
+  now spells the four out instead of counting five.
+- **Gate:** build `-warnaserror` reports 0 warnings and 0 errors; the five affected classes (mutation gate,
+  retention policy, plan document, trial rows, the policy evaluator) report **93 passed, 0 failed,
+  0 skipped**. Nothing pushed.

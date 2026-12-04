@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -177,6 +178,26 @@ public sealed class MutationGateTests
         var measured = baseline.GetProperty("measured").GetString();
 
         Assert.Equal(projects.EnumerateObject().Any(), !string.IsNullOrWhiteSpace(measured));
+
+        // Budgets arrive one shard at a time, so a single date for the whole file would claim a
+        // measurement of every entry on the day the newest one was taken. Each entry carries the day
+        // its own numbers came from, in the same format, and none of them can be later than the file.
+        var newest = DateOnly.ParseExact(measured!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        foreach (var project in projects.EnumerateObject())
+        {
+            var own = project.Value.GetProperty("measured").GetString();
+
+            Assert.False(
+                string.IsNullOrWhiteSpace(own),
+                $"baseline.json has no measurement date for '{project.Name}': a budget nobody dated is nobody's measurement");
+
+            var ownDate = DateOnly.ParseExact(own!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            Assert.True(
+                ownDate <= newest,
+                $"'{project.Name}' is dated after the file's newest measurement, so one of the two dates is wrong");
+        }
     }
 
     /// <summary>
@@ -544,10 +565,17 @@ public sealed class MutationGateTests
 
         var ungated = defaults.Where(project => !budgeted.Contains(project)).ToList();
 
-        // Five, because the Domain project is five shards and no run has measured any of them. A shard
-        // that gains a budget moves out of this list in the same change that records it.
-        Assert.Equal(5, ungated.Count);
+        // The ungated shards are spelled out rather than counted, so a shard that gains a budget moves
+        // out of this list in the same change that records it and the diff says which one. Retention
+        // left it on 2026-12-03; the other four have no measurement yet.
+        Assert.Equal(
+            new[] { "domain-operations", "domain-payment", "domain-policy", "domain-webhooks" },
+            ungated.OrderBy(project => project, StringComparer.Ordinal).ToArray());
         Assert.Contains("still ungated", readme, StringComparison.Ordinal);
+
+        // A shard that was measured is named as measured, so the README cannot keep calling it ungated
+        // after its budget is written.
+        Assert.Contains("`domain-retention` is measured", readme, StringComparison.Ordinal);
 
         Assert.All(
             ungated,

@@ -79,6 +79,44 @@ public sealed class RetentionPolicyTests
         Assert.Contains("positive", refused.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Every window is a place the refusal happens, not only the operator trail the theory above sets:
+    /// a comparison mutated from `&lt;=` to `&lt;` on any of the other four lets a zero window through, and the
+    /// prune job then deletes the row it had just written.
+    /// </summary>
+    /// <remarks>
+    /// That is what the shard's first measurement found: four survivors, one per window the refusal test
+    /// never zeroed, all of them the same mutation. Pinning the refusal at each window is cheaper than
+    /// pinning the message five times, and it is the property the job relies on.
+    /// </remarks>
+    [Theory]
+    [InlineData(nameof(RetentionPolicy.McpToolCalls))]
+    [InlineData(nameof(RetentionPolicy.OperatorActions))]
+    [InlineData(nameof(RetentionPolicy.ResolvedReviewItems))]
+    [InlineData(nameof(RetentionPolicy.WebhookEvents))]
+    [InlineData(nameof(RetentionPolicy.TriageRefusals))]
+    public void Every_window_is_refused_when_it_is_zero_or_negative(string window)
+    {
+        static RetentionPolicy WithWindow(string window, TimeSpan span) => window switch
+        {
+            nameof(RetentionPolicy.McpToolCalls) => RetentionPolicy.Default with { McpToolCalls = span },
+            nameof(RetentionPolicy.OperatorActions) => RetentionPolicy.Default with { OperatorActions = span },
+            nameof(RetentionPolicy.ResolvedReviewItems) => RetentionPolicy.Default with { ResolvedReviewItems = span },
+            nameof(RetentionPolicy.WebhookEvents) => RetentionPolicy.Default with { WebhookEvents = span },
+            nameof(RetentionPolicy.TriageRefusals) => RetentionPolicy.Default with { TriageRefusals = span },
+            _ => throw new ArgumentOutOfRangeException(nameof(window), window, "no such retention window"),
+        };
+
+        foreach (var span in new[] { TimeSpan.Zero, TimeSpan.FromDays(-1) })
+        {
+            // The policy is Default with one window replaced, so a refusal here can only be that window:
+            // a policy that was unusable for some other reason would make the pin pass for the wrong one.
+            var refused = Assert.Throws<InvalidOperationException>(WithWindow(window, span).EnsureUsable);
+
+            Assert.Contains("positive", refused.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     [Fact]
     public void All_is_every_table_and_no_more()
     {
