@@ -548,9 +548,14 @@ two consecutive runs whose reports agree mutant for mutant. Its four survivors w
 measurement rather than after it — each of the four `<=` to `<` mutants of `EnsureUsable` was applied
 alone, the class went red on exactly its own window, and the pin is one theory over all five windows.
 
-The other four domain shards have no entry, so they are still ungated: every run gates the projects
-that have one — `privacy` and `domain-retention` — and reports `domain-policy`, `domain-operations`,
-`domain-payment` and `domain-webhooks` as ungated, with the command that measures each, and a run in
+`domain-payment` is measured on 2026-12-03 with the same two runs: **35 mutants tested, 35 killed**,
+none surviving and none that no test executed. Its eleven survivors were pinned red first, one applied
+at a time — two argument guards, the deduplication filter, the unanswered line, both halves of the
+explanation sentence and the operator's warning — and only then measured.
+
+The other three domain shards have no entry, so they are still ungated: every run gates the projects
+that have one — `privacy`, `domain-retention` and `domain-payment` — and reports `domain-policy`,
+`domain-operations` and `domain-webhooks` as ungated, with the command that measures each, and a run in
 which nothing could be gated still fails rather than passing with no number behind it. Budgets arrive
 one shard at a time, so the file's `measured` date is the newest one it records and each project
 carries the day its own numbers came from.

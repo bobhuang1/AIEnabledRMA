@@ -567,15 +567,16 @@ public sealed class MutationGateTests
 
         // The ungated shards are spelled out rather than counted, so a shard that gains a budget moves
         // out of this list in the same change that records it and the diff says which one. Retention
-        // left it on 2026-12-03; the other four have no measurement yet.
+        // and payment left it on 2026-12-03; the other three have no measurement yet.
         Assert.Equal(
-            new[] { "domain-operations", "domain-payment", "domain-policy", "domain-webhooks" },
+            new[] { "domain-operations", "domain-policy", "domain-webhooks" },
             ungated.OrderBy(project => project, StringComparer.Ordinal).ToArray());
         Assert.Contains("still ungated", readme, StringComparison.Ordinal);
 
         // A shard that was measured is named as measured, so the README cannot keep calling it ungated
         // after its budget is written.
         Assert.Contains("`domain-retention` is measured", readme, StringComparison.Ordinal);
+        Assert.Contains("`domain-payment` is measured", readme, StringComparison.Ordinal);
 
         Assert.All(
             ungated,

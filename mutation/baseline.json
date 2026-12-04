@@ -13,6 +13,12 @@
       "mutants": 23,
       "survivors": 0,
       "noCoverage": 0
+    },
+    "domain-payment": {
+      "measured": "2026-12-03",
+      "mutants": 35,
+      "survivors": 0,
+      "noCoverage": 0
     }
   }
 }
