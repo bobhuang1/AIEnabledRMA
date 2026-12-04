@@ -590,7 +590,10 @@ deletes, so that night would leave nothing to compare and no shard would have ha
 have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
 rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
 the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
-six.
+six. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
+job the dispatch did not name says so in its name and runs a step named after the `Mutation-test` one
+it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
+of one project listed six green jobs and read as a night that gated six.
 
 ## Run the web wizard
 

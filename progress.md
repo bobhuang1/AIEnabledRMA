@@ -2387,3 +2387,27 @@ and no shard would have had the ceiling it could have used alone.
   the matrix and `mutation/stryker-*.json` are the same set because a config no job runs is a budget
   nothing compares. The workflow also parses and reads back as intended: a matrix of six, `fail-fast`
   false, `timeout-minutes: 360`, and the shard in the artifact name. This change is not pushed.
+
+## 2026-12-04 — A mutation job is named for its shard, and one that ran nothing says so
+
+The matrix expands whether or not a dispatch wants every shard — the selection has to be a step
+condition, because `matrix` is not available in `jobs.<job_id>.if` — so a one-project dispatch starts
+six jobs and five of them skip the only step that does work. All six were called `mutation` and all six
+showed a green tick, which is a dispatch of one shard that reads as six gated shards; a skipped step
+does not appear in a run's check list at all, so those five had nothing on their face saying they had
+done nothing, and the evidence was a log nobody opened.
+
+- **The change.** The job is named `mutation <shard>`, and `mutation <shard> - not named by this
+  dispatch` when the dispatch named others. The mark is the negation of the step condition, and the
+  name and the two step conditions share one membership test — `contains(format(' {0} ',
+  github.event.inputs.projects), format(' {0} ', matrix.project))` — so the name cannot claim a shard the
+  run skipped. A job the dispatch did not name also runs a step named `Skipped Mutation-test <shard>
+  against its committed budget - this dispatch named <list>` that prints nothing was measured or gated,
+  so the job's face and its log both say which step it stood in for.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests` reported **35
+  passed, 0 failed, 0 skipped**, the new fact being
+  `A_job_is_named_after_its_shard_and_an_unselected_job_says_what_it_skipped`, which also holds the
+  three readers of the selection to one membership test and the skip condition to the exact negation of
+  the run's. Proved red first: with the job's `name:` line removed the fact fails on the missing name,
+  and with the skip condition un-negated it fails on the conditioned pair; the file was restored and the
+  suite passes. Nothing pushed.

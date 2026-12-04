@@ -844,6 +844,66 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The job is named for the shard it runs, and a job this dispatch did not name says which step it
+    /// skipped.
+    /// </summary>
+    /// <remarks>
+    /// A matrix expands whether or not a dispatch wants every shard, and the selection is a step
+    /// condition, so a dispatch of one project starts six jobs of which five do nothing. Named
+    /// `mutation`, those five are green ticks that read as five gated shards beside the one that ran,
+    /// and a skipped step does not appear in a run's check list at all - the only evidence is a log
+    /// nobody opened. The name carries the shard and says which jobs were not named, and the job that
+    /// was not named has a step named after the one it stood in for. The three readers of the selection
+    /// - the name and the two steps - are asserted to share one membership test, so a shard cannot be
+    /// named as run and announced as skipped.
+    /// </remarks>
+    [Fact]
+    public void A_job_is_named_after_its_shard_and_an_unselected_job_says_what_it_skipped()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        var name = Regex.Match(workflow, @"(?m)^    name: (?<name>.+)$");
+
+        Assert.True(name.Success, "the mutation job has no name, so every job of a run lists as `mutation`");
+        Assert.Contains("matrix.project", name.Groups["name"].Value, StringComparison.Ordinal);
+        Assert.Contains("not named by this dispatch", name.Groups["name"].Value, StringComparison.Ordinal);
+
+        var steps = Regex.Matches(workflow, @"(?m)^      - name: (?<name>.+)$")
+            .Select(match => match.Groups["name"].Value.Trim())
+            .ToList();
+
+        var running = steps.Where(step => step.StartsWith("Mutation-test ", StringComparison.Ordinal)).ToList();
+        var skipped = steps.Where(step => step.StartsWith("Skipped Mutation-test ", StringComparison.Ordinal)).ToList();
+
+        Assert.True(running.Count == 1, $"the workflow names {running.Count} steps that run a shard, not one");
+        Assert.True(skipped.Count == 1, $"the workflow names {skipped.Count} steps that report a shard skipped, not one");
+
+        // Named after the step it stood in for, which is the tick a reader would otherwise read as a
+        // shard that was gated.
+        Assert.Contains(running[0], skipped[0], StringComparison.Ordinal);
+
+        // And it names the dispatch's own list, which is what a reader has to compare against the matrix
+        // to see what did not run.
+        Assert.Contains("github.event.inputs.projects", skipped[0], StringComparison.Ordinal);
+        Assert.Contains("Nothing was measured or gated", workflow, StringComparison.Ordinal);
+
+        var membership = "contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))";
+
+        Assert.Equal(3, Regex.Matches(workflow, Regex.Escape(membership)).Count);
+
+        var conditions = Regex.Matches(workflow, @"(?m)^        if: \$\{\{ (?<condition>.+) \}\}$")
+            .Select(match => match.Groups["condition"].Value)
+            .ToList();
+
+        Assert.True(conditions.Count == 2, $"the run and the skip are not the pair this reads: {conditions.Count} conditioned steps found");
+        Assert.Contains(conditions, condition => condition == "!github.event.inputs.projects || " + membership);
+
+        // The announcement is the negation of the run rather than a second decision: a shard that ran
+        // and a shard announced as skipped have to be the same question asked twice.
+        Assert.Contains(conditions, condition => condition == "github.event.inputs.projects && !" + membership);
+    }
+
+    /// <summary>
     /// A Stryker-shaped report under a tree of its own, with one row per status, so the counting rules
     /// can be run against a report whose answer is known without a run of hours.
     /// </summary>

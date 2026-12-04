@@ -33,6 +33,16 @@ concurrency:
 
 jobs:
   mutation:
+    # The job is named for the shard it runs, not `mutation` six times over. A dispatch that names one
+    # project still expands the whole matrix - the selection is a step condition, because `matrix` is
+    # not available in `jobs.<job_id>.if` - so the jobs it did not name are started, skip the only step
+    # that does work, and pass. Called `mutation`, those five are green ticks that read as five gated
+    # shards beside the one that ran; named for their shards and marked when this dispatch did not name
+    # them, the check list says which shard ran and which was left out. The mark is the negation of the
+    # step condition below, and all three readers share one membership test, so the name cannot claim
+    # a shard the run skipped.
+    name: "${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && format('mutation {0}', matrix.project) || format('mutation {0} - not named by this dispatch', matrix.project) }}"
+
     # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
     # 2026-12-02 retired that assumption: a run of 301 domain mutants is hours of work and not a
     # stall, and two hours would have cancelled it part way through, with every report in a temporary
@@ -101,6 +111,16 @@ jobs:
       - name: Mutation-test ${{ matrix.project }} against its committed budget
         if: ${{ !github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}
         run: bash ./scripts/mutation.sh
+
+      # A skipped step leaves no trace in a run's check list: the job is green, and the only evidence it
+      # did nothing is a log nobody opened. So a job this dispatch did not name says so in a step of its
+      # own - named after the step it stood in for, which is the green tick a reader would otherwise
+      # take for a shard that was gated - and the log line repeats it for whoever reads the job.
+      - name: Skipped Mutation-test ${{ matrix.project }} against its committed budget - this dispatch named ${{ github.event.inputs.projects }}
+        if: ${{ github.event.inputs.projects && !contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}
+        run: |
+          echo "Mutation-test ${{ matrix.project }} was skipped: this dispatch named '${{ github.event.inputs.projects }}'."
+          echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
 
       # The report is the run. Stryker writes it into a temporary copy of the tree that the script
       # deletes on the way out, so the script copies the JSON to mutation-reports-out first and this
