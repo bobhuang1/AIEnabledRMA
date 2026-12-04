@@ -567,9 +567,10 @@ public sealed class MutationGateTests
 
         // The ungated shards are spelled out rather than counted, so a shard that gains a budget moves
         // out of this list in the same change that records it and the diff says which one. Retention
-        // and payment left it on 2026-12-03; the other three have no measurement yet.
+        // and payment left it on 2026-12-03 and webhooks on 2026-12-04; the other two have no
+        // measurement yet.
         Assert.Equal(
-            new[] { "domain-operations", "domain-policy", "domain-webhooks" },
+            new[] { "domain-operations", "domain-policy" },
             ungated.OrderBy(project => project, StringComparer.Ordinal).ToArray());
         Assert.Contains("still ungated", readme, StringComparison.Ordinal);
 
@@ -577,10 +578,34 @@ public sealed class MutationGateTests
         // after its budget is written.
         Assert.Contains("`domain-retention` is measured", readme, StringComparison.Ordinal);
         Assert.Contains("`domain-payment` is measured", readme, StringComparison.Ordinal);
+        Assert.Contains("`domain-webhooks` is measured", readme, StringComparison.Ordinal);
 
         Assert.All(
             ungated,
             project => Assert.Contains($"`{project}`", readme, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The webhooks shard's budget is two survivors on purpose: both are equivalent mutants, not holes
+    /// a test could close. Pinned here so a third survivor is a budget failure rather than a sentence
+    /// someone has to remember, and so the two keep their reason beside them in the README.
+    /// </summary>
+    [Fact]
+    public void The_webhooks_budget_records_the_two_equivalent_mutants_it_cannot_kill()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+        var entry = baseline.GetProperty("projects").GetProperty("domain-webhooks");
+
+        Assert.Equal(2, entry.GetProperty("survivors").GetInt32());
+        Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
+
+        var readme = RepositoryText("README.md");
+
+        Assert.Contains(
+            "`RollbackAsync`, which `await using` does on dispose anyway",
+            readme,
+            StringComparison.Ordinal);
+        Assert.Contains("the blank-number `return`", readme, StringComparison.Ordinal);
     }
 
     /// <summary>

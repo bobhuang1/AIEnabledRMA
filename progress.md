@@ -2321,3 +2321,35 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
   success line.
 - **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests|PlanDocumentTests`
   reported **33 passed, 0 failed, 0 skipped**. Nothing pushed.
+## 2026-12-04 — The webhooks shard's guard is pinned red first, and its budget records the two mutants it cannot kill
+
+- **What the probe had left.** Three survivors on the repointed shard: the
+  `ArgumentNullException.ThrowIfNull(delivery)` guard, an explicit `RollbackAsync` and the blank-number
+  `return` in `LinkAsync`. Only the first is a hole: with it gone a null delivery is dereferenced inside
+  the transaction and answers with a `NullReferenceException` from the first property read, which says
+  "a bug" instead of "you passed nothing".
+- **Pinned red first.** `WebhookEventLedgerTests.A_null_delivery_is_refused_before_anything_is_opened`
+  asserts the caller error. The guard was then applied alone - the line removed, the Data assembly
+  rebuilt, the one test run against a live Postgres: **1 failed, 0 passed**, with the stack going through
+  the execution strategy to `delivery.EventId`, and the file restored afterwards (`git diff` showed only
+  the new test). The unmutated tree passes the same test, 1 passed and 0 skipped.
+- **The other two are equivalent, and the budget says so instead of pretending they are not.** Removing
+  the explicit `RollbackAsync` changes nothing, because `await using` rolls the transaction back on
+  dispose; removing the blank-number `return` runs a query that matches nothing and the next guard
+  returns. Both survived in both measurement runs, which is the evidence for the claim. Recording two
+  survivors keeps that honest - a third survivor takes the shard over budget and fails the gate - and
+  `MutationGateTests.The_webhooks_budget_records_the_two_equivalent_mutants_it_cannot_kill` pins the two
+  so nobody has to remember why they are there.
+- **Measured twice, and compared mutant for mutant.** Two consecutive runs on the pinned tree, each
+  keeping its JSON report: **18 mutants, 16 detected (15 killed and one timeout), 2 surviving, 0 never
+  executed** in both, 1066 report rows each with 1006 Ignored and 42 CompileError. Compared by file, line,
+  column, mutator and replacement: identical mutants, identical statuses, AGREE.
+- **The budget is written from those two runs:** `domain-webhooks` records 18 mutants, 2 survivors and
+  0 never executed, dated 2026-12-04. The ungated list drops to two - `domain-policy` and
+  `domain-operations` - in the README, plan §9 and `MutationGateTests`.
+- **The gate itself was run.** `MUTATION_PROJECTS=domain-webhooks bash ./scripts/mutation.sh` with the budget in
+  place printed `detected: 16`, `survivors: 2`, `budget: 2 survivors, 0 never executed, of 18 mutants` and
+  ended `mutation survivors within budget: domain-webhooks`, exit 0.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests` reported **33
+  passed, 0 failed, 0 skipped** and `WebhookEventLedgerTests` **5 passed, 0 failed, 0 skipped**. Nothing
+  pushed.

@@ -553,9 +553,17 @@ none surviving and none that no test executed. Its eleven survivors were pinned 
 at a time — two argument guards, the deduplication filter, the unanswered line, both halves of the
 explanation sentence and the operator's warning — and only then measured.
 
-The other three domain shards have no entry, so they are still ungated: every run gates the projects
-that have one — `privacy`, `domain-retention` and `domain-payment` — and reports `domain-policy`,
-`domain-operations` and `domain-webhooks` as ungated, with the command that measures each, and a run in
+`domain-webhooks` is measured on 2026-12-04 with the same two runs: **18 mutants tested — 15 killed and
+one detected by timing out, 2 surviving and none that no test executed**. Its one real survivor, the
+`ArgumentNullException.ThrowIfNull(delivery)` guard, was pinned red first: applied alone it failed exactly
+the test added for it, 1 failed and 0 passed. The two survivors that remain are equivalent mutants rather
+than holes — the explicit `RollbackAsync`, which `await using` does on dispose anyway, and the blank-number `return`
+in `LinkAsync`, where the query matches nothing and the next guard returns. The budget therefore
+records two survivors instead of pretending to none, and a third survivor would take it over budget.
+
+The other two domain shards have no entry, so they are still ungated: every run gates the projects
+that have one — `privacy`, `domain-retention`, `domain-payment` and `domain-webhooks` — and reports
+`domain-policy` and `domain-operations` as ungated, with the command that measures each, and a run in
 which nothing could be gated still fails rather than passing with no number behind it. Budgets arrive
 one shard at a time, so the file's `measured` date is the newest one it records and each project
 carries the day its own numbers came from.

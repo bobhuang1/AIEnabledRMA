@@ -27,6 +27,34 @@ public sealed class WebhookEventLedgerTests
     private static WebhookEffect Effect(Guid id, DateTimeOffset at, string? rmaNumber = null) =>
         new(Item(id, at), rmaNumber);
 
+    /// <summary>
+    /// The ledger's contract starts with the argument: a null delivery is refused as a caller error,
+    /// not dereferenced inside the transaction. Without the guard the failure arrives as a
+    /// <see cref="NullReferenceException"/> from the first property read, which says "a bug" instead
+    /// of "you passed nothing", and it arrives only after a transaction has been opened.
+    /// </summary>
+    [Fact]
+    public async Task A_null_delivery_is_refused_before_anything_is_opened()
+    {
+        await using var database = new LiveDatabase("rma_webhook_null");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            await Assert.ThrowsAsync<ArgumentNullException>(
+                () => ledger.TryAcceptAsync(null!, null, ct));
+        }
+    }
+
     [Fact]
     public async Task The_same_delivery_is_recorded_once()
     {
