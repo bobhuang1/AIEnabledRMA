@@ -2267,3 +2267,57 @@ All of the following is pushed to `origin/main`, and each commit has a green CI 
 - **Gate:** build `-warnaserror` reports 0 warnings and 0 errors; the five affected classes (mutation gate,
   retention policy, plan document, trial rows, the policy evaluator) report **93 passed, 0 failed,
   0 skipped**. Nothing pushed.
+## 2026-12-04 — The docs stop quoting the old trial sizes and the deleted evaluator helper
+
+- **What the sweep covered.** `README.md`, `docs/` (one file, `docs/mcp.md`) and `plan.md` were searched for
+  the old trial-list sizes (28 and 21 rows, 20 distinct mutants), the old evaluator test counts (44 and 29)
+  and any present-tense naming of `RmaPolicyEvaluator.IsInWarranty`. The README and the MCP document held
+  none of them: every stale claim was in `plan.md` §9's first decision row, the 16k-character cell that
+  carries the mutation workstream's history.
+- **What the plan said, and what it says now.** The boundary pass was still described as "22 killed, 0
+  survived over 20 distinct mutants ... green at 44 passed", and the strings pass as "back to 29 passed".
+  Those were the sizes before the helper and the test that read it were deleted. The cell now says "20
+  distinct mutants **at the time**", then states the list the repository runs: **16 rows** — fifteen of the
+  twenty plus the return-window boundary on line 115 — and the evaluator class green at **43 passed and 0
+  skipped** on both passes. The 22-kills-over-20 sentence stays as history, because that is what that pass
+  measured; the current size is stated beside it rather than written over it.
+- **The helper is named only as deleted.** `RmaPolicyEvaluator.IsInWarranty` appeared as "a public helper
+  nothing in this repository calls" with "five rows went with it"; it now reads "called", says the method is
+  **not part of the evaluator's API any more**, and that the name survives only in the notes recording the
+  deletion — the trial list's header and the comment in `MutationTrialTests`, both of which are history.
+- **One measured sentence lost only its count.** The filter-timing sentence said "the 25
+  `RmaPolicyEvaluatorTests` are 0.1 s of it". The class is 43 tests today, so the numeral was dropped rather
+  than replaced: the 0.1 s belongs to the run it measured, and writing 43 into it would have claimed a
+  measurement that run never made.
+- **Gate:** `PlanDocumentTests`, `MutationGateTests`, `MutationTrialTests` and `ToolDocumentationTests` against
+  the edited tree: **42 passed, 0 failed, 0 skipped**, exit 0. The 16 and the 43 are not retyped from memory:
+  `MutationTrialTests` reads the committed list and asserts 16, and 43 is the control the strings list was
+  re-measured with after the deletion. Nothing pushed.
+## 2026-12-04 — The payment shard's eleven survivors are pinned, and its budget comes from two agreeing runs
+
+- **What the first measurement said.** The shard had no budget, so it was measured on 2026-12-03 before
+  anything was pinned: **35 mutants tested, 24 killed, 11 surviving**, 0 never executed, with 23 rows counted
+  apart (9 Ignored, 14 CompileError). The eleven were the two argument guards, the deduplication filter, the
+  unanswered line, both halves of the explanation sentence, the operator warning, the already-filed check and
+  the money-only assertion - each a decision the tests never asked about.
+- **Pinned red first.** Eleven mutants, one applied alone at a time to `PaymentReconciler.cs`, the Domain
+  assembly rebuilt and the owning test run: each failed exactly its own test with 1 failed and 10+ passed, and
+  `git diff` was empty after every row. Six of the eleven needed a test that did not exist (`A_window_that_is_
+  not_positive_is_refused`, `A_take_of_zero_is_refused`, the other-source open item, both halves of the
+  explanation, the filed disagreement's log line); the rest were assertions added to tests that already named
+  the behaviour but never checked the number.
+- **Measured twice, and compared mutant for mutant.** Two consecutive runs on the pinned tree, each keeping
+  its JSON report: **35 mutants, 35 killed, 0 surviving, 0 never executed** in both, 58 report rows each with
+  9 Ignored and 14 CompileError. Compared by file, line, column, mutator and replacement: identical mutants,
+  identical statuses, AGREE.
+- **The budget is written from those two runs:** `domain-payment` records 35 mutants, 0 survivors and
+  0 never executed, dated 2026-12-03. The ungated list drops to three - `domain-policy`, `domain-operations`
+  and `domain-webhooks` - in the README, plan §9 and `MutationGateTests`.
+- **The gate was read from the run, not assumed.** `MUTATION_PROJECTS=domain-payment scripts/mutation.sh`
+  against the committed report printed `detected: 35`, `survivors: 0`,
+  `budget: 0 survivors, 0 never executed, of 35 mutants` and ended
+  `mutation survivors within budget: domain-payment`. The runner restart that interrupted the poll left the
+  exit code unread, so the log is what says the comparison ran and passed; the last line is the script's own
+  success line.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; `MutationGateTests|PlanDocumentTests`
+  reported **33 passed, 0 failed, 0 skipped**. Nothing pushed.
