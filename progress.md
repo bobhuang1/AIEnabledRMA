@@ -3353,3 +3353,33 @@ model, then the harness deleted.
 - **Gate:** `scripts/verify-all.sh suite` was already green on this code (846 tests); the only source change here
   is deleting the probe, so the check is `PlanDocumentTests|ToolDocumentationTests|GateScriptTests` over the three
   documents.
+
+## 2026-12-06 — The name pass measured where there is no name, and it was masking a fault code
+
+Recall said 6 of 6 and could not say whether the pass was precise: a pass that masks every capitalised pair scores
+the same. Seven in-scope statements with nobody in them went through the same seam with `qwen2.5:1.5b-instruct`.
+
+| Statement | First run | After the fix |
+|---|---|---|
+| no capitalised words at all | unchanged | unchanged |
+| a platform name (`Windows 11`) | unchanged | unchanged |
+| the product and its serial (`Vertex Widget`, `SN-1`) | unchanged | unchanged |
+| a support word and a weekday (`Support`, `Tuesday`) | unchanged | unchanged |
+| a fault code (`Fault Code E4`) | **EXTRA 1** | unchanged |
+| an order number (`ORD-2026-77812`) | unchanged | unchanged |
+| a place, not a person (`Manchester`) | unchanged | unchanged |
+
+- **The bug was ours, not the model's.** Asked about "Fault Code E4 is shown", it answered `["Fault Code E4"]` —
+  which is what the prompt asks, a name-shaped candidate. The role-word trim from the recall pass then stripped
+  "Fault" and "Code" and left `E4`, which the session masked: a fault code the triage model needs to read, turned
+  into `[NAME_1]` by the safety pass.
+- **The rule is that no name carries a digit.** `IsRecognisableName` refuses a candidate containing one, so the
+  trim can no longer end on a code fragment; `A_code_fragment_the_role_word_trim_leaves_behind_is_not_a_name`
+  pins it, and the candidate is refused whole rather than partly masked.
+- **Measured again after the fix: 0 extra placeholders in 7 of 7**, and recall unchanged at **6 of 6** with the
+  control masked, so the digit rule cost nothing in the direction the policy cares about.
+- **What this does not measure.** Seven constructed statements are not a precision corpus: they show the seam
+  does not fire on the shapes this product's text actually contains, not that it never will.
+- **Gate:** `PiiRedactorTests|TriagePipelineTests` **57 passed, 0 failed, 0 skipped**, and both probes deleted
+  before the run that produced the numbers above; `PlanDocumentTests|ToolDocumentationTests|GateScriptTests`
+  after the document edits.

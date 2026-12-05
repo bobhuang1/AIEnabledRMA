@@ -484,6 +484,12 @@ bullets stay as requirements.
   call would turn an optional recall improvement into a way to hang a request thread. `TriagePipeline` awaits the
   recogniser with the request's token and hands its candidates to `RedactNames` on the same session, which is
   where the placeholder and the counts stay consistent.
+  **Its false-positive side was measured the same day, and it found one bug.** Seven in-scope statements with
+  no person in them — none with a capitalised word, a platform name, the product and its serial, a support word
+  and a weekday, a fault code, an order number, and a place — went through the same seam: the first run added a
+  placeholder to one of them, masking the fault code `E4` because the model answered "Fault Code E4" and the
+  role-word trim left the code behind. A candidate carrying a digit is now refused, since no name in any script
+  has one, and the second measurement is **0 extra placeholders in 7 of 7**, with recall unchanged at 6 of 6.
 
 ### P4. Secure knowledge-base ingestion (M) — F2, F4
 
@@ -981,7 +987,7 @@ What remains is either a measurement or something only the owner can supply.
 | 3 | P7's real-provider eval | One eval run against a real model, appended to the measurement history in `eval/triage-golden.json` rather than editing the existing entry. Needs a provider and a key. | owner |
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
-| 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
+| 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
 
 **Order.** The mutation budget first: every shard now passes its budget, so what remains on that row is a
 dispatch on a pushed commit, which is an action on the remote rather than work in the tree. Then the two

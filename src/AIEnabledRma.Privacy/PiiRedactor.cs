@@ -307,6 +307,11 @@ public sealed partial class PiiRedactor : IPiiRedactor
             && candidate.IndexOfAny(['[', ']']) < 0
             // A remainder of digits or punctuation is neither a name nor worth a placeholder.
             && candidate.Any(char.IsLetter)
+            // No name in any script carries a digit, and the role-word trim below can leave a code
+            // fragment behind: asked about "Fault Code E4", the model answers "Fault Code E4", the
+            // trim strips "Fault" and "Code", and "E4" would otherwise have been masked as a person
+            // — measured on 2026-12-06 as the pass's only false positive in seven name-free statements.
+            && !candidate.Any(char.IsDigit)
             && LooksLikeAName(candidate);
 
         private string SubstituteName(string text, string name, IDictionary<string, int> counts) =>

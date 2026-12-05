@@ -361,6 +361,19 @@ public sealed class PiiRedactorTests
     }
 
     [Fact]
+    public void A_code_fragment_the_role_word_trim_leaves_behind_is_not_a_name()
+    {
+        // Measured on the seam on 2026-12-06: the model answers "Fault Code E4", the trim strips the
+        // two role words, and the fragment left over is a fault code the model needs to read.
+        const string Text = "Fault Code E4 is shown and the unit is dark";
+
+        var result = new PiiRedactor().BeginSession().RedactNames(Text, ["Fault Code E4"]);
+
+        Assert.Equal(Text, result.Text);
+        Assert.Empty(result.Counts);
+    }
+
+    [Fact]
     public void A_recogniser_cannot_mask_a_placeholder_or_a_value_the_task_needs()
     {
         const string Text = "the [EMAIL_1] went to Vertex Widget about SN-4X1 on Windows";

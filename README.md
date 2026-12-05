@@ -1012,7 +1012,10 @@ triage and needs a chat model installed, which the production pack does not have
 pulls one. The model is `qwen2.5:1.5b-instruct` because it tied the only other 1B model tested at 6 of 6
 while being the smaller download, where a 0.5B model masked 4 of 6 and missed both non-Latin names. The
 pass runs at the pipeline seam: `Redact` itself stays synchronous and model-free, so a caller that redacts
-text without a model — the ingestion path, the detector's own probe — never starts paying for one.
+text without a model — the ingestion path, the detector's own probe — never starts paying for one. Where it
+does not help, it stays out of the way: seven in-scope statements with no person in them (a platform name, the
+product and its serial, a fault code, a weekday, an order number, a place) came through with no extra
+placeholder, which is the measurement that found and removed a masked fault code.
 
 ## What the corpus is allowed to add
 
