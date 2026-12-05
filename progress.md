@@ -3383,3 +3383,28 @@ the same. Seven in-scope statements with nobody in them went through the same se
 - **Gate:** `PiiRedactorTests|TriagePipelineTests` **57 passed, 0 failed, 0 skipped**, and both probes deleted
   before the run that produced the numbers above; `PlanDocumentTests|ToolDocumentationTests|GateScriptTests`
   after the document edits.
+
+## 2026-12-06 — The name pass's code is mutated, and the first pass found a rule no test could see
+
+The pass shipped with tests, which is not the same thing as tests that kill its mutants. Seven mutants of
+`RedactNames`, the role-word trim and the three refusal rules were applied one at a time against the test that
+owns each.
+
+- **First pass: 6 of 7 killed.** The survivor was the bracket rule (`PiiRedactor.cs:307`, `< 0` → `<= 0`).
+  Every placeholder the redactor writes carries an index, so `[EMAIL_1]` was refused by the digit rule underneath
+  it and no test could see the bracket rule at all — the digit rule was hiding it, not covering for it.
+- **The fix is a case, not a rule.** The refusal test now carries `[REDACTED]`, a bracket token with no index,
+  which only the bracket rule refuses. Deleting the bracket rule would have been shorter and worse: the redactor
+  would then depend on another check's invariant, and a change to the placeholder format would begin masking the
+  redactor's own placeholders as names.
+- **Second pass: 7 rows, 7 killed, 0 survived**, control `PiiRedactorTests` green at **23 passed, 0 failed,
+  0 skipped**. `mutation/trials/name-pass.log` is that run, committed beside the rows, and `--check` resolves
+  every row against the file before docker starts.
+- **What this settles for the shard, and what it does not.** `mutation/stryker-privacy.json` mutates the same
+  file, and its budget — 178 mutants, 0 surviving — is dated 2026-12-02, before any of this code existed. A
+  budget is a count of the file it was measured on. The trial is what can be checked on this machine today; the
+  shard's population has to be re-measured on a pushed commit before that budget is quoted again, which
+  `plan.md` § 9 row 1 now says in its first sentence.
+- **Gate:** the trial above, then `scripts/verify-all.sh suite` on this tree — exit 0, "all requested gates
+  passed", **`Total tests: 848`** — none skipped, which also closes the full-suite run deferred after the digit
+  rule.

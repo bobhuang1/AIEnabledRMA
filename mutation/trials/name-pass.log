@@ -1,0 +1,15 @@
+file src/AIEnabledRma.Privacy/PiiRedactor.cs
+project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj
+control PiiRedactorTests
+list mutation/trials/name-pass.txt
+
+line 266 | .Select(name => TrimLeadingRoleWords(Collapse(name ?? string.Empty))) | .Select(name => Collapse(name ?? string.Empty)) | A_role_word_in_front_of_a_proposed_name_does_not_protect_it | KILLED
+line 267 | .Where(IsRecognisableName) |  | A_recogniser_cannot_mask_a_placeholder_or_a_value_the_task_needs | KILLED
+line 271 | .OrderByDescending(name => name.Length) |  | A_full_name_a_recogniser_proposes_is_masked_whole_even_when_a_shorter_name_arrives_first | KILLED
+line 277 | result = SubstituteName(result, name, counts); |  | A_name_a_recogniser_proposes_keeps_the_placeholder_a_supplied_name_gets | KILLED
+line 295 | NotAName.Contains(words[start]) | false | A_role_word_in_front_of_a_proposed_name_does_not_protect_it | KILLED
+line 307 | candidate.IndexOfAny(['[', ']']) < 0 | candidate.IndexOfAny(['[', ']']) <= 0 | A_recogniser_cannot_mask_a_placeholder_or_a_value_the_task_needs | KILLED
+line 314 | && !candidate.Any(char.IsDigit) | && candidate.Any(char.IsDigit) | A_code_fragment_the_role_word_trim_leaves_behind_is_not_a_name | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    23, Skipped:     0, Total:    23, Duration: 385 ms - AIEnabledRma.Tests.dll (net10.0)

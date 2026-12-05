@@ -361,6 +361,17 @@ public sealed class PiiRedactorTests
     }
 
     [Fact]
+    public void A_full_name_a_recogniser_proposes_is_masked_whole_even_when_a_shorter_name_arrives_first()
+    {
+        // The candidate list is the model's, so its order is the model's too. Longest first is what
+        // keeps "Priya" from splitting "Priya Raman" into a placeholder and a leaked surname.
+        var result = new PiiRedactor().BeginSession().RedactNames("Priya Raman called", ["Priya", "Priya Raman"]);
+
+        Assert.Contains("[NAME_1]", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Raman", result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_code_fragment_the_role_word_trim_leaves_behind_is_not_a_name()
     {
         // Measured on the seam on 2026-12-06: the model answers "Fault Code E4", the trim strips the
@@ -376,11 +387,15 @@ public sealed class PiiRedactorTests
     [Fact]
     public void A_recogniser_cannot_mask_a_placeholder_or_a_value_the_task_needs()
     {
-        const string Text = "the [EMAIL_1] went to Vertex Widget about SN-4X1 on Windows";
+        // The second bracket token carries no index, so the digit rule alone would let it through:
+        // refusing it is the work of the rule that says a bracket token is the redactor's own output,
+        // and the row at `PiiRedactor.cs:307` in mutation/trials/name-pass.txt survived until this
+        // case was here to kill it.
+        const string Text = "the [EMAIL_1] and [REDACTED] went to Vertex Widget about SN-4X1 on Windows";
 
         var result = new PiiRedactor()
             .BeginSession(protectedValues: ["SN-4X1", "Vertex Widget"])
-            .RedactNames(Text, ["[EMAIL_1]", "Vertex Widget", "SN-4X1", "Windows", ""]);
+            .RedactNames(Text, ["[EMAIL_1]", "[REDACTED]", "Vertex Widget", "SN-4X1", "Windows", ""]);
 
         Assert.Equal(Text, result.Text);
         Assert.Empty(result.Counts);
