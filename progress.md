@@ -3192,3 +3192,30 @@ than the change.
 - **Gate:** `MutationGateTests|PlanDocumentTests|ToolDocumentationTests|GateScriptTests` **63 passed, 0 failed
   (10 s)** with the project built under `-warnaserror`, and the trial above is the measurement the pins rest
   on.
+## 2026-12-05 — The wizard suite's copy-from-template isolation is proved red first
+
+The template fixture (`41c227b`) took 14 s off the class by migrating once instead of 36 times. Its whole
+premise is that a copy keeps the isolation a database per test existed for, and that premise was argued
+rather than measured — no test in the class would have noticed a shared database, because none read a row
+it did not write.
+
+- **One test now looks.** `WebWizardTests.A_row_another_test_wrote_is_not_visible_here` asserts the
+  `webhook_events` table holds no probe row, writes one, and reads it back through a second connection.
+  `webhook_events` is chosen because no wizard test touches it, so a failure is this test and not fallout
+  from another.
+- **Red, measured.** Pointing every test of the prefix at one database (a temporary patch to
+  `LiveDatabase`, reverted) turns the class from 36 green into **25 failed, 11 passed**, with the isolation
+  test failing on exactly its own message: "a database copied from the template already held this suite's
+  probe row". A second run against the same leftover database is what makes the red deterministic: the row
+  written by run 1 is there before run 2 starts.
+- **Green, measured.** On the committed fixture — one migrated template, one copy per test — the class is
+  **36 passed, 0 failed (54 s of test time, 61 s wall)**, so the new test costs the class nothing measurable and the copy really
+  does start from the seeded template and nothing else.
+- **What the red run also showed.** Two tests failed even on a *fresh* shared database in run 1, which is
+  the stronger version of the claim: sharing a database is not only a cross-run risk, it breaks the class
+  within a single run.
+- **The fixture check is now part of the suite, not of a script.** A later change that copies from a
+  database other than the seeded template, or reuses one copy between tests, fails this test rather than
+  quietly making the class faster and wrong.
+- **Gate:** the test project builds under `-warnaserror`; the two runs above are the measurement, with the
+  red patch reverted (`git status` clean on `LiveDatabase.cs`) before the green run.

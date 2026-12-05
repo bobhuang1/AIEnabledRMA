@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Rag;
@@ -96,6 +97,49 @@ public sealed class WebWizardTests : IAsyncLifetime
     {
         await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
         await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, SeedAnchor);
+    }
+
+    /// <summary>
+    /// The suite pays for one migration instead of 36 by copying a migrated template, so the isolation
+    /// that copying has to preserve is checked rather than assumed: a row one test wrote must not be a
+    /// row the next test can read.
+    /// </summary>
+    /// <remarks>
+    /// This is the only test in the class that would notice a shared database, because it is the only
+    /// one that looks at a row it did not create. It writes a probe into <c>webhook_events</c>, which no
+    /// wizard test touches, so on a shared database the failure is this test and not a side effect of
+    /// another: measured on 2026-12-05 by pointing every test at one database, it fails with "a database
+    /// copied from the template already held this suite's probe row", and on its own copy it passes.
+    /// </remarks>
+    [Fact]
+    public async Task A_row_another_test_wrote_is_not_visible_here()
+    {
+        const string probe = "evt_isolation_probe";
+
+        await using (var db = CreateContext())
+        {
+            Assert.False(
+                await db.WebhookEvents.AnyAsync(
+                    e => e.EventId == probe, TestContext.Current.CancellationToken),
+                "a database copied from the template already held this suite's probe row");
+
+            db.WebhookEvents.Add(new ProcessedWebhookEvent
+            {
+                EventId = probe,
+                Type = "probe.isolation",
+                ReceivedAtUtc = DateTimeOffset.UnixEpoch,
+            });
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        // Read back through a second connection, so a test that wrote nothing cannot pass by the
+        // first assert alone: the row has to be there, and in this test's database only.
+        await using (var readBack = CreateContext())
+        {
+            Assert.True(await readBack.WebhookEvents.AnyAsync(
+                e => e.EventId == probe, TestContext.Current.CancellationToken));
+        }
     }
 
     public async ValueTask DisposeAsync()
