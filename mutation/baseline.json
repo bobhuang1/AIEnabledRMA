@@ -31,6 +31,12 @@
       "mutants": 130,
       "survivors": 0,
       "noCoverage": 0
+    },
+    "domain-policy": {
+      "measured": "2026-12-05",
+      "mutants": 95,
+      "survivors": 1,
+      "noCoverage": 0
     }
   }
 }

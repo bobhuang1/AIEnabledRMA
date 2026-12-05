@@ -2820,3 +2820,29 @@ the run around it was cancelled later, but the job and its uploaded report are c
 - **Gate:** `MutationGateTests` **38 passed, 0 failed, 0 skipped (18 s)**; `mutation/baseline.json`
   lists `privacy`, `domain-retention`, `domain-payment`, `domain-webhooks`, `domain-operations`.
   Nothing pushed.
+
+## 2026-12-05 — The policy shard is budgeted at 95 tested mutants with one equivalent survivor
+
+Both policy dispatches finished with reports and the reports agree mutant for mutant, so the last
+shard has a budget. `47484013637` (at `f0fa18f`, the fixed tree) and `47487253007` (at `d41d7d8`, the
+tree before the anchor fix) both succeeded.
+
+- **The comparison.** 141 mutant keys, all shared, **0 status differences and 0 `killedBy`
+  differences**. Both reports: 95 tested, 94 killed, 1 survivor, 0 with no coverage, 46 excluded.
+- **The survivor is the mutant this thread was about.** `RmaPolicyEvaluator.cs:305:18`, the `String`
+  mutation of `ruleId = string.Empty` to `"Stryker was here!"`, status `Survived` — and with it applied
+  alone the shard's whole filter passes, 145 tests at both anchors. It is equivalent because the false
+  path of `MatchesFraudIndicator` writes an `out` parameter no caller reads there, not because a test
+  is missing: run 15 reported it killed only because a clock-frozen test failed for 30 sessions after
+  midnight.
+- **The budget.** `mutation/baseline.json` gains `domain-policy` with `mutants: 95`, `survivors: 1`,
+  `noCoverage: 0`, measured 2026-12-05. A second survivor takes the shard over budget.
+- **Every shard is gated now.** The README and plan §9 say all six carry a budget and that the script
+  still names a shard without an entry and fails a run in which nothing could be gated;
+  `The_readme_names_every_shard_that_has_no_budget_as_still_ungated` asserts the ungated list is empty,
+  and `The_policy_budget_records_the_one_equivalent_mutant_it_cannot_kill` pins 95/1/0 and the
+  `RmaPolicyEvaluator.cs:305:18` sentence.
+- **Red first.** Before the entry existed both tests failed: the new one on `KeyNotFoundException` for
+  `domain-policy`, the README one on its expectation that `domain-policy` was still ungated.
+- **Gate:** `MutationGateTests` **39 passed, 0 failed, 0 skipped (41 s)**; `mutation/baseline.json`
+  carries all six projects. Nothing pushed.

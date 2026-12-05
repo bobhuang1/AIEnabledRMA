@@ -566,12 +566,19 @@ records two survivors instead of pretending to none, and a third survivor would 
 none that no test executed**, the other 45 ignored or unbuildable. Its budget is therefore 130 tested
 mutants with no allowance for a survivor, and a single survivor takes it over budget.
 
-The other domain shard has no entry, so it is still ungated: every run gates the projects that have
-one — `privacy`, `domain-retention`, `domain-payment`, `domain-webhooks` and `domain-operations` — and
-reports `domain-policy` as ungated, with the command that measures it, and a run in which nothing could
-be gated still fails rather than passing with no number behind it. Budgets arrive one shard at a time,
-so the file's `measured` date is the newest one it records and each project carries the day its own
-numbers came from.
+`domain-policy` is measured on 2026-12-05 from two dispatches — `47484013637` at `f0fa18f` and
+`47487253007` at `d41d7d8` — whose reports agree mutant for mutant: 141 entries, **95 tested, 94
+killed, none that no test executed**, and **one survivor**: the `String` mutation of
+`ruleId = string.Empty` at `RmaPolicyEvaluator.cs:305:18`, on the false path of
+`MatchesFraudIndicator`, where the `out` parameter's value is never read because no caller reads it
+there. Its budget is therefore 95 mutants with one survivor allowed, and a second survivor takes it
+over budget.
+
+With that, every shard in the matrix has a budget: a run gates `privacy`, `domain-retention`,
+`domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any
+shard that has no entry and fails a run in which nothing could be gated rather than passing with no
+number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
+it records and each project carries the day its own numbers came from.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The
 committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions

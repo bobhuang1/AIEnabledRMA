@@ -748,12 +748,11 @@ public sealed class MutationGateTests
 
         // The ungated shards are spelled out rather than counted, so a shard that gains a budget moves
         // out of this list in the same change that records it and the diff says which one. Retention
-        // and payment left it on 2026-12-03, webhooks on 2026-12-04 and operations on 2026-12-05; the
-        // policy shard is the one still waiting for its second agreeing report.
-        Assert.Equal(
-            new[] { "domain-policy" },
-            ungated.OrderBy(project => project, StringComparer.Ordinal).ToArray());
-        Assert.Contains("still ungated", readme, StringComparison.Ordinal);
+        // and payment left it on 2026-12-03, webhooks on 2026-12-04, operations and policy on
+        // 2026-12-05 - the last two from two agreeing reports each - so the list is empty now, and a
+        // shard that loses its entry shows up here rather than passing unnoticed.
+        Assert.Empty(ungated);
+        Assert.Contains("nothing could be gated", readme, StringComparison.Ordinal);
 
         // A shard that was measured is named as measured, so the README cannot keep calling it ungated
         // after its budget is written.
@@ -761,10 +760,35 @@ public sealed class MutationGateTests
         Assert.Contains("`domain-payment` is measured", readme, StringComparison.Ordinal);
         Assert.Contains("`domain-webhooks` is measured", readme, StringComparison.Ordinal);
         Assert.Contains("`domain-operations` is measured", readme, StringComparison.Ordinal);
+        Assert.Contains("`domain-policy` is measured", readme, StringComparison.Ordinal);
+    }
 
-        Assert.All(
-            ungated,
-            project => Assert.Contains($"`{project}`", readme, StringComparison.Ordinal));
+    /// <summary>
+    /// The policy shard's budget is one survivor on purpose: the `ruleId = string.Empty` on the false
+    /// path of `MatchesFraudIndicator` writes an `out` parameter that no caller reads there.
+    /// </summary>
+    /// <remarks>
+    /// The mutant is `RmaPolicyEvaluator.cs:305:18`, the `String` mutation of `ruleId = string.Empty` to
+    /// `"Stryker was here!"`. Its 30-mutant reputation as a survivor came from a test that was failing
+    /// for a clock reason, not from a hole a test could close: with the mutant applied alone, the
+    /// shard's whole filter passes, 145 tests at both anchors. Pinned here so a second survivor is a
+    /// budget failure rather than a sentence someone has to remember, and so this one keeps its reason
+    /// beside it in the README.
+    /// </remarks>
+    [Fact]
+    public void The_policy_budget_records_the_one_equivalent_mutant_it_cannot_kill()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+        var entry = baseline.GetProperty("projects").GetProperty("domain-policy");
+
+        Assert.Equal(95, entry.GetProperty("mutants").GetInt32());
+        Assert.Equal(1, entry.GetProperty("survivors").GetInt32());
+        Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
+
+        var readme = RepositoryText("README.md");
+
+        Assert.Contains("RmaPolicyEvaluator.cs:305:18", readme, StringComparison.Ordinal);
+        Assert.Contains("no caller reads", readme, StringComparison.Ordinal);
     }
 
     /// <summary>
