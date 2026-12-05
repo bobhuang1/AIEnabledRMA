@@ -2614,3 +2614,33 @@ unmutated file at **55 passed, 0 failed, 0 skipped**.
 - **Gate:** 69 rows, 69 killed, 0 survived, 0 without a verdict; control `OperatorServiceTests` 55
   passed, 0 failed, 0 skipped; `MutationTrialTests` still counts 69 rows in the list and still
   resolves every row against `Operations.cs`.
+
+## 2026-12-05 — The workflow's concurrency group is per shard, so a dispatch cannot cancel another shard's run
+
+- **The loss.** The 04:34:53Z `domain-policy` dispatch (`47479411032`) joined the workflow's single
+  concurrency group `mutation-mutation`, where the second `domain-operations` measurement
+  (`47477934990`, queued 04:18:27Z behind the running `47477823619`) was waiting. GitHub cancels a
+  waiting run when a newer one joins the same group, so it went at 04:34:55Z — two seconds after the
+  dispatch, before any job started, which is why that report was never written. `cancel-in-progress:
+  false` did not prevent it: the flag protects a running job, and this one was pending.
+- **The fix.** `concurrency` moved onto the job, `group: mutation-${{ github.workflow }}-
+  ${{ matrix.project }}` with `cancel-in-progress: false` unchanged, because a workflow-level block
+  cannot see `matrix`. Two dispatches for one shard still queue behind each other and still replace
+  each other's waiting run — that is one shard measuring twice, and the newer dispatch is the one to
+  keep — while a dispatch for one shard no longer meets another shard's.
+- **Held by a test.** `MutationGateTests.The_concurrency_group_is_per_shard_so_one_dispatch_cannot_displace_another`
+  fails if a workflow-level `concurrency:` returns, if the job's group stops naming `matrix.project`,
+  or if `cancel-in-progress` stops being `false`. On the previous workflow it fails with
+  `Assert.DoesNotMatch() Failure: Match found`; on this one it passes.
+- **The operations pair is re-queued at one tag, on this commit rather than on `1699969`.** The
+  cancelled run was to have been the second of the two reports a budget is written from, so
+  `domain-operations` has one measurement in flight (`47477823619`, at `1699969`) and no pair. Both
+  reports will come from one tag at the commit that carries this workflow — `operations-measure-per-
+  shard` — because a tag is also the workflow that runs: a tag on `1699969` still carries the single
+  group, and the two dispatches on it would queue behind each other where the newer cancels the
+  older, which is the bug being fixed. On this commit they land in two groups, run at once on two
+  runners, and both measure the tree the expires-draft fix left. `47477823619` stays as evidence but
+  is not half of the pair. The pending `domain-policy` run on `policy-measure-d41d7d8` is queued
+  already and untouched by the change.
+- **Gate:** `MutationGateTests` + `MutationTrialTests` **44 passed, 0 failed, 0 skipped**, the new
+  test red on the old workflow (`1 failed, 0 passed`, 132 ms) and green on this one.

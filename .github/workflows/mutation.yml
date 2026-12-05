@@ -27,10 +27,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mutation-${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   mutation:
     # The job is named for the shard it runs, not `mutation` six times over. A dispatch that names one
@@ -55,6 +51,19 @@ jobs:
     # time rather than being squeezed in beside the others.
     runs-on: ubuntu-latest
     timeout-minutes: 360
+
+    # One group per shard, because a group is also what decides which *pending* run survives: when a
+    # newer run joins a group that already holds a waiting one, GitHub cancels the waiting run. One
+    # group for all six shards did that to a measurement on 2026-12-05 — a dispatch for domain-policy
+    # queued two seconds after a domain-operations run, and the operations run was cancelled before a
+    # job ever started. `matrix` is not available in a workflow-level concurrency block, so the group
+    # lives on the job: two dispatches for one shard still serialise and still replace each other's
+    # waiting run, which is the same shard measuring twice, and two for different shards never meet.
+    # cancel-in-progress stays false — a running measurement is hours of work and a newer dispatch is
+    # not a reason to throw it away.
+    concurrency:
+      group: mutation-${{ github.workflow }}-${{ matrix.project }}
+      cancel-in-progress: false
 
     # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
     # shards are the sum of their filters: costed from this runner's own measurement (121.6 minutes

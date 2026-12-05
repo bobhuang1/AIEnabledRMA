@@ -445,6 +445,43 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// One concurrency group for the whole workflow let a dispatch for one shard displace another
+    /// shard's pending run, which is how a measurement was lost on 2026-12-05.
+    /// </summary>
+    /// <remarks>
+    /// A group is what decides which pending run survives: when a newer run joins a group that
+    /// already holds a waiting one, GitHub cancels the waiting run. The domain-policy dispatch of
+    /// 04:34:53Z joined `mutation-mutation` two seconds after the second domain-operations
+    /// measurement had queued behind the running one, and that run was cancelled before a job
+    /// started - a shard's report lost to a dispatch for a different shard, with
+    /// `cancel-in-progress: false` set, because that flag protects a running job and not a pending
+    /// one. The group names the shard now, so the only run a dispatch can displace is another
+    /// dispatch for the same shard, which is the one it means to replace.
+    /// </remarks>
+    [Fact]
+    public void The_concurrency_group_is_per_shard_so_one_dispatch_cannot_displace_another()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        // A workflow-level block cannot see `matrix`, so a group that names the shard has to sit on
+        // the job - and one left at the top would keep serialising the shards on its own.
+        Assert.DoesNotMatch(
+            new Regex(@"(?m)^concurrency:", RegexOptions.CultureInvariant),
+            workflow);
+
+        var jobGroup = Regex.Match(
+            workflow,
+            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>\S+)",
+            RegexOptions.CultureInvariant);
+
+        Assert.True(jobGroup.Success, "the mutation job declares no concurrency group");
+
+        // Without the shard in the name every shard shares one group again, which is the bug.
+        Assert.Contains("matrix.project", jobGroup.Groups["group"].Value, StringComparison.Ordinal);
+        Assert.Equal("false", jobGroup.Groups["cancel"].Value);
+    }
+
+    /// <summary>
     /// One cost model, in every file that states one: a mutant pays the filter its shard runs.
     /// </summary>
     /// <remarks>
