@@ -329,4 +329,47 @@ public sealed class PiiRedactorTests
         Assert.True(session.ContainsIdentifiers("my name is Marcus Webb"));
         Assert.False(session.ContainsIdentifiers("This is Windows 11 and it fails"));
     }
+
+    [Fact]
+    public void A_name_a_recogniser_proposes_keeps_the_placeholder_a_supplied_name_gets()
+    {
+        var session = new PiiRedactor().BeginSession(customerNames: ["Harrison"]);
+
+        var proposed = session.RedactNames("fitted by Harrison on Tuesday", ["Harrison"]);
+        var supplied = session.Redact("Harrison called again");
+
+        Assert.Contains("[NAME_1]", proposed.Text, StringComparison.Ordinal);
+        Assert.Contains("[NAME_1]", supplied.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Harrison", proposed.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_role_word_in_front_of_a_proposed_name_does_not_protect_it()
+    {
+        var redactor = new PiiRedactor();
+
+        var trimmed = redactor.BeginSession().RedactNames("checked by Engineer Mercer", ["Engineer Mercer"]);
+        var refused = redactor.BeginSession().RedactNames("Fault Code", ["Fault Code"]);
+
+        Assert.Contains("[NAME_1]", trimmed.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Mercer", trimmed.Text, StringComparison.Ordinal);
+
+        // Nothing is left once the role words are gone, so the candidate is refused whole rather
+        // than leaving "Code" behind as a name.
+        Assert.Equal("Fault Code", refused.Text);
+        Assert.Empty(refused.Counts);
+    }
+
+    [Fact]
+    public void A_recogniser_cannot_mask_a_placeholder_or_a_value_the_task_needs()
+    {
+        const string Text = "the [EMAIL_1] went to Vertex Widget about SN-4X1 on Windows";
+
+        var result = new PiiRedactor()
+            .BeginSession(protectedValues: ["SN-4X1", "Vertex Widget"])
+            .RedactNames(Text, ["[EMAIL_1]", "Vertex Widget", "SN-4X1", "Windows", ""]);
+
+        Assert.Equal(Text, result.Text);
+        Assert.Empty(result.Counts);
+    }
 }

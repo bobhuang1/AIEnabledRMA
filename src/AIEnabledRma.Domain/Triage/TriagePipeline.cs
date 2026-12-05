@@ -34,7 +34,8 @@ public sealed partial class TriagePipeline(
     IOptions<TriagePipelineOptions> pipelineOptions,
     IClock clock,
     ILogger<TriagePipeline> logger,
-    ITriageRefusalLog? refusalLog = null) : ITriageService
+    ITriageRefusalLog? refusalLog = null,
+    INameRecognizer? nameRecognizer = null) : ITriageService
 {
     /// <summary>
     /// The width the refusal column keeps. Long enough for the sentence a customer wrote, bounded so
@@ -67,7 +68,7 @@ public sealed partial class TriagePipeline(
         // 0. Redact before anything else reads the text. The retrieval query is built from the
         //    customer's own words, and it leaves this process for the RAG service, so the same
         //    rule applies to it as to the model call.
-        request = RedactRequest(request);
+        request = await RedactRequestAsync(request, cancellationToken);
 
         // 1. Retrieve, scoped to the devices in this session.
         var retrieval = await RetrieveAsync(request, cancellationToken);
@@ -212,7 +213,9 @@ public sealed partial class TriagePipeline(
     /// Replaces every customer identifier in the statement and the conversation, with placeholders
     /// that stay stable for the length of this conversation.
     /// </summary>
-    private TriageRequest RedactRequest(TriageRequest request)
+    private async Task<TriageRequest> RedactRequestAsync(
+        TriageRequest request,
+        CancellationToken cancellationToken)
     {
         var session = BeginSessionFor(request);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -234,6 +237,34 @@ public sealed partial class TriagePipeline(
             })
             .ToList();
 
+        // The model half of the name pass, and it runs here for the same reason the deterministic
+        // half does: before retrieval and before the triage call. It is handed the text this session
+        // has already redacted, so the one thing it can never see is what the pass exists to hide.
+        if (nameRecognizer is not null)
+        {
+            var names = await RecogniseNamesAsync(
+                [.. statement is null ? [] : new[] { statement }, .. turns.Select(t => t.Content)],
+                request.CorrelationId,
+                cancellationToken);
+
+            if (names.Count > 0)
+            {
+                if (statement is not null)
+                {
+                    var masked = session.RedactNames(statement, names);
+                    statement = masked.Text;
+                    Merge(counts, masked.Counts);
+                }
+
+                for (var i = 0; i < turns.Count; i++)
+                {
+                    var masked = session.RedactNames(turns[i].Content, names);
+                    Merge(counts, masked.Counts);
+                    turns[i] = turns[i] with { Content = masked.Text };
+                }
+            }
+        }
+
         if (counts.Count > 0)
         {
             // Counts by kind, never the values: a log line naming the email is the leak this
@@ -250,6 +281,42 @@ public sealed partial class TriagePipeline(
         }
 
         return request with { CustomerStatement = statement, Conversation = turns };
+    }
+
+    /// <summary>
+    /// Runs the recogniser. A pass that cannot answer is the measured status quo rather than an
+    /// outage: the deterministic recognisers already redacted the text, and refusing a triage
+    /// because the optional half of the redactor is down would trade a known gap in recall for a
+    /// fault that is not the customer's. The failure is logged, the count of names is not, because
+    /// a log line naming them is the leak.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RecogniseNamesAsync(
+        IReadOnlyList<string> texts,
+        string? correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (texts.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await nameRecognizer!.FindNamesAsync(texts, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "The name pass could not run; this request is redacted by the deterministic "
+                + "recognisers alone. Correlation {CorrelationId}.",
+                correlationId);
+            return [];
+        }
     }
 
     private IPiiRedactionSession BeginSessionFor(TriageRequest request) =>

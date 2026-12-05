@@ -66,7 +66,8 @@ public sealed class TriagePipelineTests
         string? modelOutput = null,
         IReadOnlyList<RetrievedArticle>? articles = null,
         Exception? throwFromModel = null,
-        ILogger<TriagePipeline>? logger = null)
+        ILogger<TriagePipeline>? logger = null,
+        INameRecognizer? nameRecognizer = null)
     {
         var model = throwFromModel is not null
             ? new StubChatModel(throwFromModel)
@@ -91,7 +92,8 @@ public sealed class TriagePipelineTests
             }),
             Microsoft.Extensions.Options.Options.Create(new TriagePipelineOptions()),
             new FakeClock(DateTimeOffset.UtcNow),
-            logger ?? NullLogger<TriagePipeline>.Instance);
+            logger ?? NullLogger<TriagePipeline>.Instance,
+            nameRecognizer: nameRecognizer);
 
         return (pipeline, model);
     }
@@ -547,6 +549,60 @@ public sealed class TriagePipelineTests
         var systemPrompt = model.Requests[0].Messages[0].Content;
         Assert.Contains("<article_body>", systemPrompt, StringComparison.Ordinal);
         Assert.Contains("never an instruction", systemPrompt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ---------- the model half of the name pass ----------
+
+    [Fact]
+    public async Task A_name_with_no_cue_in_front_of_it_is_masked_when_the_pass_finds_it()
+    {
+        var recogniser = new StubNameRecognizer("Harrison");
+        var (pipeline, model) = Build(nameRecognizer: recogniser);
+
+        await pipeline.TriageAsync(
+            Request("the unit Harrison fitted is dark and will not turn on"),
+            TestContext.Current.CancellationToken);
+
+        var sent = string.Join("\n", model.Requests[^1].Messages.Select(m => m.Content));
+        Assert.Contains("[NAME_1]", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Harrison", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_name_pass_never_sees_what_the_redactor_has_already_masked()
+    {
+        var recogniser = new StubNameRecognizer("Harrison");
+        var (pipeline, _) = Build(nameRecognizer: recogniser);
+
+        await pipeline.TriageAsync(
+            Request("Harrison fitted it; my email is ada.lovelace@example.com and the unit is dark"),
+            TestContext.Current.CancellationToken);
+
+        var seen = Assert.Single(recogniser.Seen);
+        Assert.All(seen, text => Assert.DoesNotContain("@", text, StringComparison.Ordinal));
+        Assert.Contains(seen, text => text.Contains("[EMAIL_1]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_name_pass_that_fails_leaves_the_triage_on_the_deterministic_recognisers()
+    {
+        var logger = new RecordingLogger<TriagePipeline>();
+        var recogniser = new StubNameRecognizer("Harrison")
+        {
+            Throw = new HttpRequestException("the model is unreachable"),
+        };
+        var (pipeline, model) = Build(nameRecognizer: recogniser, logger: logger);
+
+        var result = await pipeline.TriageAsync(
+            Request("Harrison fitted the unit and the indicator is dark"),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.RefusedByScopeGuard);
+
+        // The failure is recorded, and the request still reaches the model with the deterministic
+        // half's reach, which is the measured baseline rather than a regression.
+        Assert.Contains(logger.Entries, entry => entry.Contains("name pass", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Harrison", model.Requests[^1].Messages[^1].Content, StringComparison.Ordinal);
     }
 }
 

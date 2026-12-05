@@ -813,6 +813,10 @@ Ai:
   BaseUrl:                   # absolute URL, required + validated for openai-compatible
   ApiKey:                    # optional for local runtimes; never commit a real key
 
+Privacy:
+  NamePass:
+    Enabled: false           # the model half of the name pass; one extra completion per triage
+
 Payments:
   Fake:
     AllowInProduction: false # the accept-everything gateway exists for Development only
@@ -996,7 +1000,16 @@ the leak this exists to stop, and logs travel further than prompts.
 
 This is pattern-based, with no NER model: it catches the identifiers the system knows the shape
 of, which is the set that appears in fault statements. It is not a guarantee about free text
-nobody has seen yet, and the plan's local NER pass is still open.
+nobody has seen yet.
+
+A name with no cue in front of it is the gap that leaves: measured on 2026-12-06, **0 of 6** such
+cases were masked (a bare name, a two-word name, Cyrillic, Han, an honourific outside the list, a
+name beside a role word). `Privacy:NamePass:Enabled` adds the model half — the configured chat model
+reads the text *after* the patterns have run and proposes names, which the same session masks under
+the same placeholders — and the same six cases measured **6 of 6 masked** with
+`qwen2.5:1.5b-instruct` behind it. The switch is off by default: it spends one more completion per
+triage and needs a chat model installed, which the production pack does not have until a deployment
+pulls one.
 
 ## What the corpus is allowed to add
 

@@ -3285,3 +3285,42 @@ redactor (no model, no new code) and then deleted, so nothing in the suite asser
 - **Gate:** the harness ran as a filtered test (`1 failed`, its message being the table above); the file was
   removed afterwards, and `PlanDocumentTests|ToolDocumentationTests|GateScriptTests` passed with the plan row
   edited.
+
+## 2026-12-06 — The model half of the name pass exists, and it masks the 6 cases that had no cue
+
+`plan.md` §9 row 6 was the last item in the tree with a gap rather than an owner: the deterministic name pass
+had no recall beyond its cues, measured as 0 of 6. It has the other half now, behind a switch, and the same six
+cases are the measurement.
+
+- **What shipped.** `INameRecognizer` (`Domain`), `ModelNameRecognizer` (`Ai`) and
+  `IPiiRedactionSession.RedactNames` (`Privacy`), called from `TriagePipeline` between the deterministic pass and
+  retrieval: the recogniser is handed the text the session has *already* redacted, in one call for the statement
+  and every turn, and the session masks what it proposes under the same `NAME` placeholder a titled or supplied
+  name gets. `Privacy:NamePass:Enabled` (default off) is the switch, and it costs one more completion per triage.
+- **Red first.** With the pass disabled by a one-line probe, the three new pipeline tests failed — 3 failed, 32
+  passed — and with the probe reverted they pass: `PiiRedactorTests|TriagePipelineTests` **56 passed, 0 failed,
+  0 skipped**.
+- **The model.** `qwen2.5:1.5b-instruct` (986 MB), pulled into a throwaway Ollama container with its own volume;
+  it answered an OpenAI-compatible `/v1/chat/completions` probe, and the production pack's own Ollama container
+  and volume were not touched.
+- **First measured run through the seam: 5 of 6 masked.** The miss was not the model. Asked about
+  "the unit was checked by Engineer Mercer", it answered `{"names": ["Engineer Mercer"]}`, and the session
+  refused the candidate because its first word is a role word in the deny list — the same list that keeps
+  "Engineer" from becoming a person. `TrimLeadingRoleWords` now drops leading role words while a word remains,
+  so the surname masks and a candidate made only of role words ("Fault Code") is still refused whole; the rule
+  is pinned by `A_role_word_in_front_of_a_proposed_name_does_not_protect_it`.
+- **Second measured run: 6 of 6 masked** — a bare name after a verb (`Harrison`), a full name with no cue
+  (`Dana Whitfield`), Cyrillic (`Анна Петрова`), Han (`张伟`), an honourific outside the list (`Sgt Kowalski`),
+  and the role-word case (`Engineer Mercer`) — with the cue-present control (`Mr Harrison`) still masked by the
+  deterministic half alone. That is the 0 of 6 recorded yesterday, closed by a measurement rather than by a claim.
+- **A failing pass does not fail a triage.** It is logged without the names and the request proceeds on the
+  deterministic half, pinned by `A_name_pass_that_fails_leaves_the_triage_on_the_deterministic_recognisers`;
+  the same test shows the text reaching the model in that case, so the fallback is the measured baseline rather
+  than a silent second redactor.
+- **Still off by default, and that is a decision rather than an omission.** The pack's Ollama carries only
+  `nomic-embed-text`; a deployment that wants the pass pulls a chat model and accepts one more completion per
+  triage. `README.md`'s configuration tree and the "What the model is allowed to see" section say so, with both
+  measurements.
+- **Gate:** the focused run above, then `scripts/verify-all.sh suite` on this tree: exit 0, "all requested gates
+  passed", **`Total tests: 846`** — the 840 of the previous baseline plus the six tests this change adds — none
+  skipped and the no-tests guard clear. The probe file was deleted before the gate ran.

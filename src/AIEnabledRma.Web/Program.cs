@@ -41,6 +41,18 @@ builder.Services.AddScoped<ITriageRefusalLog, EfTriageRefusalLog>();
 // placeholders it hands the model cannot link two conversations by number.
 builder.Services.AddSingleton<IPiiRedactor, PiiRedactor>();
 
+// The model half of the name pass (P3): a chat model that proposes the names the deterministic
+// cues cannot see. Off unless switched on, because it spends one more completion per triage and
+// needs a chat model that is actually installed. It reads text the redactor has already been
+// through, and its candidates are masked by the same session that masks a titled or supplied name.
+if (string.Equals(
+    builder.Configuration["Privacy:NamePass:Enabled"],
+    "true",
+    StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddScoped<INameRecognizer, ModelNameRecognizer>();
+}
+
 // Warranty windows and return windows are date-sensitive, so every date in the flow is read
 // through IClock. Singleton, because it holds no state and must not vary between requests.
 builder.Services.AddSingleton<IClock, SystemClock>();

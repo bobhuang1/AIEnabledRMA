@@ -330,6 +330,26 @@ internal sealed class FakeRmaRepository : IRmaRepository
     }
 }
 
+/// <summary>A recogniser that proposes canned names, for the model half of the name pass.</summary>
+internal sealed class StubNameRecognizer(params string[] names) : INameRecognizer
+{
+    public List<IReadOnlyList<string>> Seen { get; } = [];
+
+    public Exception? Throw { get; init; }
+
+    public string ProviderName => "stub-name-pass";
+
+    public Task<IReadOnlyList<string>> FindNamesAsync(
+        IReadOnlyList<string> redactedTexts, CancellationToken cancellationToken = default)
+    {
+        Seen.Add(redactedTexts);
+
+        return Throw is not null
+            ? Task.FromException<IReadOnlyList<string>>(Throw)
+            : Task.FromResult<IReadOnlyList<string>>(names);
+    }
+}
+
 /// <summary>A stub model that returns a canned completion, for pipeline tests.</summary>
 internal sealed class StubChatModel : IChatModel
 {

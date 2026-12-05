@@ -461,12 +461,19 @@ bullets stay as requirements.
   masked, which `PiiRedactorTests` records as the price of the trim.
   The placeholder is keyed by the name, so a person keeps one index whether they arrive through a title, an
   introduction, or the caller's customer record.
-- **What a model would still add, and does not have one:** a name with no cue in front of it ("fitted by Harrison
-  on Tuesday"), a name in a script this pattern does not cover, a name that shares its spelling with a deny-listed
-  word or a real product, and recall on names a list of honourifics does not include. Each of those is a false
-  negative in the redactor, which is the direction the policy cares about; none is a false positive the deny-list
-  creates. No local NER model is configured, so the pass stays deterministic and its recall is exactly the cues
-  above.
+- **The model half ships behind a switch, and it was measured on 2026-12-06.** `Privacy:NamePass:Enabled`
+  registers `ModelNameRecognizer` (`src/AIEnabledRma.Ai`), which asks the configured chat model for the names in
+  text the session has *already* redacted and hands the candidates back to that session, so a model-found name
+  keeps the `NAME` placeholder a titled or supplied one gets. The session refuses a candidate that is a
+  placeholder, a protected serial or product, or a role word with nothing behind it, and it trims a role word in
+  front of a real name — "Engineer Mercer" became "Mercer" only after that trim, which is why the first run of
+  the measurement missed it. Through the pipeline seam, with `qwen2.5:1.5b-instruct` (986 MB) as the recogniser,
+  the six cue-less cases §9 row 6 lists measured **6 of 6 masked, against 0 of 6 without the pass**, and the
+  cue-present control was still masked by the deterministic half alone. A pass that fails does not fail the
+  triage: the failure is logged without the names and the request proceeds on the deterministic half, which is
+  the measured baseline rather than a regression. The switch is off by default, because it spends one more
+  completion per triage and needs a chat model that is actually installed — the production pack's Ollama carries
+  only the embedding model until a deployment pulls one.
 
 ### P4. Secure knowledge-base ingestion (M) — F2, F4
 
@@ -964,12 +971,13 @@ What remains is either a measurement or something only the owner can supply.
 | 3 | P7's real-provider eval | One eval run against a real model, appended to the measurement history in `eval/triage-golden.json` rather than editing the existing entry. Needs a provider and a key. | owner |
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
-| 6 | P3's model-backed name pass | A local chat model behind the redactor, measured on names with no cue in front of them. Optional: until then recall is exactly the deterministic cues, which was measured on 2026-12-06 — **6 of 6** cue-less cases (a bare name, a two-word name, Cyrillic, Han, an honourific outside the list, and a name beside a deny-listed word) went through unmasked, while a cue-present control was masked. The pack's Ollama carries only `nomic-embed-text`, an embedding model, so no chat model is installed and this item cannot close without choosing one. | us, optional |
+| 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
 
-**Order.** The mutation budget first: it is the only gate that cannot pass today and it is entirely in our hands.
-Then the two owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the
-real-provider eval, then payments. The name pass is last and optional — its absence is a measured false-negative
-rate, not a broken feature.
+**Order.** The mutation budget first: every shard now passes its budget, so what remains on that row is a
+dispatch on a pushed commit, which is an action on the remote rather than work in the tree. Then the two
+owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
+eval, then payments. The name pass is no longer a gap: it exists, masked 6 of 6 cue-less cases when measured, and
+stays off until a deployment pulls a chat model and accepts one more completion per triage.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval

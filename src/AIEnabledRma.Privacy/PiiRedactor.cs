@@ -242,19 +242,83 @@ public sealed partial class PiiRedactor : IPiiRedactor
 
             foreach (var name in _names)
             {
-                result = Substitute(
-                    result,
-                    new Regex(
-                        $@"(?<![A-Za-z0-9]){Regex.Escape(name)}(?![A-Za-z0-9])",
-                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                        MatchTimeout),
-                    "NAME",
-                    _ => name.ToLowerInvariant(),
-                    counts);
+                result = SubstituteName(result, name, counts);
             }
 
             return new PiiRedactionResult(result, counts);
         }
+
+        /// <summary>
+        /// Masks the names a recogniser proposed. The candidate is checked rather than trusted: a
+        /// model that answered with a placeholder, a protected serial or a vendor name would
+        /// otherwise turn something the model needs into a person who was never there, and a
+        /// candidate longer than a name is not one.
+        /// </summary>
+        public PiiRedactionResult RedactNames(string text, IEnumerable<string> names)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(text) || names is null)
+            {
+                return new PiiRedactionResult(text ?? string.Empty, counts);
+            }
+
+            var candidates = names
+                .Select(name => TrimLeadingRoleWords(Collapse(name ?? string.Empty)))
+                .Where(IsRecognisableName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                // Longest first, so a full name is one placeholder rather than a surname inside a
+                // name that a shorter candidate would have split.
+                .OrderByDescending(name => name.Length)
+                .ToList();
+
+            var result = text;
+            foreach (var name in candidates)
+            {
+                result = SubstituteName(result, name, counts);
+            }
+
+            return new PiiRedactionResult(result, counts);
+        }
+
+        /// <summary>
+        /// Drops the role word in front of a proposed name: a model shown "checked by Engineer
+        /// Mercer" answers "Engineer Mercer", and the deny-list that stops "Engineer" being a name
+        /// was rejecting the surname with it. Measured on 2026-12-06: that was the one cue-less case
+        /// of six the pass still missed. The last word is never dropped, so a candidate made only of
+        /// role words ("Fault Code") still reaches <see cref="IsRecognisableName"/> and is refused.
+        /// </summary>
+        private static string TrimLeadingRoleWords(string candidate)
+        {
+            var words = candidate.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var start = 0;
+
+            while (start < words.Length - 1 && NotAName.Contains(words[start]))
+            {
+                start++;
+            }
+
+            return string.Join(' ', words[start..]);
+        }
+
+        private bool IsRecognisableName(string candidate) =>
+            candidate.Length is >= 2 and <= 64
+            // A placeholder is the redactor's own output. Masking it would erase the kind the model
+            // was told about and leave a person's name in its place.
+            && candidate.IndexOfAny(['[', ']']) < 0
+            // A remainder of digits or punctuation is neither a name nor worth a placeholder.
+            && candidate.Any(char.IsLetter)
+            && LooksLikeAName(candidate);
+
+        private string SubstituteName(string text, string name, IDictionary<string, int> counts) =>
+            Substitute(
+                text,
+                new Regex(
+                    $@"(?<![A-Za-z0-9]){Regex.Escape(name)}(?![A-Za-z0-9])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                    MatchTimeout),
+                "NAME",
+                _ => name.ToLowerInvariant(),
+                counts);
 
         /// <summary>
         /// Replaces a titled or introduced name with a <c>NAME</c> placeholder, keyed by the name
