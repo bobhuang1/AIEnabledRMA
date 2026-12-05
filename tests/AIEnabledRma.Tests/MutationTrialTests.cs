@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace AIEnabledRma.Tests;
 
 /// <summary>
-/// The red-first mutant trial. Its rows are the evidence behind two "pinned" claims in the mutation
+/// The red-first mutant trial. Its rows are the evidence behind the "pinned" claims in the mutation
 /// journal, and its checks are what keep that evidence runnable rather than remembered.
 /// </summary>
 /// <remarks>
@@ -18,6 +18,7 @@ public sealed class MutationTrialTests
     [Theory]
     [InlineData("mutation/trials/policy-strings-and-statements.txt", 28)]
     [InlineData("mutation/trials/policy-boundaries-and-matching.txt", 16)]
+    [InlineData("mutation/trials/operations-service.txt", 69)]
     public void The_committed_lists_hold_the_rows_the_journal_records(string list, int rows)
     {
         var path = Path.Combine(RepositoryRoot(), list.Replace('/', Path.DirectorySeparatorChar));
@@ -46,11 +47,13 @@ public sealed class MutationTrialTests
     }
 
     [Theory]
-    [InlineData("mutation/trials/policy-strings-and-statements.txt")]
-    [InlineData("mutation/trials/policy-boundaries-and-matching.txt")]
-    public void Every_committed_row_still_resolves_against_the_evaluator(string list)
+    [InlineData("mutation/trials/policy-strings-and-statements.txt", "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
+    [InlineData("mutation/trials/policy-boundaries-and-matching.txt", "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
+    [InlineData("mutation/trials/operations-service.txt", "src/AIEnabledRma.Domain/Operations/Operations.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
+    public void Every_committed_row_still_resolves_against_its_file(string list, string file, string project)
     {
-        var (exit, output, error) = Bash("scripts/mutation-trial.sh", "--check", list);
+        var (exit, output, error) = Bash(
+            "scripts/mutation-trial.sh", "--check", "--file", file, "--project", project, list);
 
         Assert.Equal(0, exit);
         Assert.Contains("resolved", output, StringComparison.Ordinal);

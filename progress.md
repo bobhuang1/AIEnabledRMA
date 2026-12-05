@@ -2452,5 +2452,56 @@ that was about to change.
   to `true` failed `Capturing_without_an_inspection_note_is_refused`, `"Marked as received."` emptied
   failed the receive success fact, and `ignoreCase: false` flipped to `true` failed the mismatch-reason
   theory — each applied alone with `Operations.cs` restored byte-identical afterwards. The other 76 are
-  proved only by the mutation report, which has not run. Nothing pushed, and no second operations
-  measurement is queued.
+  proved only by the mutation report, which has not run. Nothing pushed, and no second operations measurement is queued.
+
+## 2026-12-05 — The operations detail arms are one expression with both arms reached, and the shard's survivors are measured
+
+The previous entry expected four of the operations shard's 79 survivors to be equivalent and to be
+recorded rather than pinned: the always-`ConflictDetail` arm of the return-conflict detail and the `" "`
+inside it, the always-`Truncate` arm of the money-transition detail, and the `resolution is null` arm of
+the review-item detail. Each was equivalent at its own site, and the proof is enumeration rather than
+assertion: `ResolveReviewItemAsync` can reach its catch only past the `IsNullOrWhiteSpace(resolution)`
+guard, `OnRequestAsync`'s catch runs only for the one caller that has no detail to pass because
+`moneyMoves: true` returns through `GuardedAsync` first, and `GuardedAsync`'s one caller is that same
+branch, whose note and reason are refused when blank. Plan §9 carries the four proofs. The restructure
+is still the fix, because those proofs rested on the callers that exist and the one expression does not.
+
+- **The change.** The three conflict details were the same expression written three times. They are one
+  now: `ConflictDetailWith(string? detail)`, called by the review catch, the return catch and the guarded
+  transition. Its null arm is reached through the public API by a receive that loses the race, and its
+  other arm by a capture that loses the lock; `Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal`
+  asserts the first and `A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited`
+  the second. No arm is left to a claim about a caller.
+- **The boundary nothing could separate.** `Truncate` was `value.Length <= max ? value : value[..max]`,
+  which produced two survivors: always take the value, and the `<` mutant. The second is equal at the
+  bound because a value exactly at the bound is its own slice, so no test can tell the two answers
+  apart. It is `value[..Math.Min(value.Length, max)]` now — no comparison, no mutant.
+- **What left the population.** Fourteen of the report's 79 survivors: six conditional, three equality
+  and three `" "` mutants from the three ternaries, and the two `Truncate` boundary mutants. By the same
+  arithmetic the shard's 141 tested mutants become 131 — twelve and two leave, four are created by the
+  single expression — and the next report decides that number rather than this note. None of the
+  fourteen is recorded as equivalent, because none of them exists.
+- **The rows.** `mutation/trials/operations-service.txt` holds all 69 survivors the restructure left:
+  the report's 65 that still exist plus the four the one expression creates, one mutant per line with
+  the one test that owns it, and a header that records the verdict so a reader does not have to infer
+  it. Nine are written from the region the report records rather than the region's
+  own line, because a row is one line — the `or` before `Closed` in the void guard, three statement
+  mutants on `LogWarning` calls (one line each now, like the `LogInformation` calls beside them), their
+  three message mutants, and the two block removals of a one-statement block, written as deleting that
+  statement, which is the same program. `MutationTrialTests` counts the list and `--check`s it against
+  `Operations.cs`, each list against its own file and project.
+- **Measured, one at a time.** `scripts/mutation-trial.sh mutation/trials/operations-service.txt
+  --file src/AIEnabledRma.Domain/Operations/Operations.cs --project
+  src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj --control OperatorServiceTests`: each mutant
+  applied alone, the Domain assembly rebuilt, the owning test run. **69 rows, 69 killed, 0 survived, 0
+  without a verdict**, and `OperatorServiceTests` green on the unmutated file. One row had first been
+  pointed at the wrong one of the two `UpdatedAtUtc` writes by the generator that produced the list; it
+  survived the test it had been given, was corrected to line 348, and the whole list was run again end
+  to end rather than patched in place. Eighteen rows named a test prefix that matched two methods rather
+  than the one test that owns the mutant; they name that test now and were re-measured under those exact
+  filters — **18 rows, 18 killed**, control green — because a narrower filter is a different claim from
+  the one the first pass measured.
+- **Gate:** build `-warnaserror` reported 0 warnings and 0 errors; the whole test project ran **829
+  passed, 0 failed, 0 skipped**; the trial above reported 69 killed with its control green. The operations budget still needs
+  two agreeing reports at one commit, which is the runner's hours, not this host's minutes, so
+  `domain-operations` stays ungated and unrecorded in `mutation/baseline.json`.
