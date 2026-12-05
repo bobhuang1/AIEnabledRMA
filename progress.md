@@ -3053,3 +3053,40 @@ whole retry budget before saying what it already knew.
   and confirm returns.
 - **Gate:** `dotnet build AIEnabledRma.slnx -warnaserror` succeeds, `WebWizardTests` 35/35 above, and a
   search finds no other suite reading `/health/ready`. No budget moved, nothing pushed.
+## 2026-12-05 — The wizard class leaves the policy filter, and the two mutants it owned are killed faster
+
+The wizard-free measurement of `47556217677` left exactly two mutants surviving that the committed
+budget does not allow: `RmaPolicyEvaluator.cs:170:19` (String `$""`) and `:170:9` (Statement `;`) — the
+`fired.Add($"warranty.tier:{tier.Name}")` on the covered-tier path. They survived every test in the
+shard except `WebWizardTests`, which killed them only by rendering the list of rule ids on a page.
+
+- **The fast suite reads that line now.** `RmaPolicyEvaluatorTests.An_uncovered_tier_routes_to_a_paid_repair`
+  already pinned the same rule id on the uncovered path; nothing read it on the covered one. The new
+  `A_covered_tier_records_the_plan_the_decision_was_judged_against` asserts the decision is eligible
+  *and* that `MatchedRuleIds` carries `warranty.tier:standard`.
+- **Red first, one mutant at a time.** `fired.Add(...)` replaced by `;`: **1 failed, 0 passed,
+  `Assert.Contains() Failure: Item not found in collection` (118 ms)**. The interpolated family emptied
+  to `$""`: the same failure **(388 ms)**. Restored, the source is byte-identical and the test passes
+  (102 ms).
+- **The filter no longer names the class, and the shard's numbers do not move.**
+  `mutation/stryker-domain-policy.json` runs `RmaPolicyEvaluatorTests|RmaWorkflowTests|McpPolicyToolTests|RequestConcurrencyTests`.
+  A measured run locally — `MUTATION_MEASURE=1 MUTATION_PROJECTS=domain-policy`, mutants 19:43:15 →
+  19:55:15Z, about 12 minutes for 95 — reports **95 mutants, 94 detected, 1 survivor, 0 never executed,
+  0 timed out, 46 uncounted**, and the survivor is `305:18` alone, which is exactly the list the budget
+  records. No budget change: the population and the survivors are the same, and only what kills them
+  moved.
+- **The attribution says the swap happened.** `killers` on that report: 94 lines, 0 unresolved ids,
+  **0 mentions of `WebWizardTests`**, and the two mutants at `170` now name
+  `A_covered_tier_records_the_plan_the_decision_was_judged_against`, which is named on **15** mutants
+  in all.
+- **What it is worth.** The same shard took **1 h 54 m 44 s** with the class in its filter
+  (`47484013637`) and **2 m 22 s** without it (`47556217677`); this run's 12 minutes is this machine,
+  not the runner. The wizard class no longer costs a policy measurement anything, and its own 35 tests
+  are 57 s cheaper since the readiness bound (`b78714c`).
+- **Stale prose left alone on purpose.** plan.md's mutation row still says the policy shard keeps
+  `WebWizardTests` "precisely because it is what kills its mutants", and prices a mutant at its filter.
+  Both are contradicted by the runs above — the class kills 37 of the 94 and all of those are also
+  killed by the four classes that remain, and a wizard-free mutant costs 1.5 s — but rewriting that row
+  is its own change, not part of this one.
+- **Gate:** `dotnet build` of the test project under `-warnaserror` succeeds and
+  `MutationGateTests|RmaPolicyEvaluatorTests` is **87 passed, 0 failed, 0 skipped (10 s)**. Nothing pushed.

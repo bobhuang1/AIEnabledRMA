@@ -44,6 +44,28 @@ public sealed class RmaPolicyEvaluatorTests
             decision.Explanation);
     }
 
+    /// <summary>
+    /// A covered plan is recorded by the name the policy was judged against, the way the uncovered
+    /// path below records its own tier.
+    /// </summary>
+    /// <remarks>
+    /// Both mutants of this one call survived the policy filter until 2026-12-05, and only
+    /// `WebWizardTests` killed them because a wizard page happens to render the list of rule ids:
+    /// replacing the whole statement with `;` and emptying the interpolated family to `$`"" were
+    /// unread here, since the test above pins the decision and not its audit trail. That made the
+    /// wizard class the sole killer of two mutants and the reason it could not leave the filter.
+    /// </remarks>
+    [Fact]
+    public void A_covered_tier_records_the_plan_the_decision_was_judged_against()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1), tier: "standard");
+
+        var decision = Build().Evaluate(new RmaPolicyRequest { Device = device, Today = Today });
+
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+        Assert.Contains("warranty.tier:standard", decision.MatchedRuleIds);
+    }
+
     [Fact]
     public void Out_of_warranty_device_routes_to_a_paid_repair()
     {
