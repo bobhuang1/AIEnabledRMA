@@ -551,8 +551,11 @@ public sealed class MutationGateTests
         // may take one from the wall clock.
         Assert.DoesNotContain("DateTimeOffset.UtcNow", text, StringComparison.Ordinal);
 
-        // One read of the wall clock, and it is the anchor the host is frozen at.
-        Assert.Equal(1, Regex.Matches(text, @"DateTime\.UtcNow").Count);
+        // One read of the wall clock, and it is the anchor the host is frozen at. `Assert.Single`
+        // rather than counting and comparing: the count form is xUnit2013, which `-warnaserror` - the
+        // build CI runs - turns into an error, and the local `dotnet test` that first ran this guard
+        // does not.
+        Assert.Single(Regex.Matches(text, @"DateTime\.UtcNow"));
         Assert.Contains(
             "SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow)",
             text,

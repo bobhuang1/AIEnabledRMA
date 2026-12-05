@@ -2942,3 +2942,21 @@ construction, and one is observable at the database, not at the answer.
   needs its own two-report measurement before the budget moves — not done here.
 - **Gate:** `MutationGateTests` and `WebhookEventLedgerTests` **48 passed, 0 failed, 0 skipped (21 s)**.
   Nothing pushed.
+
+## 2026-12-05 — The guard's first run in ci: a warning the local test run does not raise
+
+The ten commits on `main` went up (`f0fa18f..e93538b`) and `ci` ran the wizard guard for the first
+time — and failed on it, on a warning rather than an assertion.
+
+- **The failure.** `47545438714`'s `build-and-test` job failed at Build:
+  `tests/AIEnabledRma.Tests/MutationGateTests.cs(555,9): error xUnit2013: Do not use Assert.Equal() to
+  check for collection size` from `Assert.Equal(1, Regex.Matches(text, @"DateTime\.UtcNow").Count)`. CI
+  builds with `-warnaserror`; the local `dotnet test` runs this repository's guards under do not, so the
+  same line passed every time here.
+- **The fix.** `Assert.Single(Regex.Matches(text, @"DateTime\.UtcNow"))` — the same assertion, in the
+  form the analyser asks for, with a comment saying why the local run could not see it.
+- **Measured the way CI measures it.** `dotnet build AIEnabledRma.slnx -warnaserror` now reports
+  **Build succeeded** with no warnings, and `MutationGateTests` is **42 passed, 0 failed, 0 skipped
+  (10 s)**.
+- **Gate:** the build above plus the gate tests; nothing else in the tree changed. Pushed so `ci` reruns.
+
