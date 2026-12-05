@@ -317,6 +317,28 @@ while IFS='|' read -r project survived detected timedout no_coverage mutants exc
         printf 'FAIL  %s: mutants no test executed rose: %s > %s\n' "$project" "$no_coverage" "$budget_uncovored" >&2
         failures=1
     fi
+
+    # The identities, not the count. A shard that kills one survivor while a change creates another
+    # keeps the number and would keep this gate green, and a count alone says nothing about which two
+    # were equivalent and allowed; so the budget lists the mutants it allows and the run has to survive
+    # exactly those. The count beside the list is refused when it disagrees with it, because a count
+    # nobody can trace to mutants is the number this gate already could not check.
+    perl scripts/mutation-report.pl survivors "$TREE" "$project" | sort > "$WORK/survived-$project.txt"
+    perl scripts/mutation-report.pl budget-survivors "$BASELINE" "$project" | sort > "$WORK/budget-$project.txt"
+
+    listed=$(grep -c . "$WORK/budget-$project.txt" || true)
+
+    if [ "$listed" -ne "$budget_survived" ]; then
+        printf 'FAIL  %s: the budget records %s survivors and lists %s of them, so it cannot be checked\n' \
+            "$project" "$budget_survived" "$listed" >&2
+        failures=1
+    fi
+
+    if ! diff -u "$WORK/budget-$project.txt" "$WORK/survived-$project.txt" > "$WORK/survivors-$project.diff"; then
+        printf 'FAIL  %s: the surviving mutants are not the ones the budget records\n' "$project" >&2
+        grep -E '^[+-][^+-]' "$WORK/survivors-$project.diff" | sed 's/^/        /' >&2
+        failures=1
+    fi
 done < "$WORK/counts.txt"
 
 if [ "$MEASURE" = 1 ]; then

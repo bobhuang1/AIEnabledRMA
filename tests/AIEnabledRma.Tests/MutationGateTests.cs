@@ -801,6 +801,107 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The budget records which mutants survive, not only how many, so a change that kills one and
+    /// creates another is a budget failure rather than the same number twice.
+    /// </summary>
+    /// <remarks>
+    /// A count cannot tell those apart: 18 mutants with two survivors stays two survivors whether the
+    /// survivors are the two equivalent mutants the budget allows or two holes nobody has looked at.
+    /// Each entry therefore lists the surviving mutants by identity - path, line, column, mutator and
+    /// replacement - and the list is required to agree with the count beside it, so one cannot move
+    /// without the other.
+    /// </remarks>
+    [Fact]
+    public void The_budget_records_each_surviving_mutant_by_identity()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+
+        foreach (var project in baseline.GetProperty("projects").EnumerateObject())
+        {
+            var survivors = project.Value.GetProperty("survivors").GetInt32();
+            var listed = project.Value.GetProperty("survivingMutants").EnumerateArray()
+                .Select(mutant => mutant.GetString()!)
+                .ToList();
+
+            Assert.True(
+                survivors == listed.Count,
+                $"{project.Name} records {survivors} survivors and lists {listed.Count} of them");
+            Assert.Equal(listed.Count, listed.Distinct(StringComparer.Ordinal).Count());
+        }
+
+        var policy = baseline.GetProperty("projects").GetProperty("domain-policy")
+            .GetProperty("survivingMutants").EnumerateArray()
+            .Select(mutant => mutant.GetString()!)
+            .ToList();
+
+        Assert.Equal(
+            new[] { "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\"" },
+            policy.ToArray());
+
+        var webhooks = baseline.GetProperty("projects").GetProperty("domain-webhooks")
+            .GetProperty("survivingMutants").EnumerateArray()
+            .Select(mutant => mutant.GetString()!)
+            .ToList();
+
+        Assert.Equal(2, webhooks.Count);
+        Assert.All(
+            webhooks,
+            mutant => Assert.StartsWith("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:", mutant, StringComparison.Ordinal));
+        Assert.Equal("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;", webhooks[0]);
+        Assert.Equal("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:80:13:Statement mutation:;", webhooks[1]);
+
+        Assert.Empty(baseline.GetProperty("projects").GetProperty("domain-operations")
+            .GetProperty("survivingMutants").EnumerateArray());
+    }
+
+    /// <summary>
+    /// The reader prints a surviving mutant as one identity line, so two runs can be compared and a
+    /// budget can be checked without either of them reading a count.
+    /// </summary>
+    [Fact]
+    public void The_report_prints_a_surviving_mutant_by_its_identity()
+    {
+        var tree = TreeWith(("domain-webhooks", """
+            {"schemaVersion":"1","files":{"/src/src/A.cs":{"mutants":[
+              {"id":"1","mutatorName":"Statement mutation","replacement":";","status":"Survived",
+               "location":{"start":{"line":50,"column":17},"end":{"line":50,"column":18}}},
+              {"id":"2","mutatorName":"String","replacement":"\"x\"","status":"Killed",
+               "location":{"start":{"line":7,"column":3},"end":{"line":8,"column":4}}}
+            ]}}}
+            """));
+
+        var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "survivors", tree, "domain-webhooks");
+
+        Assert.True(exit == 0, error);
+        Assert.Equal("src/A.cs:50:17:Statement mutation:;\n", output.Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The gate compares the surviving mutants themselves, so killing one and creating another fails
+    /// even though the count did not move.
+    /// </summary>
+    [Fact]
+    public void The_gate_compares_surviving_mutants_by_identity_not_by_count()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        Assert.Contains("mutation-report.pl survivors \"$TREE\"", script, StringComparison.Ordinal);
+        Assert.Contains("mutation-report.pl budget-survivors \"$BASELINE\"", script, StringComparison.Ordinal);
+
+        // The two lists are diffed, and the difference is what fails the shard.
+        var listed = script.IndexOf("budget-survivors \"$BASELINE\"", StringComparison.Ordinal);
+        var diff = script.IndexOf("diff -u", StringComparison.Ordinal);
+        var failed = script.IndexOf("the surviving mutants are not the ones the budget records", StringComparison.Ordinal);
+
+        Assert.True(listed > 0, "the gate never reads the mutants the budget lists");
+        Assert.True(diff > listed, "the gate does not diff the two lists");
+        Assert.True(failed > diff, "a difference between the lists does not fail the shard");
+
+        // And a count that disagrees with the list beside it is refused here, not left for a review.
+        Assert.Contains("lists %s", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The webhooks shard's budget is two survivors on purpose: both are equivalent mutants, not holes
     /// a test could close. Pinned here so a third survivor is a budget failure rather than a sentence
     /// someone has to remember, and so the two keep their reason beside them in the README.
@@ -1032,7 +1133,9 @@ public sealed class MutationGateTests
         // Four: the job's name, its concurrency group, and the run and skip conditions.
         Assert.Equal(4, Regex.Matches(workflow, Regex.Escape(membership)).Count);
 
-        var conditions = Regex.Matches(workflow, @"(?m)^        if: \$\{\{ (?<condition>.+) \}\}$")
+        // `\r?` before the end-of-line anchor: a checkout on a machine with core.autocrlf writes CRLF,
+        // and `$` in .NET matches before the `\n` but after the `\r`, so the line would not match at all.
+        var conditions = Regex.Matches(workflow, @"(?m)^        if: \$\{\{ (?<condition>.+?) \}\}\r?$")
             .Select(match => match.Groups["condition"].Value)
             .ToList();
 
@@ -1042,6 +1145,23 @@ public sealed class MutationGateTests
         // The announcement is the negation of the run rather than a second decision: a shard that ran
         // and a shard announced as skipped have to be the same question asked twice.
         Assert.Contains(conditions, condition => condition == "github.event.inputs.projects && !" + membership);
+    }
+
+    /// <summary>
+    /// Reports under a tree of their own, one per project, as a run's copies are laid out.
+    /// </summary>
+    private static string TreeWith(params (string Project, string Report)[] reports)
+    {
+        var tree = Path.Combine(Path.GetTempPath(), $"mutation-report-{Guid.NewGuid():N}");
+
+        foreach (var (project, report) in reports)
+        {
+            var directory = Path.Combine(tree, "mutation-reports", project);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "mutation-report.json"), report);
+        }
+
+        return tree;
     }
 
     /// <summary>

@@ -9,9 +9,20 @@
 # to exercise this, and the SDK image the suite runs in carries perl and no python.
 #
 # Usage:
-#   mutation-report.pl count <tree> <project>...          # one row per project, then TOTAL
-#   mutation-report.pl field <baseline.json> <name>       # a top-level field, or nothing
-#   mutation-report.pl entry <baseline.json> <project>    # "yes mutants survivors noCoverage" | "no"
+#   mutation-report.pl count <tree> <project>...              # one row per project, then TOTAL
+#   mutation-report.pl survivors <tree> <project>             # the surviving mutants, one key per line
+#   mutation-report.pl budget-survivors <baseline.json> <project>
+#   mutation-report.pl field <baseline.json> <name>           # a top-level field, or nothing
+#   mutation-report.pl entry <baseline.json> <project>        # "yes mutants survivors noCoverage" | "no"
+#
+# A survivor key is
+#
+#   path:line:column:mutator:replacement
+#
+# with the leading /src/ the reports carry stripped. The line and mutator keep it readable in a diff;
+# the replacement is what tells two mutants of one span apart, since a String mutator creates one
+# mutant per replacement and they share a position. Comparing counts cannot tell a shard that killed
+# one survivor and created another from a shard that changed nothing.
 #
 # The row a count prints is
 #
@@ -55,6 +66,8 @@ my %KIND = (
 sub usage {
     die "usage:\n"
         . "  mutation-report.pl count <tree> <project>...\n"
+        . "  mutation-report.pl survivors <tree> <project>\n"
+        . "  mutation-report.pl budget-survivors <baseline.json> <project>\n"
         . "  mutation-report.pl field <baseline.json> <name>\n"
         . "  mutation-report.pl entry <baseline.json> <project>\n";
 }
@@ -138,6 +151,54 @@ sub count {
     printf "TOTAL|0|0|0|0|%d|0\n", $total;
 }
 
+sub keys_of {
+    my ($report, $status) = @_;
+
+    my @keys;
+
+    for my $file (sort keys %{ $report->{files} // {} }) {
+        for my $mutant (@{ $report->{files}{$file}{mutants} // [] }) {
+            next unless ($mutant->{status} // '') eq $status;
+
+            my $start = ($mutant->{location} // {})->{start} // {};
+            my $replacement = $mutant->{replacement} // '';
+            $replacement =~ s/\r?\n/\\n/g;
+
+            my $path = $file;
+            $path =~ s{^/src/}{};
+            $path =~ s{^/}{};
+
+            push @keys, join ':',
+                $path, $start->{line} // 0, $start->{column} // 0, $mutant->{mutatorName} // '', $replacement;
+        }
+    }
+
+    return sort @keys;
+}
+
+sub survivors {
+    my ($tree, $project) = @_;
+
+    defined $project or usage();
+
+    my @reports = reports("$tree/mutation-reports/$project");
+
+    @reports
+        or die "no JSON report for $project under mutation-reports/$project\n";
+
+    print "$_\n" for keys_of(decode_file($reports[-1]), 'Survived');
+}
+
+sub budget_survivors {
+    my ($path, $project) = @_;
+
+    defined $project or usage();
+
+    my $entry = (decode_file($path)->{projects} // {})->{$project} // {};
+
+    print "$_\n" for sort @{ $entry->{survivingMutants} // [] };
+}
+
 sub field {
     my ($path, $name) = @_;
 
@@ -167,6 +228,12 @@ my $mode = shift @ARGV;
 
 if (defined $mode && $mode eq 'count') {
     count(@ARGV);
+}
+elsif (defined $mode && $mode eq 'survivors') {
+    survivors(@ARGV);
+}
+elsif (defined $mode && $mode eq 'budget-survivors') {
+    budget_survivors(@ARGV);
 }
 elsif (defined $mode && $mode eq 'field') {
     field(@ARGV);

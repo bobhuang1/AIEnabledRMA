@@ -2869,3 +2869,40 @@ near miss passes all three.
 - **Gate:** the guard failed on both shapes above and passes on the committed workflow (92 ms);
   `MutationGateTests` was green at **39 passed, 0 failed, 0 skipped** before this assertion was
   tightened. Nothing pushed.
+
+## 2026-12-05 — The gate compares surviving mutants by identity, not by count
+
+A budget that records only how many mutants survive cannot tell a shard that killed one survivor and
+created another from a shard that changed nothing, and the two equivalent mutants the webhooks shard
+allows had no identity on record at all — only the number 2 and a sentence in the README.
+
+- **The budget now lists the mutants.** Every entry in `mutation/baseline.json` carries
+  `survivingMutants`, a list of keys of the form `path:line:column:mutator:replacement`, with the
+  reports' leading `/src/` stripped. The five shards with no survivors carry an empty list;
+  `domain-policy` lists `src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String
+  mutation:"Stryker was here!"` and `domain-webhooks` lists its two `EfWebhookEventLedger.cs`
+  statement mutants at 50:17 and 80:13, taken from the 2026-12-04 nightly's report.
+- **The reader prints them.** `scripts/mutation-report.pl` gains `survivors <tree> <project>` and
+  `budget-survivors <baseline.json> <project>`, both one key per line and sorted, so a run and a
+  budget are compared as lists rather than as totals.
+- **The gate compares the lists.** `scripts/mutation.sh` diffs the run's survivors against the
+  budget's on every gated project, prints the added and removed keys, and fails the shard on any
+  difference; it also fails when the budget's `survivors` count disagrees with the number of keys
+  beside it, so the count cannot drift away from the identities it describes.
+- **Red first.** The three new tests in `MutationGateTests` failed before the change:
+  `The_gate_compares_surviving_mutants_by_identity_not_by_count` on `Assert.Contains() Failure:
+  Sub-string not found`, `The_budget_records_each_surviving_mutant_by_identity` on
+  `KeyNotFoundException` for `survivingMutants`, and
+  `The_report_prints_a_surviving_mutant_by_its_identity` on the missing `survivors` mode.
+- **The compare block, run three ways.** Against the committed budget the block reports
+  `failures=0`; with one survivor swapped for another at the same count it reports `failures=1` and
+  prints `-EfWebhookEventLedger.cs:99:13…` / `+EfWebhookEventLedger.cs:80:13…`; with two recorded and
+  one listed it reports `failures=1` and says the budget cannot be checked. A count-only gate passes
+  all three of the first two identically.
+- **A CRLF defect in an older test, found on the way.** After `git checkout` rewrote
+  `mutation.yml` with CRLF, `A_job_is_named_after_its_shard_and_an_unselected_job_says_what_it_skipped`
+  found `0 conditioned steps`: .NET's `$` matches after `\r`, so `\}\}$` never matched a CRLF line.
+  The pattern is now `\}\}\r?$`, and the count is unchanged.
+- **Gate:** `MutationGateTests` **42 passed, 0 failed, 0 skipped (13 s)**; `perl -c
+  scripts/mutation-report.pl` is clean; the measured keys from the webhooks and policy reports equal
+  the ones committed. Nothing pushed.

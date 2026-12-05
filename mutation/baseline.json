@@ -6,37 +6,48 @@
       "measured": "2026-12-02",
       "mutants": 178,
       "survivors": 0,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": []
     },
     "domain-retention": {
       "measured": "2026-12-03",
       "mutants": 23,
       "survivors": 0,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": []
     },
     "domain-payment": {
       "measured": "2026-12-03",
       "mutants": 35,
       "survivors": 0,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": []
     },
     "domain-webhooks": {
       "measured": "2026-12-04",
       "mutants": 18,
       "survivors": 2,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": [
+        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;",
+        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:80:13:Statement mutation:;"
+      ]
     },
     "domain-operations": {
       "measured": "2026-12-05",
       "mutants": 130,
       "survivors": 0,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": []
     },
     "domain-policy": {
       "measured": "2026-12-05",
       "mutants": 95,
       "survivors": 1,
-      "noCoverage": 0
+      "noCoverage": 0,
+      "survivingMutants": [
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\""
+      ]
     }
   }
 }
