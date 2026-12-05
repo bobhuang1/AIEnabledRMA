@@ -75,22 +75,27 @@ public sealed class WebWizardTests : IAsyncLifetime
     /// </summary>
     private static readonly DateOnly SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow);
 
-    private readonly LiveDatabase _database = new("rma_web_test");
+    // One database per test, copied from a template this process migrates and seeds once: the copy is
+    // about 100 ms where `MigrateAsync` was 638 ms, and the isolation the per-test database exists for
+    // is unchanged, because every test still starts from its own copy of the same rows.
+    private readonly LiveDatabase _database = new("rma_web_test", MigrateAndSeedTemplate);
     private WebApplicationFactory<global::WebAppAnchor>? _factory;
 
     public async ValueTask InitializeAsync()
     {
         await _database.InitializeAsync();
 
-        // Migrate and seed before the host starts, exactly as the deployment runbook does, so
-        // the test exercises the same starting state an operator would produce.
-        await using (var db = CreateContext())
-        {
-            await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
-            await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, SeedAnchor);
-        }
-
         _factory = new WizardFactory(_database.ConnectionString, SeedAnchor);
+    }
+
+    /// <summary>
+    /// Migrates and seeds the template the tests' databases are copied from — the state a deployment
+    /// runbook produces, so every test starts where an operator would leave the system.
+    /// </summary>
+    private static async Task MigrateAndSeedTemplate(RmaDbContext db)
+    {
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, SeedAnchor);
     }
 
     public async ValueTask DisposeAsync()

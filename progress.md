@@ -3119,3 +3119,28 @@ been made. Each now says what was measured instead.
   `MutationGateTests|GateScriptTests|PlanDocumentTests|ToolDocumentationTests` is **63 passed, 0 failed,
   0 skipped (17 s)** — the document tests read plan.md's structure and the script tests read
   `mutation.sh`, so neither is a prose check and both ran. Nothing pushed.
+## 2026-12-05 — The wizard tests copy a migrated template instead of migrating 35 times
+
+`WebWizardTests` is `IAsyncLifetime`, so each of its 35 tests created a database, ran `MigrateAsync` and
+seeded it before its body: measured, 834 ms a test — 638 ms of it the migration.
+
+- **`LiveDatabase` takes an optional prepare delegate.** With one, the first test of the process builds
+  `<prefix>_template` (drop if left over, create, migrate, seed) and every test's database is
+  `CREATE DATABASE ... TEMPLATE`, about 100 ms instead of 834. Without one the class behaves exactly as
+  before, which is what the other live suites still use.
+- **The isolation is unchanged, which is the point.** `LiveDatabase`'s remark that a database per test
+  is deliberate still holds: each test gets its own copy of the same seeded rows, so a leftover return
+  from one test cannot decide another — only the *preparation* is shared.
+- **The template connection is unpooled.** A session left open on a template fails the copy, and a
+  pooled one outlives the context that opened it, so the build uses `Pooling = false` and disposes its
+  context before the first copy.
+- **Measured against measured.** `WebWizardTests` is **35 passed, 0 failed, 0 skipped (59 s)** against
+  **73 s** with the per-test migration, a saving of **14 s** on the prediction of 22 — the copy is not
+  free, and the first test also pays the template's own migration and seed.
+- **The default path still works.** `PaymentAuditTests|RetentionPruneTests`, which pass no template,
+  are **13 passed (15 s)**. After the run the server holds `rma_web_test_template` and no per-test
+  database: the per-test copies are still dropped, and the one leftover is named for its suite.
+- **What the class has cost today.** 2 m 10 s at the start of the day, 1 m 13 s after the readiness
+  bound (`b78714c`), 59 s now — 2.2× in total, and none of it changed an assertion.
+- **Gate:** the test project builds under `-warnaserror`; the two runs above are the whole check, and
+  the mutation shards are unaffected because no test class in a shard filter uses the template.

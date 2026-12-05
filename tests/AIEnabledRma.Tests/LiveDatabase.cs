@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AIEnabledRma.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -21,8 +22,16 @@ namespace AIEnabledRma.Tests;
 /// persistence, and sharing one would let a leftover row from one test decide another. The
 /// prefix makes a leaked database identifiable and safe to delete by hand.
 /// </remarks>
-internal sealed class LiveDatabase(string namePrefix) : IAsyncDisposable
+internal sealed class LiveDatabase(string namePrefix, Func<RmaDbContext, Task>? template = null) : IAsyncDisposable
 {
+    /// <summary>
+    /// The template each prefix has had prepared, once per process. A suite that hands a
+    /// <c>prepare</c> delegate pays the migration and the seed once and gets a database per test by
+    /// copying the template at the file level, which keeps the isolation the comment on this class
+    /// describes while removing the part that cost a second per test.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Templates = new();
+
     private const string ConnectionStringVariable = "RMA_TEST_CONNECTION";
 
     private const string DefaultAdminConnectionString =
@@ -68,14 +77,71 @@ internal sealed class LiveDatabase(string namePrefix) : IAsyncDisposable
             Database = _name,
         }.ConnectionString;
 
+        if (template is null)
+        {
+            await CreateAsync(_name, source: null);
+            return;
+        }
+
+        var seeded = await Templates
+            .GetOrAdd(namePrefix, _ => new Lazy<Task<string>>(() => BuildTemplateAsync(namePrefix, template)))
+            .Value;
+
+        await CreateAsync(_name, seeded);
+    }
+
+    /// <summary>
+    /// One database, optionally as a copy of another. <c>CREATE DATABASE ... TEMPLATE</c> copies at the
+    /// file level, which on this schema is about 100 ms against the 638 ms <c>MigrateAsync</c> spends
+    /// applying the migrations to an empty one.
+    /// </summary>
+    private async Task CreateAsync(string name, string? source)
+    {
         await using var create = new NpgsqlConnection(_adminConnectionString);
         await create.OpenAsync();
 
-        // CREATE DATABASE cannot run inside a transaction and cannot be parameterised. The name is
-        // generated from a GUID above, so there is nothing to inject.
+        // CREATE DATABASE cannot run inside a transaction and cannot be parameterised. Both names are
+        // generated here or from the suite's own prefix, so there is nothing to inject.
         await using var command = create.CreateCommand();
-        command.CommandText = $"CREATE DATABASE \"{_name}\"";
+        command.CommandText = source is null
+            ? $"CREATE DATABASE \"{name}\""
+            : $"CREATE DATABASE \"{name}\" TEMPLATE \"{source}\"";
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Migrates and seeds <paramref name="prefix"/>'s template once, and returns its name. The
+    /// template is left behind rather than dropped: a run that is interrupted before its last test
+    /// has no better moment to remove it, and the prefix makes a leaked one identifiable.
+    /// </summary>
+    private async Task<string> BuildTemplateAsync(string prefix, Func<RmaDbContext, Task> prepare)
+    {
+        var name = $"{prefix}_template";
+        var connectionString = new NpgsqlConnectionStringBuilder(_adminConnectionString)
+        {
+            Database = name,
+            // A session left open on the template fails the copy, and a pooled one outlives the
+            // context that opened it.
+            Pooling = false,
+        }.ConnectionString;
+
+        await using (var drop = new NpgsqlConnection(_adminConnectionString))
+        {
+            await drop.OpenAsync();
+
+            await using var command = drop.CreateCommand();
+            command.CommandText = $"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await CreateAsync(name, source: null);
+
+        await using (var db = ContextOn(connectionString))
+        {
+            await prepare(db);
+        }
+
+        return name;
     }
 
     /// <summary>
@@ -85,10 +151,13 @@ internal sealed class LiveDatabase(string namePrefix) : IAsyncDisposable
     /// A context on this database, optionally watching the commands it sends: a test that claims
     /// something was *not* looked up has to see the SQL, because the answer is the absence of it.
     /// </summary>
-    public RmaDbContext CreateContext(params IInterceptor[] interceptors)
+    public RmaDbContext CreateContext(params IInterceptor[] interceptors) =>
+        ContextOn(ConnectionString, interceptors);
+
+    private static RmaDbContext ContextOn(string connectionString, params IInterceptor[] interceptors)
     {
         var options = new DbContextOptionsBuilder<RmaDbContext>()
-            .UseNpgsql(ConnectionString, npgsql => npgsql.MigrationsAssembly(
+            .UseNpgsql(connectionString, npgsql => npgsql.MigrationsAssembly(
                 typeof(RmaDbContext).Assembly.FullName))
             .UseSnakeCaseNamingConvention()
             .AddInterceptors(interceptors)
