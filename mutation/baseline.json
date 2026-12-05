@@ -26,11 +26,10 @@
     "domain-webhooks": {
       "measured": "2026-12-04",
       "mutants": 18,
-      "survivors": 2,
+      "survivors": 1,
       "noCoverage": 0,
       "survivingMutants": [
-        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;",
-        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:80:13:Statement mutation:;"
+        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;"
       ]
     },
     "domain-operations": {

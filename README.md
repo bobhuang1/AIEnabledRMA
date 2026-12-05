@@ -554,12 +554,15 @@ at a time — two argument guards, the deduplication filter, the unanswered line
 explanation sentence and the operator's warning — and only then measured.
 
 `domain-webhooks` is measured on 2026-12-04 with the same two runs: **18 mutants tested — 15 killed and
-one detected by timing out, 2 surviving and none that no test executed**. Its one real survivor, the
+one detected by timing out, 2 surviving at that measurement**. Its one real survivor, the
 `ArgumentNullException.ThrowIfNull(delivery)` guard, was pinned red first: applied alone it failed exactly
-the test added for it, 1 failed and 0 passed. The two survivors that remain are equivalent mutants rather
-than holes — the explicit `RollbackAsync`, which `await using` does on dispose anyway, and the blank-number `return`
-in `LinkAsync`, where the query matches nothing and the next guard returns. The budget therefore
-records two survivors instead of pretending to none, and a third survivor would take it over budget.
+the test added for it, 1 failed and 0 passed. Of the two that remained, the blank-number `return` in
+`LinkAsync` is now killed rather than budgeted: `A_blank_number_is_answered_without_a_lookup` watches the
+SQL and fails if a blank number reaches the database, and on the mutant it failed red first
+(`Assert.DoesNotContain() Failure: Filter matched in collection`, 1 failed and 0 passed). The other is
+the explicit `RollbackAsync`, which `await using` does on dispose anyway: the ledger's answer, the row it
+files and the rollback the server sees are the same with or without the call, so no test can observe it.
+The budget records one survivor instead of two, and a second would take it over budget.
 
 `domain-operations` is measured on 2026-12-05 from two dispatches at `f0fa18f` — `47487315990` and
 `47488874821` — whose reports agree mutant for mutant: 175 entries, **130 killed, none surviving and

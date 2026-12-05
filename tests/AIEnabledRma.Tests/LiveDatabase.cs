@@ -1,5 +1,6 @@
 using AIEnabledRma.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Xunit;
 
@@ -80,12 +81,17 @@ internal sealed class LiveDatabase(string namePrefix) : IAsyncDisposable
     /// <summary>
     /// A context against the throwaway database, configured the way the host configures its own.
     /// </summary>
-    public RmaDbContext CreateContext()
+    /// <summary>
+    /// A context on this database, optionally watching the commands it sends: a test that claims
+    /// something was *not* looked up has to see the SQL, because the answer is the absence of it.
+    /// </summary>
+    public RmaDbContext CreateContext(params IInterceptor[] interceptors)
     {
         var options = new DbContextOptionsBuilder<RmaDbContext>()
             .UseNpgsql(ConnectionString, npgsql => npgsql.MigrationsAssembly(
                 typeof(RmaDbContext).Assembly.FullName))
             .UseSnakeCaseNamingConvention()
+            .AddInterceptors(interceptors)
             .Options;
 
         return new RmaDbContext(options);

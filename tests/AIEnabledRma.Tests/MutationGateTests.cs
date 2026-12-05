@@ -843,12 +843,9 @@ public sealed class MutationGateTests
             .Select(mutant => mutant.GetString()!)
             .ToList();
 
-        Assert.Equal(2, webhooks.Count);
-        Assert.All(
-            webhooks,
-            mutant => Assert.StartsWith("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:", mutant, StringComparison.Ordinal));
-        Assert.Equal("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;", webhooks[0]);
-        Assert.Equal("src/AIEnabledRma.Data/EfWebhookEventLedger.cs:80:13:Statement mutation:;", webhooks[1]);
+        Assert.Equal(
+            new[] { "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;" },
+            webhooks.ToArray());
 
         Assert.Empty(baseline.GetProperty("projects").GetProperty("domain-operations")
             .GetProperty("survivingMutants").EnumerateArray());
@@ -902,17 +899,21 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
-    /// The webhooks shard's budget is two survivors on purpose: both are equivalent mutants, not holes
-    /// a test could close. Pinned here so a third survivor is a budget failure rather than a sentence
-    /// someone has to remember, and so the two keep their reason beside them in the README.
+    /// The webhooks shard's budget is one survivor, and it is the one no test can observe: the
+    /// blank-number `return` was pinned by watching the SQL and is killed, while the explicit
+    /// `RollbackAsync` leaves the same answer, row and rollback behind.
     /// </summary>
+    /// <remarks>
+    /// Pinned here so a second survivor is a budget failure rather than a sentence someone has to
+    /// remember, and so the survivor keeps its reason beside it in the README.
+    /// </remarks>
     [Fact]
-    public void The_webhooks_budget_records_the_two_equivalent_mutants_it_cannot_kill()
+    public void The_webhooks_budget_records_the_one_equivalent_mutant_it_cannot_kill()
     {
         var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
         var entry = baseline.GetProperty("projects").GetProperty("domain-webhooks");
 
-        Assert.Equal(2, entry.GetProperty("survivors").GetInt32());
+        Assert.Equal(1, entry.GetProperty("survivors").GetInt32());
         Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
 
         var readme = RepositoryText("README.md");
@@ -921,7 +922,10 @@ public sealed class MutationGateTests
             "`RollbackAsync`, which `await using` does on dispose anyway",
             readme,
             StringComparison.Ordinal);
-        Assert.Contains("the blank-number `return`", readme, StringComparison.Ordinal);
+
+        // The blank-number one is killed by a test that watches the SQL, and the README has to say so
+        // rather than keep listing it as an allowance.
+        Assert.Contains("A_blank_number_is_answered_without_a_lookup", readme, StringComparison.Ordinal);
     }
 
     /// <summary>

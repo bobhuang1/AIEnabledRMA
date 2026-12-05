@@ -1,8 +1,10 @@
+using System.Data.Common;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace AIEnabledRma.Tests;
 
@@ -95,6 +97,91 @@ public sealed class WebhookEventLedgerTests
             var ct = TestContext.Current.CancellationToken;
             Assert.Equal(2, await check.WebhookEvents.CountAsync(ct));
             Assert.Equal(2, await check.ReviewItems.CountAsync(ct));
+        }
+    }
+
+    /// <summary>
+    /// A blank number is answered without a lookup, and the absence of the query is the observation:
+    /// the answer and the row filed are the same either way, so only the round trip distinguishes the
+    /// guard from carrying on to a key that cannot match.
+    /// </summary>
+    [Fact]
+    public async Task A_blank_number_is_answered_without_a_lookup()
+    {
+        await using var database = new LiveDatabase("rma_webhook_blank");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        var at = DateTimeOffset.UtcNow;
+        var watcher = new CommandWatcher();
+
+        await using (var db = database.CreateContext(watcher))
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent
+                {
+                    EventId = "evt_blank",
+                    Type = "payment_intent.payment_failed",
+                    ReceivedAtUtc = at,
+                },
+                Effect(Guid.NewGuid(), at, rmaNumber: "   "),
+                ct));
+        }
+
+        Assert.DoesNotContain(
+            watcher.Commands,
+            sql => sql.Contains("rma_requests", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Records the text of every command the context sends, so a test can assert none did.</summary>
+    private sealed class CommandWatcher : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
 

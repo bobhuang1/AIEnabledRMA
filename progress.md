@@ -2906,3 +2906,39 @@ allows had no identity on record at all — only the number 2 and a sentence in 
 - **Gate:** `MutationGateTests` **42 passed, 0 failed, 0 skipped (13 s)**; `perl -c
   scripts/mutation-report.pl` is clean; the measured keys from the webhooks and policy reports equal
   the ones committed. Nothing pushed.
+
+## 2026-12-05 — One of the three "equivalent" mutants is observable; it is killed
+
+The question was what a caller can see of each budgeted survivor. Two of the three are unobservable by
+construction, and one is observable at the database, not at the answer.
+
+- **`RmaPolicyEvaluator.cs:305:18` (policy, `ruleId = string.Empty` on the false path).** There is one
+  call site — `Evaluate`, line 76 — and it reads `fraudRuleId` only inside the true branch
+  (`fired.Add(fraudRuleId)`). On the false path nothing reads the parameter, so no test can observe the
+  value; it stays an equivalent mutant and the shard's budget stays at one.
+- **`EfWebhookEventLedger.cs:50:17` (explicit `await transaction.RollbackAsync`).** The ledger's answer
+  (`false`), the row it files (none) and the rollback the server sees are the same without the call:
+  `await using` disposes the transaction, and Npgsql sends `ROLLBACK` for an uncommitted one. Unobservable,
+  and it stays in the budget.
+- **`EfWebhookEventLedger.cs:80:13` (the blank-number `return` in `LinkAsync`).** The answer and the row
+  are also the same, but the SQL is not: with the guard no query reaches `rma_requests`, and without it
+  one does, for a key that cannot match. That is observable, so it is killed rather than allowed.
+
+- **The test.** `WebhookEventLedgerTests.A_blank_number_is_answered_without_a_lookup` runs a delivery
+  whose `RmaNumber` is whitespace and asserts that no command mentioning `rma_requests` was sent. It
+  needed a way to see the commands, so `LiveDatabase.CreateContext` now takes
+  `params IInterceptor[]` and the test passes a `DbCommandInterceptor` that records each command's text.
+- **Red first.** On the mutant (`return;` replaced by `;`) the test failed with
+  `Assert.DoesNotContain() Failure: Filter matched in collection`, **1 failed, 0 passed, 4 s**; with the
+  source restored it passes, **1 passed, 5 s**. `EfWebhookEventLedger.cs` was restored byte-identical.
+- **The budget, tightened not raised.** `domain-webhooks` goes from two survivors to one, and its
+  `survivingMutants` list now holds only `50:17`; the README says the blank-number mutant is killed and
+  why the rollback one cannot be, and
+  `The_webhooks_budget_records_the_one_equivalent_mutant_it_cannot_kill` pins the new numbers. This is
+  the sanctioned direction: a mutant killed by a test lowers the budget in the same change.
+- **What would take the other two to zero.** Neither by a test: `MatchesFraudIndicator` would have to
+  return a `string?` (the `null` on the false path is not a mutant Stryker generates) and the explicit
+  rollback would have to go, leaving `await using` to do it. Both change the mutated source, so each
+  needs its own two-report measurement before the budget moves — not done here.
+- **Gate:** `MutationGateTests` and `WebhookEventLedgerTests` **48 passed, 0 failed, 0 skipped (21 s)**.
+  Nothing pushed.
