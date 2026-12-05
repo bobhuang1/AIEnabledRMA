@@ -2,9 +2,17 @@
 # restructure of 2026-12-05 left in the file, one row each with the one test that owns it, plus the
 # four mutants of the one expression that replaced three duplicated ones. One mutant per line:
 #   <line>@<text in that line>@<replacement>@<test that must fail>
-# Verdict: all 69 rows were applied on their own to Operations.cs on 2026-12-05, the Domain assembly
-# rebuilt and the test beside the row run - 69 killed, 0 survived, 0 without a verdict, and the
-# unmutated file green. A row is KILLED when its test fails and the pass fails if any row passes.
+# Run, one pass over this whole list:
+#   scripts/mutation-trial.sh mutation/trials/operations-service.txt \
+#     --file src/AIEnabledRma.Domain/Operations/Operations.cs \
+#     --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
+#     --control OperatorServiceTests --log mutation/trials/operations-service.log
+# Verdict: the list was run end to end once on 2026-12-05 with the command above - 69 rows, 69 killed,
+# 0 survived, 0 without a verdict, and the unmutated file green under OperatorServiceTests (55 passed,
+# 0 failed, 0 skipped). `mutation/trials/operations-service.log` is that run's complete log, one line
+# per row in list order plus the control run, so every row here is read from one pass rather than a
+# full pass and then a recheck of the rows whose test names were narrowed. A row is KILLED when its
+# test fails and the pass fails if any row passes.
 # Fourteen of that report's survivors are not rows because the mutants are gone: the six
 # conditional, three equality and three `" "` mutants of the three conflict-detail ternaries, and
 # the two of `Truncate`'s `<=` boundary. The three ternaries became `ConflictDetailWith`, whose

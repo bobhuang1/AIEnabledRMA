@@ -2585,3 +2585,32 @@ from the wall clock while the host compares against a clock frozen at the fixtur
 - **Gate:** `WebWizardTests` **35 passed, 0 failed, 0 skipped** on the restored anchor; the
   shifted-anchor run failed before the change and passed after it at the same assertion; the diff is
   the one backdate line and its comment.
+
+## 2026-12-05 — The operations trial reads as one pass again
+
+The operations entry above records two measurements of `mutation/trials/operations-service.txt`: the
+whole 69-row list, and then the 18 rows whose test names had been narrowed from a prefix to the one
+method that owns the mutant. Both passes were real, but the verdict in the list's header was drawn
+from the two of them, so no single run had ever exercised the rows as they are committed. The list
+was run once more, end to end, with the command now in its header:
+
+    scripts/mutation-trial.sh mutation/trials/operations-service.txt \
+      --file src/AIEnabledRma.Domain/Operations/Operations.cs \
+      --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
+      --control OperatorServiceTests --log mutation/trials/operations-service.log
+
+**69 rows, 69 killed, 0 survived, 0 without a verdict**, and `OperatorServiceTests` green on the
+unmutated file at **55 passed, 0 failed, 0 skipped**.
+
+- **The log is committed beside the rows.** `mutation/trials/operations-service.log` is that run as
+  the script wrote it: the file, project, control and list it ran against, one `line | old | new |
+  test | verdict` row per mutant in list order, and the control's `Passed!` line — 69 rows and 69
+  `KILLED` verdicts, so the evidence is one file a reader can follow top to bottom instead of two
+  passes guessed at from a count.
+- **The rows themselves did not change.** This pass covers the same 69 mutants the restructure left,
+  the same ones the earlier passes covered; it is a rerun for the record, not a new list. The script
+  refuses a short run — a row that produces no verdict fails the pass — so 69 logged rows are 69
+  applied mutants.
+- **Gate:** 69 rows, 69 killed, 0 survived, 0 without a verdict; control `OperatorServiceTests` 55
+  passed, 0 failed, 0 skipped; `MutationTrialTests` still counts 69 rows in the list and still
+  resolves every row against `Operations.cs`.

@@ -1,0 +1,77 @@
+file src/AIEnabledRma.Domain/Operations/Operations.cs
+project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+control OperatorServiceTests
+list mutation/trials/operations-service.txt
+
+line 127 | false | true | A_reason_that_is_not_a_mismatch_code_names_no_provider_state | KILLED
+line 203 | $"Only a return awaiting shipment can be received (it is {request.Status})." | $"" | Receiving_a_return_in_another_status_is_refused_and_names_the_status | KILLED
+line 203 | false | true | Receiving_a_return_in_another_status_is_refused_and_names_the_status | KILLED
+line 207 | "Marked as received." | "" | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 216 | "Record what the inspection found before capturing." | "" | Capturing_without_an_inspection_note_is_refused | KILLED
+line 216 | false | true | Capturing_without_an_inspection_note_is_refused | KILLED
+line 221 | $"Capture happens after the item is received and inspected (it is {request.Status})." | $"" | Capturing_before_the_item_is_received_is_refused | KILLED
+line 224 | request.DepositAmount <= 0 | request.DepositAmount < 0 | Capturing_a_return_with_no_authorised_fee_is_refused | KILLED
+line 224 | string.IsNullOrEmpty(request.PaymentTransactionId) || request.DepositAmount <= 0 | string.IsNullOrEmpty(request.PaymentTransactionId) && request.DepositAmount <= 0 | Capturing_a_return_with_no_authorised_fee_is_refused | KILLED
+line 226 | "This return has no authorised repair fee to capture." | "" | Capturing_a_return_with_no_authorised_fee_is_refused | KILLED
+line 226 | false | true | Capturing_a_return_with_no_authorised_fee_is_refused | KILLED
+line 232 | "The payment provider refused the capture." | "" | A_capture_the_provider_refuses_without_a_reason_says_so | KILLED
+line 232 | captured.ErrorMessage ?? "The payment provider refused the capture." | "The payment provider refused the capture." | A_capture_the_provider_refuses_reports_the_providers_reason | KILLED
+line 232 | false | true | A_capture_the_provider_refuses_reports_the_providers_reason | KILLED
+line 245 | "Give a reason for voiding." | "" | Voiding_without_a_reason_is_refused | KILLED
+line 245 | false | true | Voiding_without_a_reason_is_refused | KILLED
+line 248 | RmaRequestStatus.InRepair or RmaRequestStatus.Repaired | RmaRequestStatus.InRepair and RmaRequestStatus.Repaired | Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status | KILLED
+line 248 | RmaRequestStatus.InRepair or RmaRequestStatus.Repaired or RmaRequestStatus.ShippedToCustomer | RmaRequestStatus.InRepair or RmaRequestStatus.Repaired and RmaRequestStatus.ShippedToCustomer | Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status | KILLED
+line 249 | or RmaRequestStatus.Closed | and RmaRequestStatus.Closed | Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status | KILLED
+line 251 | $"A return in {request.Status} cannot be voided." | $"" | Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status | KILLED
+line 251 | false | true | Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status | KILLED
+line 259 | "The payment provider refused the void." | "" | A_void_the_provider_refuses_without_a_reason_says_so | KILLED
+line 259 | false | true | A_void_the_provider_refuses_reports_the_providers_reason | KILLED
+line 259 | voided.ErrorMessage ?? "The payment provider refused the void." | "The payment provider refused the void." | A_void_the_provider_refuses_reports_the_providers_reason | KILLED
+line 264 | "Voided by an operator: " | "" | Voiding_a_return_with_no_authorisation_skips_the_provider_and_cancels_it | KILLED
+line 265 | "Authorisation voided and return cancelled." | "" | Voiding_releases_the_authorisation_and_records_the_reason | KILLED
+line 274 | "Review item not found." | "" | Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited | KILLED
+line 274 | false | true | Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited | KILLED
+line 278 | "Record how the item was resolved." | "" | Resolving_without_a_resolution_is_refused | KILLED
+line 278 | false | true | Resolving_without_a_resolution_is_refused | KILLED
+line 282 | "This item is already resolved." | "" | Resolving_an_item_that_is_not_open_is_refused | KILLED
+line 282 | false | true | Resolving_an_item_that_is_not_open_is_refused | KILLED
+line 290 | "Resolved." | "" | Resolving_an_open_item_records_who_resolved_it_and_when | KILLED
+line 311 | "Operator {Operator} resolve-review {Item}: refused, the item changed since it was read" | "" | Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal | KILLED
+line 311 | logger.LogWarning("Operator {Operator} resolve-review {Item}: refused, the item changed since it was read", operatorName, itemId); | ; | Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal | KILLED
+line 328 | ArgumentException.ThrowIfNullOrWhiteSpace(operatorName); | ; | A_blank_operator_name_is_refused_before_anything_is_read | KILLED
+line 333 | false | true | A_missing_return_is_refused_and_the_attempt_is_audited | KILLED
+line 333 | operations.AddAction(Action(operatorName, action, rmaId.ToString(), detail, false)); | ; | A_missing_return_is_refused_and_the_attempt_is_audited | KILLED
+line 334 | await unitOfWork.SaveChangesAsync(cancellationToken); | ; | A_missing_return_is_refused_and_the_attempt_is_audited | KILLED
+line 335 | "Return not found." | "" | A_missing_return_is_refused_and_the_attempt_is_audited | KILLED
+line 335 | false | true | A_missing_return_is_refused_and_the_attempt_is_audited | KILLED
+line 345 | result.Succeeded | !(result.Succeeded) | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 348 | request.UpdatedAtUtc = clock.UtcNow; |  | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 364 | false | true | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 367 | await unitOfWork.SaveChangesAsync(cancellationToken); | ; | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 369 | "Operator {Operator} {Action} {Rma}: refused, the return changed since it was read" | "" | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 369 | logger.LogWarning("Operator {Operator} {Action} {Rma}: refused, the return changed since it was read", operatorName, action, request.RmaNumber); | ; | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 371 | false | true | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 374 | "Operator {Operator} {Action} {Rma}: {Outcome}" | "" | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 374 | "ok" | "" | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 374 | "refused" | "" | Receiving_a_return_in_another_status_is_refused_and_names_the_status | KILLED
+line 374 | logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, result.Succeeded ? "ok" : "refused"); | ; | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 374 | result.Succeeded ? "ok" : "refused" | (true?"ok" :"refused") | Receiving_a_return_in_another_status_is_refused_and_names_the_status | KILLED
+line 374 | result.Succeeded ? "ok" : "refused" | (false?"ok" :"refused") | Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator | KILLED
+line 406 | outcome.Succeeded | !(outcome.Succeeded) | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 408 | request.UpdatedAtUtc = clock.UtcNow; |  | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 427 | "Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read" | "" | A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited | KILLED
+line 427 | logger.LogWarning("Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read", operatorName, action, request.RmaNumber); | ; | A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited | KILLED
+line 432 | "Operator {Operator} {Action} {Rma}: {Outcome}" | "" | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 432 | "ok" | "" | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 432 | "refused" | "" | A_capture_the_provider_refuses_reports_the_providers_reason | KILLED
+line 432 | logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, outcome!.Succeeded ? "ok" : "refused"); | ; | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 432 | outcome!.Succeeded ? "ok" : "refused" | (true?"ok" :"refused") | A_capture_the_provider_refuses_reports_the_providers_reason | KILLED
+line 432 | outcome!.Succeeded ? "ok" : "refused" | (false?"ok" :"refused") | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 443 | detail is null ? null : Truncate(detail, 2000) | (true?null :Truncate(detail, 2000)) | Capturing_moves_the_return_to_repair_and_names_the_amount | KILLED
+line 478 | Truncate(detail + " " + ConflictDetail, 2000) | Truncate(detail + ConflictDetail, 2000) | A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited | KILLED
+line 478 | detail is null | detail is not null | A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited | KILLED
+line 478 | detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000) | (false ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)) | Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal | KILLED
+line 478 | detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000) | (true ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)) | A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    55, Skipped:     0, Total:    55, Duration: 748 ms - AIEnabledRma.Tests.dll (net10.0)
