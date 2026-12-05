@@ -22,6 +22,11 @@
 # deleted. CI uploads that directory: a report is the only form in which a run can be checked later,
 # and two runs are compared mutant for mutant from the files rather than from a summary line.
 #
+# The JSON answers both questions a report is kept for. What survived is counted here; which test
+# killed what is `scripts/mutation-report.pl killers <tree> <project>`, which resolves the ids in a
+# mutant's killedBy through the report's own testFiles table. Nothing else has to be copied, and a
+# question about a test's kills can be answered from the artifact instead of by re-running the shard.
+#
 # A project with no entry in the budget is reported and skipped, not fatal. Refusing the whole list
 # over one unmeasured project meant the budgets that do exist were never compared with a run: privacy
 # was measured on 2026-12-02 and its 178 mutants went unchecked from then on, because the five domain

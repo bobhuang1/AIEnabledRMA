@@ -11,6 +11,7 @@
 # Usage:
 #   mutation-report.pl count <tree> <project>...              # one row per project, then TOTAL
 #   mutation-report.pl survivors <tree> <project>             # the surviving mutants, one key per line
+#   mutation-report.pl killers <tree> <project>               # one line per kill: the mutant, then the tests that killed it
 #   mutation-report.pl budget-survivors <baseline.json> <project>
 #   mutation-report.pl field <baseline.json> <name>           # a top-level field, or nothing
 #   mutation-report.pl entry <baseline.json> <project>        # "yes mutants survivors noCoverage" | "no"
@@ -23,6 +24,15 @@
 # the replacement is what tells two mutants of one span apart, since a String mutator creates one
 # mutant per replacement and they share a position. Comparing counts cannot tell a shard that killed
 # one survivor and created another from a shard that changed nothing.
+#
+# killers answers the other question a budget cannot: which test kills what. A mutant's killedBy is a
+# list of test ids, and the same document names them under testFiles - one entry per test file the
+# runner reported, which is the filtered classes that actually ran. Resolving them here is what makes a
+# kill attributable from the artifact after the run and its working tree are gone; copying Stryker's
+# console report beside the JSON would keep a second copy of a table this file can already read, in a
+# format nothing reads back. A kill whose id the report does not name prints as ?<id>, and a killed
+# mutant no test claims keeps its line with an empty column, so a lost attribution shows as such
+# instead of disappearing.
 #
 # The row a count prints is
 #
@@ -67,6 +77,7 @@ sub usage {
     die "usage:\n"
         . "  mutation-report.pl count <tree> <project>...\n"
         . "  mutation-report.pl survivors <tree> <project>\n"
+        . "  mutation-report.pl killers <tree> <project>\n"
         . "  mutation-report.pl budget-survivors <baseline.json> <project>\n"
         . "  mutation-report.pl field <baseline.json> <name>\n"
         . "  mutation-report.pl entry <baseline.json> <project>\n";
@@ -151,15 +162,15 @@ sub count {
     printf "TOTAL|0|0|0|0|%d|0\n", $total;
 }
 
-sub keys_of {
-    my ($report, $status) = @_;
+# Every mutant the report holds with the key that identifies it, in file order: the key alone is what
+# survivors prints, and killers needs the mutant beside it to read its killedBy.
+sub mutant_pairs {
+    my ($report) = @_;
 
-    my @keys;
+    my @pairs;
 
     for my $file (sort keys %{ $report->{files} // {} }) {
         for my $mutant (@{ $report->{files}{$file}{mutants} // [] }) {
-            next unless ($mutant->{status} // '') eq $status;
-
             my $start = ($mutant->{location} // {})->{start} // {};
             my $replacement = $mutant->{replacement} // '';
             $replacement =~ s/\r?\n/\\n/g;
@@ -168,12 +179,22 @@ sub keys_of {
             $path =~ s{^/src/}{};
             $path =~ s{^/}{};
 
-            push @keys, join ':',
-                $path, $start->{line} // 0, $start->{column} // 0, $mutant->{mutatorName} // '', $replacement;
+            push @pairs, [
+                join(':', $path, $start->{line} // 0, $start->{column} // 0,
+                    $mutant->{mutatorName} // '', $replacement),
+                $mutant,
+            ];
         }
     }
 
-    return sort @keys;
+    return @pairs;
+}
+
+sub keys_of {
+    my ($report, $status) = @_;
+
+    return sort map { $_->[0] }
+        grep { ($_->[1]{status} // '') eq $status } mutant_pairs($report);
 }
 
 sub survivors {
@@ -187,6 +208,47 @@ sub survivors {
         or die "no JSON report for $project under mutation-reports/$project\n";
 
     print "$_\n" for keys_of(decode_file($reports[-1]), 'Survived');
+}
+
+# One line per kill: the mutant's key, then the names of the tests that killed it. The names are read
+# from the report's own id table, so a kill can be attributed without keeping anything beside the JSON.
+sub killers {
+    my ($tree, $project) = @_;
+
+    defined $project or usage();
+
+    my @reports = reports("$tree/mutation-reports/$project");
+
+    @reports
+        or die "no JSON report for $project under mutation-reports/$project\n";
+
+    my $report = decode_file($reports[-1]);
+
+    my %name;
+
+    for my $file (values %{ $report->{testFiles} // {} }) {
+        for my $test (@{ $file->{tests} // [] }) {
+            my $id = $test->{id} // '';
+            $id or next;
+
+            $name{$id} = $test->{name} // $id;
+        }
+    }
+
+    for my $pair (sort { $a->[0] cmp $b->[0] } mutant_pairs($report)) {
+        my ($key, $mutant) = @$pair;
+
+        # A timeout or a runtime error is detected by no test that failed: the mutant hung or crashed
+        # the host. count reports those, and there is no killer here to name for them.
+        next unless ($mutant->{status} // '') eq 'Killed' || @{ $mutant->{killedBy} // [] };
+
+        # Sorted and deduplicated because killedBy is a set: two runs of the same code should print the
+        # same line, and an order Stryker does not promise is not worth a diff.
+        my %seen;
+        my @names = grep { !$seen{$_}++ } sort map { $name{$_} // "?$_" } @{ $mutant->{killedBy} // [] };
+
+        printf "%s|%s\n", $key, join(', ', @names);
+    }
 }
 
 sub budget_survivors {
@@ -231,6 +293,9 @@ if (defined $mode && $mode eq 'count') {
 }
 elsif (defined $mode && $mode eq 'survivors') {
     survivors(@ARGV);
+}
+elsif (defined $mode && $mode eq 'killers') {
+    killers(@ARGV);
 }
 elsif (defined $mode && $mode eq 'budget-survivors') {
     budget_survivors(@ARGV);

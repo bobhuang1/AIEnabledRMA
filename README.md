@@ -520,6 +520,14 @@ what survived from the JSON report, and compares the counts with `mutation/basel
 are compared per project: mutants no test killed (`survivors`) and mutants no test even reached
 (`never executed`).
 
+The report also names the test behind every kill. `killedBy` in the JSON carries test ids, and the same
+document names them under `testFiles` — the classes the shard's filter ran — so
+`perl scripts/mutation-report.pl killers <tree> <project>` prints each killed mutant with the tests that
+killed it, from a directory laid out as a run leaves it (`mutation-reports/<project>/*.json`, which is
+what unzipping the uploaded artifacts into `mutation-reports/` gives). Whether a test class earns the
+seconds a mutant pays for its filter is a question about that list, and the artifact answers it without
+a replay of the shard.
+
 A mutant is a mutant the run put through the tests. Rows Stryker creates and never runs — Ignored,
 CompileError and Pending — are outside the population: they are counted apart and printed as not
 counted, and a mutant that times out is detected rather than counted as neither a kill nor a survivor.

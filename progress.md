@@ -2960,3 +2960,38 @@ time — and failed on it, on a warning rather than an assertion.
   (10 s)**.
 - **Gate:** the build above plus the gate tests; nothing else in the tree changed. Pushed so `ci` reruns.
 
+## 2026-12-05 — Which test killed what: the attribution was in the artifact all along
+
+Every question about which test killed a mutant needed a replay, on the reading that `killedBy` holds
+opaque ids and nothing in the report maps them back. The names are in the same file. A `testFiles` entry
+is not a test file's text alone: it carries `language`, `source` **and** `tests`, and `tests` is the
+id-to-name table — the earlier probe read `source` and stopped.
+
+- **The reader answers it now.** `scripts/mutation-report.pl killers <tree> <project>` prints one line
+  per kill: the mutant's identity, then the tests that killed it, sorted and deduplicated because
+  `killedBy` is a set. A line here and a line from `survivors` carry the same key, so the two lists can
+  be read against each other.
+- **`keys_of` is now `mutant_pairs`.** The key was all `survivors` needed; a killer needs the mutant
+  beside it to read `killedBy`, so one routine builds the key for both and `keys_of` filters it. The
+  survivor output is unchanged, which is what the tests that already existed check.
+- **Two shapes are printed rather than dropped.** A kill whose id the report does not name (an older or
+  partial `testFiles`) prints `?<id>`, so a lost name reads as a question and not as a test named after
+  a hash; a killed mutant no test claims keeps its line with an empty column. A survivor and a timeout
+  name no killer, and `count` is what reports those.
+- **Red first.** `The_report_names_the_tests_that_killed_each_mutant` ran against the unchanged script:
+  **1 failed, 0 passed (181 ms)**, failing on the script's usage text because `killers` did not exist.
+  With the mode added it passes.
+- **Measured on the shard's own report.** Run `47484013637`'s `domain-policy.json`, laid out as
+  `mutation-reports/domain-policy/`: **94 lines, 94 killed mutants, 0 unresolved ids**.
+- **The question this was for, answered.** **37 of the 94** killed mutants name a `WebWizardTests` test
+  among their killers and **2 name only a wizard test** — `RmaPolicyEvaluator.cs:170:19` (String
+  mutation `$""`) and `RmaPolicyEvaluator.cs:170:9` (Statement mutation `;`), both by
+  `Confirming_a_return_persists_the_request_and_its_line`. A policy run with the wizard tests taken out of
+  its filter would therefore turn those two into survivors: the split is affordable, but it is not free,
+  and the two need killing elsewhere or a named allowance first. The earlier "22 of 94" counted 22
+  distinct *tests* that killed something, not 22 mutants.
+- **Why nothing new is copied.** The cleartext reporter writes console output; the config lists both
+  reporters, only the JSON is copied, and the ids resolve from it. So the artifact keeps one file, and
+  `scripts/mutation.sh` and the README now say where the attribution comes from.
+- **Gate:** `MutationGateTests` **43 passed, 0 failed, 0 skipped (14 s)**, `-warnaserror` build clean,
+  and `GateScriptTests` with it over the same documents. No budget moved, nothing pushed.

@@ -877,6 +877,76 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// Which test killed a mutant used to be a question only a replay could answer: the artifact keeps
+    /// the JSON report and nothing else, and `killedBy` holds opaque test ids. The names are in the same
+    /// document, under `testFiles`, one entry per test file the runner reported — the filtered classes
+    /// that actually ran — so the reader resolves them and a kill stays attributable after the run and
+    /// its working tree are gone.
+    /// </summary>
+    /// <remarks>
+    /// This is what a shard's budget cannot say. A budget records the mutants that survived; deciding
+    /// whether a test class earns the ninety seconds a mutant pays for it needs the opposite list, and
+    /// copying Stryker's console report into the artifact would have been a second copy of a table the
+    /// JSON already carries, kept in a format nothing here can check.
+    /// </remarks>
+    [Fact]
+    public void The_report_names_the_tests_that_killed_each_mutant()
+    {
+        var tree = TreeWith(("domain-policy", """
+            {"schemaVersion":"1",
+             "testFiles":{"/src/tests/AIEnabledRma.Tests/RmaPolicyEvaluatorTests.cs":{"language":"cs","source":"",
+               "tests":[
+                 {"id":"aaa","name":"AIEnabledRma.Tests.RmaPolicyEvaluatorTests.A_denial_names_its_reason"},
+                 {"id":"bbb","name":"AIEnabledRma.Tests.WebWizardTests.A_step_past_the_window_is_refused"}]}},
+             "files":{"/src/src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs":{"mutants":[
+               {"id":"1","mutatorName":"String mutation","replacement":"\"x\"","status":"Killed","killedBy":["bbb","aaa"],
+                "location":{"start":{"line":50,"column":18},"end":{"line":50,"column":30}}},
+               {"id":"2","mutatorName":"Statement mutation","replacement":";","status":"Killed","killedBy":["bbb"],
+                "location":{"start":{"line":51,"column":17},"end":{"line":51,"column":18}}},
+               {"id":"3","mutatorName":"String mutation","replacement":"\"y\"","status":"Killed","killedBy":["ccc"],
+                "location":{"start":{"line":52,"column":3},"end":{"line":52,"column":9}}},
+               {"id":"4","mutatorName":"String mutation","replacement":"\"z\"","status":"Killed","killedBy":[],
+                "location":{"start":{"line":53,"column":3},"end":{"line":53,"column":9}}},
+               {"id":"5","mutatorName":"String mutation","replacement":"\"w\"","status":"Survived","killedBy":[],
+                "location":{"start":{"line":54,"column":3},"end":{"line":54,"column":9}}},
+               {"id":"6","mutatorName":"Logical","replacement":"!","status":"Timeout","killedBy":[],
+                "location":{"start":{"line":55,"column":1},"end":{"line":55,"column":2}}}
+             ]}}}
+            """));
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "killers", tree, "domain-policy");
+
+            Assert.True(exit == 0, error);
+
+            // One line per kill: the mutant's identity, then the tests that killed it, sorted by name
+            // rather than in the report's order, because `killedBy` is a set and a diff between two runs
+            // is not worth paying for an order Stryker does not promise.
+            //
+            // The third line is a kill whose id the report does not name, which is what a partial or
+            // older `testFiles` leaves behind: it prints `?<id>`, so a missing name reads as a question
+            // and not as a test that happens to be called a hash. The fourth is a killed mutant no test
+            // claims: the line stays, with nothing after the separator, because a kill nobody claimed is
+            // a fact about the run and a dropped line would hide it. The survivor and the timeout name no
+            // killer at all, and `count` is what reports those.
+            Assert.Equal(
+                """
+                src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:50:18:String mutation:"x"|AIEnabledRma.Tests.RmaPolicyEvaluatorTests.A_denial_names_its_reason, AIEnabledRma.Tests.WebWizardTests.A_step_past_the_window_is_refused
+                src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:51:17:Statement mutation:;|AIEnabledRma.Tests.WebWizardTests.A_step_past_the_window_is_refused
+                src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:52:3:String mutation:"y"|?ccc
+                src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:53:3:String mutation:"z"|
+
+                """.ReplaceLineEndings("\n"),
+                output.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            Directory.Delete(tree, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// The gate compares the surviving mutants themselves, so killing one and creating another fails
     /// even though the count did not move.
     /// </summary>
