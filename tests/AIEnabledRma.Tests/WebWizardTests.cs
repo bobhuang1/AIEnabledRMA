@@ -1811,7 +1811,14 @@ public sealed class WebWizardTests : IAsyncLifetime
         await using (var db = CreateContext())
         {
             var request = await db.RmaRequests.SingleAsync(r => r.Id == rmaId, ct);
-            request.CreatedAtUtc = DateTimeOffset.UtcNow.AddDays(-31);
+
+            // Backdated from the fixture's anchor, not from the wall clock. The host compares this
+            // against a clock frozen at the anchor's midnight, so a wall-clock instant leaves the
+            // margin at 31 days minus however far today has already run: past 00:00 UTC the draft
+            // is only 30 days old to the host, still inside the window, and the link works — which
+            // is what made this test fail in the tail of every mutation run that outlived midnight
+            // (an MTP test host lives for the whole run, so one anchor serves hundreds of sessions).
+            request.CreatedAtUtc = AnchorInstant.AddDays(-31);
             await db.SaveChangesAsync(ct);
         }
 

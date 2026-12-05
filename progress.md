@@ -2542,3 +2542,46 @@ position, mutator and replacement, not by line alone — and differ on exactly o
 - **Gate:** the comparison covers the same 141 keys and reports **1 status difference** and **30
   `killedBy` differences**, all of them that one id; the local trial ran **1 mutant, 0 killed, 1
   survived** with its control green; no source, budget or ungated list changed.
+
+## 2026-12-05 — The policy report's 30 extra killers were one clock read two ways, not a misattribution
+
+`WebWizardTests.A_draft_past_the_capability_window_refuses_every_step` is named as a killer on 48 of
+the policy shard's 95 tested mutants in run 15 and on 18 in run 14. It is a real failure of that
+test, not Stryker putting a name on a session it could not attribute: the test backdated the draft
+from the wall clock while the host compares against a clock frozen at the fixture's anchor.
+
+- **The two clocks.** `SeedAnchor` is read once per test process from the wall clock, and the host is
+  pinned to it: `WizardFactory` freezes both `TimeProvider` and `IClock` at the anchor's midnight.
+  The test wrote `DateTimeOffset.UtcNow.AddDays(-31)`, the wall clock, so the age `RefuseIfExpired`
+  sees is 31 days minus however much of the anchor day has already run — between 30 and 31 days —
+  against a 30-day `CapabilityExpiryDays`. That refuses the link all day and stops refusing it at
+  00:00 UTC: the draft is then only 30 days old to the host, `<= expiry` holds, and the page is 200.
+- **Why a tail and not a session.** The MTP test host is started once for the whole run — the policy
+  job's log carries exactly one "Microsoft Test Platform testrunner is currently in preview" and one
+  "simulated build failed" line, a single start at 22:54:17Z, for 95 tested mutants — so one anchor
+  served every session. Run 15 began 22:53:53Z on 2026-12-04 and ended 00:42:32Z on 2026-12-05,
+  which puts every session after midnight on the wrong side: ids 1491–1538, the run's last 30 tested
+  mutants, all name this test, and no tested mutant below 1491 does beyond the ones run 14 also
+  names.
+- **The other 18 are the test doing its job.** They are named in run 14 as well (1407, 1411, 1414,
+  1420, 1425, 1429, 1430, 1432, 1436, 1459, 1463, 1498, 1500, 1501, 1502, 1528, 1529, 1538), none is
+  only in run 14, and run 14 ran 17:54–19:48Z without ever crossing midnight: there the wizard really
+  does fail under those mutants and the test catches it.
+- **The reproduction, measured.** With the anchor moved one day back — a host started yesterday and a
+  wall clock past midnight — the unchanged test failed at `WebWizardTests.cs:1821`,
+  `Assert.Equal() Failure: Expected: Gone, Actual: OK`. With the backdate taken from
+  `AnchorInstant.AddDays(-31)` it passed under the same shifted anchor (1 passed, 9 s); with the
+  anchor restored to today the whole class is green at **35 passed, 0 failed, 0 skipped**.
+- **What it is now.** The backdate hangs off `AnchorInstant`, the same instant the host freezes its
+  clock at, so the age is exactly 31 days whatever the wall clock says and however long the test host
+  lives. Run 15's 305:18 kill stays what it was measured as — a session that ran after midnight — the
+  disagreement between runs 14 and 15 is explained rather than averaged, and it is still not a
+  budget.
+- **The same flake could have reached an operations report.** That shard's filter names
+  `WebWizardTests` too, so its job crossing midnight would have polluted its killer sets the same
+  way; the two running now (04:17Z and 14:18Z) do not cross midnight, and a same-day host sees the
+  same 410 from the fixed backdate as from the old one, so their results are unaffected by this
+  change.
+- **Gate:** `WebWizardTests` **35 passed, 0 failed, 0 skipped** on the restored anchor; the
+  shifted-anchor run failed before the change and passed after it at the same assertion; the diff is
+  the one backdate line and its comment.
