@@ -1009,7 +1009,10 @@ reads the text *after* the patterns have run and proposes names, which the same 
 the same placeholders — and the same six cases measured **6 of 6 masked** with
 `qwen2.5:1.5b-instruct` behind it. The switch is off by default: it spends one more completion per
 triage and needs a chat model installed, which the production pack does not have until a deployment
-pulls one.
+pulls one. The model is `qwen2.5:1.5b-instruct` because it tied the only other 1B model tested at 6 of 6
+while being the smaller download, where a 0.5B model masked 4 of 6 and missed both non-Latin names. The
+pass runs at the pipeline seam: `Redact` itself stays synchronous and model-free, so a caller that redacts
+text without a model — the ingestion path, the detector's own probe — never starts paying for one.
 
 ## What the corpus is allowed to add
 

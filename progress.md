@@ -3324,3 +3324,32 @@ cases are the measurement.
 - **Gate:** the focused run above, then `scripts/verify-all.sh suite` on this tree: exit 0, "all requested gates
   passed", **`Total tests: 846`** — the 840 of the previous baseline plus the six tests this change adds — none
   skipped and the no-tests guard clear. The probe file was deleted before the gate ran.
+
+## 2026-12-06 — The name pass's model is a choice made by measurement, not by what was pulled first
+
+The pass shipped earlier today with `qwen2.5:1.5b-instruct` because it was the first small model at hand. This
+records the comparison that makes it the choice rather than the convenience: three local models, one harness,
+the same seven cases, each run through `TriagePipeline` with the real `ModelNameRecognizer` and a stubbed triage
+model, then the harness deleted.
+
+| Model | Size | Cue-less masked | Runs |
+|---|---|---|---|
+| `qwen2.5:0.5b-instruct` | 397 MB | **4 of 6** — missed `Анна Петрова` and `张伟` | 1 |
+| `llama3.2:1b` | 1.3 GB | **6 of 6**, control masked | 2 |
+| `qwen2.5:1.5b-instruct` | 986 MB | **6 of 6**, control masked | 2 |
+
+- **The 0.5B model fails the purpose rather than the budget.** It masks an English bare name and a full name but
+  not either non-Latin name, and those are the cases a cue list cannot reach at all: a smaller download that
+  loses the scripts is not a cheaper pass, it is the old pass with a network call in front of it.
+- **The tie goes to size.** Both 1B-class models masked all six in both runs, so `qwen2.5:1.5b-instruct` wins on
+  the download (986 MB against 1.3 GB) and on what it holds resident while answering.
+- **`Redact` stays synchronous and model-free.** The recogniser is awaited at the pipeline seam with the request's
+  cancellation token and its candidates are masked by `RedactNames` on the same session; `ContainsIdentifiers`'
+  probe session and case ingestion — neither of which has a model — are untouched. Blocking the synchronous API
+  on a network call would convert an optional recall gain into a way to hang a request thread.
+- **What the numbers are and are not.** Seven cases per run at temperature 0, repeated once for the two models
+  that tied. They say which of these three models covers the six recorded misses; they do not promise the same on
+  names nobody has tried, which is the reason the switch stays off by default.
+- **Gate:** `scripts/verify-all.sh suite` was already green on this code (846 tests); the only source change here
+  is deleting the probe, so the check is `PlanDocumentTests|ToolDocumentationTests|GateScriptTests` over the three
+  documents.
