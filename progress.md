@@ -3144,3 +3144,25 @@ seeded it before its body: measured, 834 ms a test — 638 ms of it the migratio
   bound (`b78714c`), 59 s now — 2.2× in total, and none of it changed an assertion.
 - **Gate:** the test project builds under `-warnaserror`; the two runs above are the whole check, and
   the mutation shards are unaffected because no test class in a shard filter uses the template.
+## 2026-12-05 — Plan §9 stops asserting the filter model the two runs refuted
+
+§9's mutation row was written on "a mutant pays its shard's filter", and five of its figures were derived
+from that — the 60,840 against 45,432 filter-seconds, the 25%, the five-hour policy shard, the 7.8-hour
+nightly, and "a mutant costs about its filter". The two measured runs contradict it: the same 95 mutants
+are **1 h 54 m 44 s** with `WebWizardTests` in the filter (`47484013637`) and **2 m 22 s** without it
+(`47556217677`), about 72 s a mutant against about 1.5 s, for filters of 131 s and 11 s.
+
+- **The row now says what the runs measured.** A mutant pays the time its filter takes to reach the first
+  failing test, not the filter's length, and the wizard class is where most of those failures happen.
+- **The derived figures stay as dated arithmetic, labelled as such.** They are not deleted — they are the
+  record of what was calculated on 2026-12-03 — but each is now marked as inheriting the model, including
+  the "proportional to the filter" sentence, which states time-to-first-failure instead.
+- **The script and the README already carried the correction** (`b8573c4`, `41c227b`): `scripts/mutation.sh`
+  prices a shard by the order of its filter and quotes 72 s against 1.5 s, and the README's mutation section
+  quotes 2 m 22 s against 1 h 54 m 44 s. No claim of the old model is left in either.
+- **`progress.md`'s own 2026-12-03 entries still argue the model** (lines 1586 and 1786). They are dated
+  journal entries and stay as written; the 2026-12-03 entry at 1994 already records superseding the rebuild
+  price, and this entry records superseding the model that replaced it.
+- **Gate:** `MutationGateTests|PlanDocumentTests|ToolDocumentationTests|GateScriptTests` **63 passed, 0 failed
+  (10 s)** with the project built under `-warnaserror`, and a repo-wide grep finds the claim in no `.sh`,
+  `.md` or `.yml` file outside the dated journal entries.
