@@ -3219,3 +3219,21 @@ it did not write.
   quietly making the class faster and wrong.
 - **Gate:** the test project builds under `-warnaserror`; the two runs above are the measurement, with the
   red patch reverted (`git status` clean on `LiveDatabase.cs`) before the green run.
+## 2026-12-06 — The whole gate is green at the end of the mutation-shard cycle
+
+Seven commits today touched the wizard fixture, one shard's filter, a budget's prose and the docs, and each
+was checked by the smallest run that covered it. The full gate was run once at the end, because the
+changes reached `LiveDatabase`, which every live suite uses.
+
+- **`scripts/verify-all.sh suite`: exit 0, "all requested gates passed", `Total tests: 840`, no test
+  skipped.** That is restore against the locked file, a `-warnaserror` build of the solution, the EF model
+  check for a migration left uncommitted, every test against a throwaway PostgreSQL, and the transitive
+  dependency audit.
+- **No skips is the part worth naming.** `LiveDatabase` skips its suites when no server answers, so a
+  green run against an unreachable host would have read as a pass with zero live coverage; the gate fails
+  on `Skipped: [1-9]` and it did not trip.
+- **The budget set is complete.** `mutation/baseline.json` now carries all six shards — privacy 178,
+  domain-policy 95, domain-operations 130, domain-payment 35, domain-retention 23, domain-webhooks 18 —
+  with two named equivalent survivors (`domain-policy` and `domain-webhooks`) and zero never-executed in
+  every shard, so `plan.md` §9's first row has nothing left that is ours to close.
+- **Gate:** the command above, at this commit, in the SDK container the gate pins.
