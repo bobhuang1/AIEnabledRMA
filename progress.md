@@ -2681,3 +2681,27 @@ against data read from the wall clock at another instant — was looked for in e
   and `WebhookDedupeTests` (1), the one in `WebWizardTests` (1, `SeedAnchor`) and the seven in
   `TriageRefusalTests` are every wall-clock read in the classes and methods the six filters name, each
   read at the line it is used; no source or test file changed by the audit.
+
+## 2026-12-05 — Re-checked locally: the expired-draft failure is time, not flake, and the runs in flight cannot meet it
+
+- **Not flaky.** `WebWizardTests.A_draft_past_the_capability_window_refuses_every_step` was run five
+  times against the current tree on this host: **5 passed, 0 failed** (8–14 s each). It fails for one
+  reason and for a whole tail of a run, which is the shape of a clock read, not of a race.
+- **Not a Stryker attribution defect.** `killedBy` names the tests that failed in a session, and the
+  failure here is the test's own — `Assert.Equal() Failure: Expected: Gone, Actual: OK` — reproduced
+  on this host by moving the fixture's anchor one day back, which is exactly a host that started
+  yesterday and a wall clock past midnight.
+- **Time-dependent, and now immune.** With the backdate taken from `AnchorInstant` (`5ab79f6`), the
+  same shifted-anchor run passes — **1 passed, 18 s** — for the case that failed before the fix,
+  because the age is exactly 31 days against the host's frozen clock whatever the wall clock says.
+- **Which in-flight runs could meet it.** `47484013637` (policy, `f0fa18f`, in progress) and
+  `47484022318` (policy, `f0fa18f`, pending) carry the fixed test. `47477823619` (operations,
+  `1699969`) and the stale `47479411032` (policy, `d41d7d8`) carry the pre-fix one — but the defect
+  needs a session anchored on a previous UTC day, so a job is at risk only if it runs past 00:00Z:
+  `47477823619` started 04:17:12Z against a 360-minute ceiling, and even its last session sees a
+  31-day draft aged 30.6–30.8 days by the frozen clock; `47479411032` can start no earlier than that
+  run ends (~10:17Z) and is two hours. Both finish on 2026-12-05, so neither report can carry the
+  tail that run 15 did.
+- **Gate:** 5/5 green at the current anchor and 1/1 green in the shifted-anchor (post-midnight) case,
+  working tree clean; no source, test or workflow file changed by this check and no run was
+  dispatched.
