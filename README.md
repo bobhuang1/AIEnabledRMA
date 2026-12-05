@@ -561,12 +561,17 @@ than holes — the explicit `RollbackAsync`, which `await using` does on dispose
 in `LinkAsync`, where the query matches nothing and the next guard returns. The budget therefore
 records two survivors instead of pretending to none, and a third survivor would take it over budget.
 
-The other two domain shards have no entry, so they are still ungated: every run gates the projects
-that have one — `privacy`, `domain-retention`, `domain-payment` and `domain-webhooks` — and reports
-`domain-policy` and `domain-operations` as ungated, with the command that measures each, and a run in
-which nothing could be gated still fails rather than passing with no number behind it. Budgets arrive
-one shard at a time, so the file's `measured` date is the newest one it records and each project
-carries the day its own numbers came from.
+`domain-operations` is measured on 2026-12-05 from two dispatches at `f0fa18f` — `47487315990` and
+`47488874821` — whose reports agree mutant for mutant: 175 entries, **130 killed, none surviving and
+none that no test executed**, the other 45 ignored or unbuildable. Its budget is therefore 130 tested
+mutants with no allowance for a survivor, and a single survivor takes it over budget.
+
+The other domain shard has no entry, so it is still ungated: every run gates the projects that have
+one — `privacy`, `domain-retention`, `domain-payment`, `domain-webhooks` and `domain-operations` — and
+reports `domain-policy` as ungated, with the command that measures it, and a run in which nothing could
+be gated still fails rather than passing with no number behind it. Budgets arrive one shard at a time,
+so the file's `measured` date is the newest one it records and each project carries the day its own
+numbers came from.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The
 committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions

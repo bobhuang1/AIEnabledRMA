@@ -1,5 +1,5 @@
 {
-  "measured": "2026-12-04",
+  "measured": "2026-12-05",
   "stryker": "5.1.0",
   "projects": {
     "privacy": {
@@ -24,6 +24,12 @@
       "measured": "2026-12-04",
       "mutants": 18,
       "survivors": 2,
+      "noCoverage": 0
+    },
+    "domain-operations": {
+      "measured": "2026-12-05",
+      "mutants": 130,
+      "survivors": 0,
       "noCoverage": 0
     }
   }

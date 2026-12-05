@@ -2795,3 +2795,28 @@ to skip its step, and a pending run in a group is what GitHub cancels when a new
   shard groups; it applies to the first dispatch made after it is pushed.
 - **Gate:** `MutationGateTests` **38 passed, 0 failed, 0 skipped (12 s)**, the guard red first at
   1 failed / 0 passed (126 ms); the workflow parses as YAML with the new group. Nothing pushed.
+
+## 2026-12-05 — The operations shard is budgeted at 130 tested mutants and no survivors
+
+The two dispatches queued this morning finished, and their reports agree mutant for mutant, so the
+shard has a budget. `47487315990`'s `domain-operations` job ran 06:07:54Z–08:57:31Z and **succeeded**;
+the run around it was cancelled later, but the job and its uploaded report are complete.
+`47488874821` ran and succeeded as well.
+
+- **The comparison.** 175 mutant keys, all 175 shared, **0 status differences and 0 `killedBy`
+  differences**. Both reports: 130 killed, 26 ignored, 19 compile errors — so 130 tested mutants,
+  none surviving and none that no test executed.
+- **The budget.** `mutation/baseline.json` gains `domain-operations` with `mutants: 130`,
+  `survivors: 0`, `noCoverage: 0`, measured 2026-12-05; the file's own `measured` date moves with it.
+  A single survivor now takes the shard over budget.
+- **The prose moved with it.** The README names `domain-operations` as measured, with the two run ids
+  and the 175/130/0/0 shape, and names `domain-policy` as the one shard still ungated; plan §9 says
+  the same. `MutationGateTests.The_readme_names_every_shard_that_has_no_budget_as_still_ungated` now
+  expects `{domain-policy}` alone and asserts the operations sentence exists.
+- **What the nightly showed.** `47518000544` (12:07:52Z, schedule) failed on exactly the two ungated
+  shards — `domain-operations` in 20 s and `domain-policy` in 16 s — which is `scripts/mutation.sh`
+  refusing a project it cannot gate. With this entry the operations job gates instead of refusing;
+  the policy job keeps failing until its budget exists.
+- **Gate:** `MutationGateTests` **38 passed, 0 failed, 0 skipped (18 s)**; `mutation/baseline.json`
+  lists `privacy`, `domain-retention`, `domain-payment`, `domain-webhooks`, `domain-operations`.
+  Nothing pushed.
