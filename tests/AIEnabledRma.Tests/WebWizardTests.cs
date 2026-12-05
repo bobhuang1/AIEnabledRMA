@@ -1326,10 +1326,22 @@ public sealed class WebWizardTests : IAsyncLifetime
 
         using var stranger = unreachable.CreateClient();
 
+        var probing = System.Diagnostics.Stopwatch.StartNew();
         var notReady = await stranger.GetAsync("/health/ready", ct);
+        probing.Stop();
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
         Assert.Equal("{\"status\":\"unavailable\"}", await notReady.Content.ReadAsStringAsync(ct));
+
+        // The proxy probes this path every 15 s (deploy/Caddyfile), so an answer that arrives after
+        // the next probe has started is not an answer: the probe pool fills with requests that are
+        // still waiting. Measured before the endpoint had a budget of its own: 57.5 s, because the
+        // context's retry strategy turns one failed connect into about a minute of attempts. The
+        // bound is the probe interval rather than the endpoint's own budget, so this stays a
+        // statement about the deployment and does not have to move when that budget does.
+        Assert.True(
+            probing.Elapsed < TimeSpan.FromSeconds(15),
+            $"readiness took {probing.Elapsed.TotalSeconds:F1} s, longer than the proxy's probe interval");
 
         // Liveness is a different question: the host is running, so /health stays 200.
         var alive = await stranger.GetAsync("/health", ct);

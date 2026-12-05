@@ -3025,3 +3025,31 @@ That is an inference from a report, so it was measured: a throwaway branch (`mut
   it needs two tests that kill `170:9` and `170:19` outside the wizard — or a named allowance of three.
 - **Gate:** no source changed on `main`, so there was nothing to build or test; the evidence is the
   artifact and the dispatch receipt above. `main` is at `66112b7` with a clean tree.
+## 2026-12-05 — Readiness answers inside the proxy's probe interval, not a minute later
+
+The sixty seconds in `WebWizardTests` were not the wizard. Timing the slow test's steps in a scratch
+copy: host boot 1.4 s, `/health/ready` on the reachable host 0.5 s, the builder 13 ms, the unreachable
+host's boot 0.6 s, **the request against `Host=127.0.0.1;Port=1` 57.5 s**, and `/health` 10 ms. Two
+other dead targets — a closed port and a name that does not resolve — took 58.7 s and 57.9 s, so it is
+not the port: the context is registered with `EnableRetryOnFailure`, and the check was sitting out the
+whole retry budget before saying what it already knew.
+
+- **The endpoint has a budget of its own now.** `/health/ready` runs `CanConnectAsync` against a linked
+  token that expires after 5 s and answers 503 when it does, with the same status and body as before. A
+  caller that hangs up is still the caller's cancellation and is left to unwind as one.
+- **The bound belongs to the pack, not to the test.** `deploy/Caddyfile` probes this path every 15 s, so
+  a 57.5 s answer means the replacement probe is already waiting when the answer arrives. The test
+  asserts the answer arrives inside that interval and says nothing about the endpoint's own 5 s, so the
+  budget can move without the assertion claiming a number it does not own.
+- **Red first.** `readiness took 57.5 s, longer than the proxy's probe interval` — **1 failed, 0 passed
+  (1 m 5 s)**. With the endpoint's budget: the same test passes in **13 s**.
+- **What it is worth to the shard.** `WebWizardTests` is **35 passed, 0 failed, 0 skipped (1 m 13 s)**
+  against **2 m 10 s** before; 57 s of the difference is the one request. The class is 44% cheaper and
+  its slowest test is no longer 45% of the shard's filter.
+- **What is left, measured and not applied.** The per-test fixture is 29.2 s over the class —
+  `CREATE DATABASE` 119 ms, `MigrateAsync` 638 ms, `SeedAsync` 77 ms per test — so creating each test's
+  database from a migrated template would remove about 22 s of the remaining 73 s. Sharing one database
+  is not an option: `LiveDatabase` records that a database per test is deliberate, and these tests create
+  and confirm returns.
+- **Gate:** `dotnet build AIEnabledRma.slnx -warnaserror` succeeds, `WebWizardTests` 35/35 above, and a
+  search finds no other suite reading `/health/ready`. No budget moved, nothing pushed.

@@ -376,10 +376,36 @@ RagAdminGate.EnsureStartupAllowed(operatorKey, app.Environment.IsDevelopment());
 //
 // The container probe asks /health instead, and the two questions are deliberately different: a host
 // that lost its database is still running, so liveness stays 200 while readiness turns 503.
+// How long readiness may spend reaching the database. The proxy above probes this path every 15 s and
+// the context is registered with EnableRetryOnFailure, which turns one failed connect into about a
+// minute of retries: measured 57.5 s against a port with nothing listening on it. An answer that
+// arrives after the next probe has started is not an answer - the probe that replaced it waits just as
+// long - so the check runs against a budget of its own and says "unavailable" when it runs out, which
+// is the answer it was going to give anyway.
+const int ReadinessBudgetSeconds = 5;
+
 app.MapGet("/health/ready", async (RmaDbContext db, CancellationToken cancellationToken) =>
-    await db.Database.CanConnectAsync(cancellationToken)
+{
+    using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    budget.CancelAfter(TimeSpan.FromSeconds(ReadinessBudgetSeconds));
+
+    bool ready;
+
+    try
+    {
+        ready = await db.Database.CanConnectAsync(budget.Token);
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+    {
+        // The budget expired rather than the caller leaving. A client that hung up is the caller's
+        // cancellation and is left to unwind as one.
+        ready = false;
+    }
+
+    return ready
         ? Results.Ok(new { status = "ready" })
-        : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 
 app.MapGet("/health", (
     HttpContext context,
