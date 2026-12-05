@@ -2846,3 +2846,26 @@ tree before the anchor fix) both succeeded.
   `domain-policy`, the README one on its expectation that `domain-policy` was still ungated.
 - **Gate:** `MutationGateTests` **39 passed, 0 failed, 0 skipped (41 s)**; `mutation/baseline.json`
   carries all six projects. Nothing pushed.
+
+## 2026-12-05 — The stub group is asserted as the whole expression, not its substrings
+
+The group that keeps a dispatch's stubs out of a real shard's group went in with `36519b3`:
+`(!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0 }', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project)`. The guard added
+beside it asserted three substrings — `matrix.project`, the membership test and `not-named` — and a
+near miss passes all three.
+
+- **The change.** `MutationGateTests.A_shard_this_dispatch_did_not_name_waits_in_its_own_group` now
+  asserts the group's whole value, so a fallback that hands a stub the shard's own group, or one that
+  keys the stub group on something other than the shard, fails rather than matching three substrings.
+- **Red first, two shapes.** With the pre-fix group (`…-${{ matrix.project }}`) the test failed on
+  `Assert.Contains() Failure: Sub-string not found`, **1 failed, 0 passed, 145 ms**. With the near miss
+  `format('not-named-{0}', github.workflow)` — which contains every substring the old assertions
+  looked for, and would put every shard's stubs in one group — it failed on
+  `Assert.Equal() Failure: Strings differ` (expected `… matrix.project`, actual `… github.workflow`),
+  **1 failed, 0 passed, 198 ms**. On the committed expression it passes, **1 passed, 92 ms**.
+- **Why it matters.** Two dispatches for different shards once shared one group and lost a waiting
+  measurement (`47484022318`, cancelled two seconds after the operations dispatch); the defect is one
+  edit away from returning, and the assertion is what makes that edit red.
+- **Gate:** the guard failed on both shapes above and passes on the committed workflow (92 ms);
+  `MutationGateTests` was green at **39 passed, 0 failed, 0 skipped** before this assertion was
+  tightened. Nothing pushed.

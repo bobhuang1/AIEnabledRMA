@@ -517,6 +517,15 @@ public sealed class MutationGateTests
 
         // A shard this dispatch did not name has to land somewhere else.
         Assert.Contains("not-named", group, StringComparison.Ordinal);
+
+        // The whole expression, not its pieces: a fallback that returned the shard's own group, or a
+        // branch that put `not-named-` where it does not name the stub's group, would still contain
+        // every substring above. Written out, the failing shape is one edit away and this fails on it.
+        Assert.Equal(
+            "mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || "
+            + "contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) "
+            + "&& matrix.project || format('not-named-{0}', matrix.project) }}",
+            group);
     }
 
     /// <summary>
