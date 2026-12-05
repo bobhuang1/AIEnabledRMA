@@ -964,7 +964,7 @@ What remains is either a measurement or something only the owner can supply.
 | 3 | P7's real-provider eval | One eval run against a real model, appended to the measurement history in `eval/triage-golden.json` rather than editing the existing entry. Needs a provider and a key. | owner |
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
-| 6 | P3's model-backed name pass | A local NER model (Ollama is already in the production pack) behind the redactor, measured on names with no cue in front of them. Optional: until then recall is exactly the deterministic cues, and P3 lists the false negatives. | us, optional |
+| 6 | P3's model-backed name pass | A local chat model behind the redactor, measured on names with no cue in front of them. Optional: until then recall is exactly the deterministic cues, which was measured on 2026-12-06 — **6 of 6** cue-less cases (a bare name, a two-word name, Cyrillic, Han, an honourific outside the list, and a name beside a deny-listed word) went through unmasked, while a cue-present control was masked. The pack's Ollama carries only `nomic-embed-text`, an embedding model, so no chat model is installed and this item cannot close without choosing one. | us, optional |
 
 **Order.** The mutation budget first: it is the only gate that cannot pass today and it is entirely in our hands.
 Then the two owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the

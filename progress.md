@@ -3256,3 +3256,32 @@ been run against the tree it now describes: a budget that no run has compared is
   remote, not work in the tree.
 - **Gate:** the command above, exit 0, on the committed tree; the temporary PostgreSQL and work tree were
   removed afterwards.
+## 2026-12-06 — The redactor's cue-less recall is 0 of 6, measured before any model is chosen
+
+§9's last item said the deterministic name pass's "recall is exactly the deterministic cues" and left the
+false negatives in P3's prose. That is now a number, taken with a throwaway harness against the shipped
+redactor (no model, no new code) and then deleted, so nothing in the suite asserts the gap.
+
+| Case (P3's four categories) | Result |
+|---|---|
+| `fitted by Harrison on Tuesday` | **MISSED** |
+| `Signed off by Dana Whitfield` | **MISSED** |
+| Cyrillic `Анна Петрова` | **MISSED** |
+| Han `张伟` | **MISSED** |
+| `Sgt Kowalski` (honourific outside the list) | **MISSED** |
+| `Engineer Mercer` (beside the deny-listed word `Fault`) | **MISSED** |
+| control: `Mr Harrison fitted…` | masked, `[NAME_1]` |
+
+- **6 of 6 missed, 1 of 1 control masked.** The gap is complete and the deterministic half is exact where
+  a cue exists, which is what the plan claimed — now as a measurement rather than a list.
+- **Nothing can close this item in this environment, and it is not a code problem.** The production pack
+  pins `ollama/ollama:0.12.3` with the volume mounted and the documented pull is `nomic-embed-text`, an
+  embedding model; `ollama list` in `aienabledrma-prod-ollama-1` returns no models at all. A name pass
+  needs a chat model, a prompt contract and a recall measurement against a labelled set — three decisions
+  the owner makes, which is why §9 marks the row `us, optional` and why I did not install one unasked.
+- **What a model would have to beat is now stated**: 0 of 6 on this set, and the redactor's design constraint
+  is that its `Redact` is synchronous while a local model call is not, so the pass belongs at the pipeline
+  seam rather than inside the recognisers.
+- **Gate:** the harness ran as a filtered test (`1 failed`, its message being the table above); the file was
+  removed afterwards, and `PlanDocumentTests|ToolDocumentationTests|GateScriptTests` passed with the plan row
+  edited.
