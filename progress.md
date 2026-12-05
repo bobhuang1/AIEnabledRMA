@@ -3090,3 +3090,32 @@ shard except `WebWizardTests`, which killed them only by rendering the list of r
   is its own change, not part of this one.
 - **Gate:** `dotnet build` of the test project under `-warnaserror` succeeds and
   `MutationGateTests|RmaPolicyEvaluatorTests` is **87 passed, 0 failed, 0 skipped (10 s)**. Nothing pushed.
+## 2026-12-05 — The cost model in the prose now matches the measurements
+
+Three places still stated the model the runs have retired, and a fourth stated a choice that has since
+been made. Each now says what was measured instead.
+
+- **`scripts/mutation.sh`'s shard comment.** It said "a mutant pays for the test filter its shard runs"
+  and priced the split as "the difference in filter passes - about a quarter of the work". Measured, the
+  same 95 policy mutants take **1 h 54 m 44 s with `WebWizardTests` in the filter and 2 m 22 s without
+  it**, about 72 s a mutant against about 1.5 s. The comment now says what a filter costs is the *order*
+  in it — a mutant stops at the first test that fails — keeps the quarter as the split's own value, and
+  records that the 190.6 s build figure and the filter-pass model that replaced it were both wrong in
+  the same direction.
+- **README's mutation section** asked "whether a test class earns the seconds a mutant pays for its
+  filter"; it now asks whether a class earns its *place* in the filter, and carries the 2026-12-05
+  example: the two mutants only the class killed were pinned in the fast suite, the class left the
+  filter, and the shard went from 1 h 54 m 44 s to 2 m 22 s.
+- **plan.md's mutation row** said "The policy shard keeps `WebWizardTests` precisely because it is what
+  kills its mutants, which is why it cannot be both complete and cheap." It now says the shard *kept*
+  the class as the only killer of two mutants, that those two were pinned red-first in
+  `RmaPolicyEvaluatorTests`, and that a measured run without the class reports the same 95 mutants and
+  the same survivor in 2 m 22 s against 1 h 54 m 44 s — so "complete and cheap" was not a choice the
+  tests forced.
+- **What was not changed.** plan.md's "a mutant's bill is time-to-first-kill" sentence already agreed
+  with the measurement, and its 2026-12-03 figures are a record of that day's runs, not a claim about
+  today's, so they stay as written.
+- **Gate:** the test project builds under `-warnaserror` and
+  `MutationGateTests|GateScriptTests|PlanDocumentTests|ToolDocumentationTests` is **63 passed, 0 failed,
+  0 skipped (17 s)** — the document tests read plan.md's structure and the script tests read
+  `mutation.sh`, so neither is a prose check and both ran. Nothing pushed.

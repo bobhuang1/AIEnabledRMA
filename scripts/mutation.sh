@@ -62,18 +62,20 @@ DATABASE=rma-mutation-pg
 BASELINE=mutation/baseline.json
 WORK=$(mktemp -d)
 TREE="$WORK/tree"
-# One project per concern rather than one for the whole Domain assembly. A mutant pays for the test
-# filter its shard runs, and the measured filter is not spread evenly: six classes are 92% of it
-# (WebhookDedupeTests 56 s, PaymentAuditTests 23 s, WebWizardTests 21 s, RequestConcurrencyTests
-# 13 s, PaymentReconciliationTests 9 s, RetentionPruneTests 6 s) while the 25 policy tests cost
-# 0.1 s. Sharded, a policy mutant stops paying for a web host boot it cannot reach.
+# One project per concern rather than one for the whole Domain assembly, and what a shard's filter costs
+# is the order in it rather than its length: a mutant stops at the first test that fails, so a slow class
+# early in the filter is paid by every mutant the classes after it would have killed. Measured 2026-12-05
+# on the policy shard, the same 95 mutants each way: with WebWizardTests (35 host tests, 2 m 10 s) in the
+# filter, 1 h 54 m 44 s, about 72 s a mutant; with the class out of it, 2 m 22 s on the runner, about
+# 1.5 s a mutant.
 #
-# What a mutant does not pay is a rebuild of its own. The 190.6 s figure this comment used to carry
-# was a whole `--no-incremental` build of the test project with one file touched, not a per-mutant
-# price: measured all-in, retention was about 13 s a mutant against an 11 s filter and the policy
-# shard about 52 s against a 131 s filter. So the split is worth the difference in filter passes -
-# about a quarter of the work - and a shard exists so its report can be attributed, checked and
-# budgeted on its own, not because the split is what makes a run affordable.
+# The 190.6 s figure this comment used to carry was a whole `--no-incremental` build of the test project
+# with one file touched, not a per-mutant price, and the model that replaced it - "a mutant pays its
+# shard's filter, so a split is worth the difference in filter passes" - was wrong in the same
+# direction. Sharding is still worth about a quarter of the work, but a shard exists first so its report
+# can be attributed, checked and budgeted on its own: the policy shard's wizard class left the filter on
+# 2026-12-05 once the two mutants it alone killed were pinned in the fast suite, and a class is only
+# ever where a mutant happens to die, which is a thing that can move.
 PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks privacy"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.
