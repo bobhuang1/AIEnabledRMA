@@ -2995,3 +2995,33 @@ id-to-name table — the earlier probe read `source` and stopped.
   `scripts/mutation.sh` and the README now say where the attribution comes from.
 - **Gate:** `MutationGateTests` **43 passed, 0 failed, 0 skipped (14 s)**, `-warnaserror` build clean,
   and `GateScriptTests` with it over the same documents. No budget moved, nothing pushed.
+## 2026-12-05 — The policy shard measured without the wizard tests
+
+`killers` read the wizard class off 37 of the shard's 94 killed mutants and as the only killer of two.
+That is an inference from a report, so it was measured: a throwaway branch (`mutation/wizard-free-policy`,
+`d37c3b2`, from `66112b7`) drops `FullyQualifiedName~WebWizardTests` from
+`mutation/stryker-domain-policy.json`, and the shard was dispatched once against it — run `47556217677`,
+`projects: domain-policy`, `measure: true`.
+
+- **The survivors are exactly the two.** 95 mutants tested, **92 detected, 3 survivors, 0 never
+  executed, 0 timed out**, with the same 46 excluded rows as the committed run:
+  `RmaPolicyEvaluator.cs:170:19` (String `$""`) and `:170:9` (Statement `;`), both killed only by
+  `WebWizardTests.Confirming_a_return_persists_the_request_and_its_line`, plus the known equivalent
+  `305:18`. The prediction and the measurement agree mutant for mutant.
+- **The class really was out of the run.** The new report's `killers` output is 92 lines, 0 unresolved
+  ids and **0 mentions of `WebWizardTests`**, while the other three still kill what they killed:
+  `RmaPolicyEvaluatorTests` on 88 lines, `RmaWorkflowTests` on 34, `McpPolicyToolTests` on 15, and
+  `RequestConcurrencyTests` on none — as in the full-filter run.
+- **What it cost, measured against measured.** The wizard-free job ran **2 m 22 s**
+  (18:51:58 → 18:54:20Z) for the 95 mutants; the committed full-filter job in `47484013637` ran
+  **1 h 54 m 44 s** (05:28:38 → 07:23:22Z). The split is therefore worth about 48× on this shard, and
+  the ~17-minute projection made from an 11-second filter pass was wrong in the same direction: a mutant
+  here costs about 1.5 s, not a filter pass. That contradicts the "a mutant pays its shard's filter"
+  model quoted in `scripts/mutation.sh`, the README and plan §9; correcting that model is its own
+  change, not one to make from a single run.
+- **Not applied.** `main`'s filter is unchanged. The branch was deleted after the run and its commit
+  `d37c3b2` was never on `main`; the report is kept as artifact
+  `mutation-reports-domain-policy-47556217677-1` for 30 days. A split now costs exactly two survivors, so
+  it needs two tests that kill `170:9` and `170:19` outside the wizard — or a named allowance of three.
+- **Gate:** no source changed on `main`, so there was nothing to build or test; the evidence is the
+  artifact and the dispatch receipt above. `main` is at `66112b7` with a clean tree.
