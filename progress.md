@@ -2644,3 +2644,40 @@ unmutated file at **55 passed, 0 failed, 0 skipped**.
   already and untouched by the change.
 - **Gate:** `MutationGateTests` + `MutationTrialTests` **44 passed, 0 failed, 0 skipped**, the new
   test red on the old workflow (`1 failed, 0 passed`, 132 ms) and green on this one.
+
+## 2026-12-05 — The expired-draft clock mix was the only one in the mutation shards
+
+The defect `WebWizardTests` had — a host pinned to an anchor read from the wall clock, compared
+against data read from the wall clock at another instant — was looked for in every test class the six
+`mutation/stryker-*.json` filters name. It appears once.
+
+- **Where a frozen clock exists at all.** `WebWizardTests` is the only class in the suite that installs
+  one: `WizardFactory` registers a `FrozenTimeProvider` and a `ClockOver` at the anchor's midnight, so
+  one anchor serves every session of a run. Its single remaining wall-clock read is `SeedAnchor`
+  itself, which is safe precisely because the host and the seed data are both pinned to it, and the
+  backdate is now taken from `AnchorInstant` (`5ab79f6`, pushed in `f0fa18f`).
+- **Everything else starts from a literal or reads the wall clock on both sides.** The clock-taking
+  classes agree on a fixed instant: `RmaWorkflowTests` (`Now = 2026-09-29T12:00Z`), `RequestConcurrencyTests`
+  and `PaymentReconciliationTests` (`2026-11-22T09:00Z`), `OperatorServiceTests` (`Now`, `Later =
+  Now.AddHours(1)`), `RmaPolicyEvaluatorTests` (`Today = 2026-09-29`), and `McpPolicyToolTests`, whose
+  dates arrive as arguments (`"2026-09-29"`). The rest take no clock: `OperatorPolicyTests`,
+  `PaymentMismatchReasonTests`, `ReviewItemMoneyTests`, `DbAdminReviewQueueReportTests`,
+  `DbAdminStatsTests`, `DbAdminReconcileReportTests`, `RetentionPruneTests`, `RetentionPolicyTests`,
+  `PiiRedactorTests`.
+- **The wall-clock reads inside a filter, each read in full.** `WebhookEventLedgerTests` stamps
+  `ReceivedAtUtc`/`CreatedAtUtc` on rows it inserts and asserts identity, effects and linkage;
+  `EfWebhookEventLedger` reads no clock at all, so nothing compares a stamped row to a frozen instant.
+  `WebhookDedupeTests` signs a delivery with `DateTimeOffset.UtcNow.ToUnixTimeSeconds()` and the host
+  validates against `TimeProvider.System` — the same clock on both sides, minutes-wide window.
+  `TriageRefusalTests`, the one class the privacy filter names by a method (`..._stored_with_the_statement_the_pipeline_redacted`),
+  builds `new FakeClock(DateTimeOffset.UtcNow)` and stamps rows at `DateTimeOffset.UtcNow` in the same
+  instant; its seven reads are otherwise one `now` per test, offset by days and read back through
+  `AddDays(-7)`/`AddDays(-30)` cutoffs, and the one comparison to the wall clock allows five minutes of
+  drift, so a second between the two cannot change a verdict.
+- **What this buys.** No shard's result can change with the hour its job started, so the two policy
+  reports now running at `f0fa18f` and run 14 are a like-for-like comparison — which is what the
+  95/1/0 budget waits on.
+- **Gate:** the five `DateTime.UtcNow`/`DateTimeOffset.UtcNow` reads in `WebhookEventLedgerTests` (4)
+  and `WebhookDedupeTests` (1), the one in `WebWizardTests` (1, `SeedAnchor`) and the seven in
+  `TriageRefusalTests` are every wall-clock read in the classes and methods the six filters name, each
+  read at the line it is used; no source or test file changed by the audit.
