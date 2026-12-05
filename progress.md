@@ -3237,3 +3237,22 @@ changes reached `LiveDatabase`, which every live suite uses.
   with two named equivalent survivors (`domain-policy` and `domain-webhooks`) and zero never-executed in
   every shard, so `plan.md` §9's first row has nothing left that is ours to close.
 - **Gate:** the command above, at this commit, in the SDK container the gate pins.
+## 2026-12-06 — The policy shard's gate passes at the new budget, which is the last thing §9 held
+
+The budget was written on 2026-12-05 and the filter changed the same day, but the gate itself had never
+been run against the tree it now describes: a budget that no run has compared is a JSON file.
+
+- **`MUTATION_PROJECTS=domain-policy scripts/mutation.sh` at this commit: exit 0**, with the script's own
+  summary — `detected: 94`, `survivors: 1`, `never executed: 0`, `mutants: 95`, `not counted: 46`,
+  `budget: 1 survivors, 0 never executed, of 95 mutants`, and `mutation survivors within budget`.
+- **The run reproduces the wizard-free measurement exactly.** 95 mutants and one survivor is the number
+  the shard reported after `WebWizardTests` left the filter, so the class was not carrying coverage the
+  fast suite lacked: 94 of 95 mutants are still detected without it.
+- **The one survivor is the budgeted equivalent**, the `out` parameter at `RmaPolicyEvaluator.cs:305:18`
+  that no caller reads; a second survivor would have taken the shard over its allowance and failed the run.
+- **What this closes.** `plan.md` §9's first row had two halves left: the shards without budgets and the
+  policy shard's gate. Every shard now has a budget and the one that changed today has been run against
+  it, so the only remaining step for that row is a CI dispatch on a pushed commit — an action on the
+  remote, not work in the tree.
+- **Gate:** the command above, exit 0, on the committed tree; the temporary PostgreSQL and work tree were
+  removed afterwards.
