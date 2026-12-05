@@ -2505,3 +2505,40 @@ is still the fix, because those proofs rested on the callers that exist and the 
   passed, 0 failed, 0 skipped**; the trial above reported 69 killed with its control green. The operations budget still needs
   two agreeing reports at one commit, which is the runner's hours, not this host's minutes, so
   `domain-operations` stays ungated and unrecorded in `mutation/baseline.json`.
+
+## 2026-12-05 — The policy shard's second report is not comparable, and its one disagreement is not a kill
+
+The policy budget was to be written from run 14 (`47391959299`, `fd9b9c5`, **95 tested, 94 killed, 1
+survived**, 46 rows excluded) once run 15 (`47442123576`, `d41d7d8`, artifact
+`mutation-reports-domain-policy-47442123576-1`, **95 tested, 95 killed**, the same 46 excluded) agreed
+with it. It does not. Both reports hold the same 141 mutant rows — keyed by file, start and end
+position, mutator and replacement, not by line alone — and differ on exactly one status.
+
+- **The disagreement.** `RmaPolicyEvaluator.cs:305:18` — the `String mutation` that replaces
+  `ruleId = string.Empty;` with `"Stryker was here!"` in `MatchesFraudIndicator`'s not-found exit — is
+  **Survived** in run 14 and **Killed** in run 15. Every other row has the same status, and the two
+  trees differ only in the workflow, README, plan, progress and `MutationGateTests`, none of which is
+  the policy source or its filter.
+- **Its killer is one test, and it "killed" thirty mutants.** The `killedBy` sets differ on 30 mutants,
+  and every difference is the same id added and nothing removed from either side:
+  `1c4fbe3106ee57512ba9ca40d540d398099cddd70c0f7e513a3b5df30057feb1`, which is
+  `AIEnabledRma.Tests.WebWizardTests.A_draft_past_the_capability_window_refuses_every_step`. It is the
+  only killer of the 305:18 mutant and the thirtieth extra attribution: one test failing in a subset of
+  the mutant sessions, not thirty mutants being caught by what that test asserts.
+- **It does not reproduce.** The mutant was applied alone to `RmaPolicyEvaluator.cs` on this tree, the
+  Domain assembly rebuilt (0 warnings, 0 errors), and the shard's whole filter run — the five classes
+  `RmaPolicyEvaluatorTests`, `RmaWorkflowTests`, `McpPolicyToolTests`, `RequestConcurrencyTests` and
+  `WebWizardTests`: `dotnet test` printed `Passed!`, so the trial's verdict is **SURVIVED**, with the
+  unmutated `RmaPolicyEvaluatorTests` control green at **43 passed, 0 failed, 0 skipped**.
+- **Why it cannot be a kill.** The mutation writes the `out` parameter on the path where
+  `MatchesFraudIndicator` returns false, and the only caller reads `ruleId` inside
+  `if (MatchesFraudIndicator(...))`, so the value never reaches an assertion. Run 14's survivor is the
+  reading that matches the code, and the policy trial list has always excluded this mutant — its 29th
+  survivor, an `out` parameter nobody reads.
+- **What follows.** No budget is written from a pair that disagrees, so `domain-policy` stays ungated,
+  and `mutation/baseline.json`, the README, plan §9 and `MutationGateTests` are unchanged. A third
+  report at `d41d7d8` — a nightly run, or a fresh dispatch — can pair with run 14 or run 15, and a
+  second kill of 305:18 would still not be evidence until it reproduces here.
+- **Gate:** the comparison covers the same 141 keys and reports **1 status difference** and **30
+  `killedBy` differences**, all of them that one id; the local trial ran **1 mutant, 0 killed, 1
+  survived** with its control green; no source, budget or ungated list changed.
