@@ -2705,3 +2705,32 @@ against data read from the wall clock at another instant — was looked for in e
 - **Gate:** 5/5 green at the current anchor and 1/1 green in the shifted-anchor (post-midnight) case,
   working tree clean; no source, test or workflow file changed by this check and no run was
   dispatched.
+
+## 2026-12-05 — The two `domain-operations` measurements, and where their reports are
+
+Both were dispatched with `projects=domain-operations` and `measure=true` at `1699969`
+(`1699969ec98172bb049e28410c0fdf6eccc212aa`) on `main`, to be the two reports a budget is written
+from. One is still running and the other never started.
+
+- **`47477823619`** — created and started 2026-12-05T04:17:12Z, attempt 1. The job `mutation
+  domain-operations` is in progress; the other five completed as "... - not named by this dispatch".
+  Its ceiling is 360 minutes, so it ends by 10:17:12Z. On success its report is the artifact
+  `mutation-reports-domain-operations-47477823619-1` — the upload step names artifacts
+  `mutation-reports-<project>-<run id>-<attempt>`, retention 30 days.
+- **`47477934990`** — created 2026-12-05T04:18:27Z, attempt 1, and **cancelled at 04:34:55Z with no
+  job ever started**: it was pending in the workflow's then-single concurrency group
+  `mutation-mutation`, and the 04:34:53Z `domain-policy` dispatch (`47479411032`) displaced it. It has
+  no artifact and never will; the cause is recorded under the concurrency entry above.
+- **How to find them later.** Repository `bobhuang1/AIEnabledRMA`, workflow `mutation.yml`;
+  `GET /repos/bobhuang1/AIEnabledRMA/actions/runs/47477823619` and `.../47477934990`, artifacts at
+  `.../actions/runs/<id>/artifacts`.
+- **How the report is counted.** Download the artifact into `mutation-reports/domain-operations/` and
+  run `perl scripts/mutation-report.pl count mutation-reports/domain-operations domain-operations`,
+  which prints `project|survived|detected|timedout|never|mutants|excluded`.
+- **What the pair is.** One report and no second, so `domain-operations` still has no pair. `1699969`
+  predates `5ab79f6`, so its `WebWizardTests` still carries the expired-draft clock defect — harmless
+  for a job that ends before 00:00Z, which this one does, but it means the two reports should come
+  from one tag on a tree that carries the fix. That plan is `operations-measure-per-shard`, with both
+  dispatches on it (the concurrency entry above).
+- **Gate:** the ids, heads, timestamps, job states and artifact lists above were read from the API at
+  2026-12-05T05:38Z; no run was dispatched and no source file changed by this entry.
