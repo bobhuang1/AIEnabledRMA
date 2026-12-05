@@ -2764,3 +2764,34 @@ from. One is still running and the other never started.
   same test set, and the next measurement carries both the fix and this guard.
 - **Gate:** guard 1 passed on the committed tree and 1 failed on the reverted line, each run's count
   above; working tree clean apart from this entry and the guard.
+
+## 2026-12-05 — A stub job cannot take the group of the shard it is not measuring
+
+The measurement pair dispatched at 06:07Z lost its second policy run to the pair's own sibling.
+`47484022318` (domain-policy at `f0fa18f`) was cancelled at 06:07:53Z, two seconds after the
+domain-operations dispatch `47487315990` queued at 06:07:51Z, with `cancel-in-progress: false` set and
+different shards involved. `47487315990`'s job list says how: `mutation domain-policy - not named by
+this dispatch` → `completed cancelled`. A matrix job takes its concurrency group before its steps run,
+so the stub a dispatch starts for every shard it did not name holds that shard's group while it waits
+to skip its step, and a pending run in a group is what GitHub cancels when a newer run joins it.
+
+- **The change.** `.github/workflows/mutation.yml`: the group now reuses the membership test the job's
+  name already uses — a shard the dispatch named keeps `mutation-mutation-<shard>`, so two dispatches
+  for one shard still serialise and still replace each other's waiting run, and a stub gets
+  `mutation-mutation-not-named-<shard>`, where only another stub can join it.
+- **Held by a test.** `MutationGateTests.A_shard_this_dispatch_did_not_name_waits_in_its_own_group`:
+  the group keeps `matrix.project`, carries the same
+  `contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))` test the
+  name uses, and contains `not-named`.
+- **Red first.** Against the unmodified workflow the guard failed — `Assert.Contains() Failure:
+  Sub-string not found`, **1 failed, 0 passed, 126 ms**; after the change `MutationGateTests` is
+  **38 passed, 0 failed, 0 skipped (12 s)**.
+- **The older naming test moved with it.**
+  `A_job_is_named_after_its_shard_and_an_unselected_job_says_what_it_skipped` counts the readers of
+  the membership test; the group is now the fourth, so its 3 became 4 (it failed on 3 until then) and
+  its docstring names all four.
+- **What it does not fix.** The two operations measurements queued at `f0fa18f` (`47487315990`
+  running, `47488874821` pending) came from a tree without this change, so their stubs still take
+  shard groups; it applies to the first dispatch made after it is pushed.
+- **Gate:** `MutationGateTests` **38 passed, 0 failed, 0 skipped (12 s)**, the guard red first at
+  1 failed / 0 passed (126 ms); the workflow parses as YAML with the new group. Nothing pushed.

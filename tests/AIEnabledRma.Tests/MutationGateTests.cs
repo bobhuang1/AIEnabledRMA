@@ -482,6 +482,44 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A shard a dispatch did not name waits in a group of its own, so its stub cannot take, or
+    /// give up, the group of the shard that is being measured.
+    /// </summary>
+    /// <remarks>
+    /// A matrix job takes its group before its steps run, so the stub a dispatch starts for every
+    /// shard it did not name holds that shard's group while it waits to skip its step. Measured
+    /// 2026-12-05: the domain-operations dispatch of 06:07:51Z started a `domain-policy - not named
+    /// by this dispatch` job that joined `mutation-mutation-domain-policy` and cancelled the pending
+    /// domain-policy run `47484022318` two seconds later - the run that was to be the second half of
+    /// the policy budget. The group therefore has to say which side of the dispatch a job is on: the
+    /// named shard keeps its group, and a stub gets one that only another stub can join.
+    /// </remarks>
+    [Fact]
+    public void A_shard_this_dispatch_did_not_name_waits_in_its_own_group()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        var jobGroup = Regex.Match(
+            workflow,
+            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>\S+)",
+            RegexOptions.CultureInvariant);
+
+        Assert.True(jobGroup.Success, "the mutation job declares no concurrency group");
+
+        var group = jobGroup.Groups["group"].Value;
+
+        // The shard is still in the name, or every shard shares one group again.
+        Assert.Contains("matrix.project", group, StringComparison.Ordinal);
+
+        // And the membership test the job's name already uses decides the group too, so the two
+        // cannot disagree about which shard this job is.
+        Assert.Contains("contains(format(' {0} ', github.event.inputs.projects)", group, StringComparison.Ordinal);
+
+        // A shard this dispatch did not name has to land somewhere else.
+        Assert.Contains("not-named", group, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The wizard fixture gets its clock from the anchor and from nowhere else, so an expired-draft
     /// rule cannot be tested against one instant and judged against another.
     /// </summary>
@@ -921,9 +959,9 @@ public sealed class MutationGateTests
     /// `mutation`, those five are green ticks that read as five gated shards beside the one that ran,
     /// and a skipped step does not appear in a run's check list at all - the only evidence is a log
     /// nobody opened. The name carries the shard and says which jobs were not named, and the job that
-    /// was not named has a step named after the one it stood in for. The three readers of the selection
-    /// - the name and the two steps - are asserted to share one membership test, so a shard cannot be
-    /// named as run and announced as skipped.
+    /// was not named has a step named after the one it stood in for. The four readers of the selection
+    /// - the name, the concurrency group and the two steps - are asserted to share one membership test,
+    /// so a shard cannot be named as run and announced as skipped, or wait in another shard's group.
     /// </remarks>
     [Fact]
     public void A_job_is_named_after_its_shard_and_an_unselected_job_says_what_it_skipped()
@@ -957,7 +995,8 @@ public sealed class MutationGateTests
 
         var membership = "contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))";
 
-        Assert.Equal(3, Regex.Matches(workflow, Regex.Escape(membership)).Count);
+        // Four: the job's name, its concurrency group, and the run and skip conditions.
+        Assert.Equal(4, Regex.Matches(workflow, Regex.Escape(membership)).Count);
 
         var conditions = Regex.Matches(workflow, @"(?m)^        if: \$\{\{ (?<condition>.+) \}\}$")
             .Select(match => match.Groups["condition"].Value)

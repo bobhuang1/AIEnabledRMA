@@ -61,8 +61,19 @@ jobs:
     # waiting run, which is the same shard measuring twice, and two for different shards never meet.
     # cancel-in-progress stays false — a running measurement is hours of work and a newer dispatch is
     # not a reason to throw it away.
+    #
+    # A job takes its group before its steps run, so the stub every dispatch starts for a shard it did
+    # not name holds that shard's group while it waits to skip its step, and a pending run in the group
+    # is what GitHub cancels when a newer one joins. Measured 2026-12-05: the domain-operations
+    # dispatch of 06:07:51Z started a `domain-policy - not named by this dispatch` job, which joined
+    # `mutation-mutation-domain-policy` and cancelled the pending domain-policy run 47484022318 two
+    # seconds later - the run that was to be the second half of that shard's budget. So the group says
+    # which side of the dispatch a job is on: a shard the dispatch named keeps its own group and still
+    # serialises against another dispatch for the same shard, and a stub gets a group only other stubs
+    # can join. The membership test is the one the job's name uses, so the two cannot disagree about
+    # which shard a job is.
     concurrency:
-      group: mutation-${{ github.workflow }}-${{ matrix.project }}
+      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}
       cancel-in-progress: false
 
     # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
