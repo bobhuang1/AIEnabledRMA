@@ -3166,3 +3166,29 @@ are **1 h 54 m 44 s** with `WebWizardTests` in the filter (`47484013637`) and **
 - **Gate:** `MutationGateTests|PlanDocumentTests|ToolDocumentationTests|GateScriptTests` **63 passed, 0 failed
   (10 s)** with the project built under `-warnaserror`, and a repo-wide grep finds the claim in no `.sh`,
   `.md` or `.yml` file outside the dated journal entries.
+## 2026-12-05 — The two tier-rule mutants are pinned in the fast suite, so the split needs no allowance
+
+The request was to take `WebWizardTests` out of the policy shard's filter now that a wizard-free run put
+two extra survivors at `RmaPolicyEvaluator.cs:170:9` and `:170:19`, and to either kill them or record a
+named allowance of three. Both halves were already done at `4a7510a`, and this cycle is the proof rather
+than the change.
+
+- **The split is in the filter.** `mutation/stryker-domain-policy.json` names
+  `RmaPolicyEvaluatorTests|RmaWorkflowTests|McpPolicyToolTests|RequestConcurrencyTests`, and
+  `WebWizardTests` appears in neither the filter nor the shard's config.
+- **The budget asks for no allowance.** `mutation/baseline.json` records `domain-policy` at **95 mutants,
+  1 survivor, 0 no-coverage** (2026-12-05), and that survivor is the named equivalent at `305:18`, an `out`
+  parameter no caller reads. Three survivors would have been the allowance; there is one, and it is not a
+  hole.
+- **Both mutants are now proven dead in the fast suite alone, rerunnably.** They sat on
+  `fired.Add($"warranty.tier:{tier.Name}")`, the covered-tier rule id the wizard class was the only killer
+  of. `mutation/trials/policy-tier-rule-id.txt` applies each to the evaluator, rebuilds Domain and runs
+  `A_covered_tier_records_the_plan_the_decision_was_judged_against`: **2 rows, 2 killed, 0 survived**, and
+  the control run of `RmaPolicyEvaluatorTests` is **44 passed, 0 skipped (407 ms)**. `--check` resolves
+  both rows against the file before docker starts, so a moved line fails the check instead of the trial.
+- **What that means for the shard.** A class leaving a filter is safe to do exactly when every mutant only
+  it killed has a test that kills it in the filter that stays; that is now true for both, and the budget's
+  95/1 is the same population and the same survivor the wizard-free run reported.
+- **Gate:** `MutationGateTests|PlanDocumentTests|ToolDocumentationTests|GateScriptTests` **63 passed, 0 failed
+  (10 s)** with the project built under `-warnaserror`, and the trial above is the measurement the pins rest
+  on.

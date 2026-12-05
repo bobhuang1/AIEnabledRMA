@@ -1,0 +1,15 @@
+# The two mutants `WebWizardTests` was the only killer of, and the fast test that kills them now.
+#
+# They were the reason the wizard class sat in the policy shard's filter: with it removed on 2026-12-05
+# the shard's run reported two extra survivors at `RmaPolicyEvaluator.cs:170:9` and `:170:19`, the
+# covered-tier rule id. `A_covered_tier_records_the_plan_the_decision_was_judged_against` asserts
+# `MatchedRuleIds` carries it, and the wizard-free shard then reported 95 mutants, 94 detected, one
+# survivor — so these rows are the rerunnable proof that the class is not needed for either.
+#
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+#
+# The second row is Stryker's string mutation of the interpolated id to the empty string; the first is
+# the statement's removal, which takes the id out of the trace the same way. A blank replacement deletes
+# the text.
+170@fired.Add($"warranty.tier:{tier.Name}");@@A_covered_tier_records_the_plan_the_decision_was_judged_against
+170@$"warranty.tier:{tier.Name}"@""@A_covered_tier_records_the_plan_the_decision_was_judged_against
