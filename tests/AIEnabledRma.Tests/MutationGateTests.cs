@@ -482,6 +482,37 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The wizard fixture gets its clock from the anchor and from nowhere else, so an expired-draft
+    /// rule cannot be tested against one instant and judged against another.
+    /// </summary>
+    /// <remarks>
+    /// This is the defect that made run 15 disagree with run 14. `SeedAnchor` is read from the wall
+    /// clock once, and the host is frozen at its midnight; the expiry test then backdated a draft
+    /// with `DateTimeOffset.UtcNow`, which is 31 days minus however much of the anchor day has run,
+    /// so the draft stopped being expired at 00:00 UTC. One MTP test host serves a whole Stryker run,
+    /// so every session after midnight failed that test: 30 mutants of the policy shard carried it as
+    /// an extra killer, and `RmaPolicyEvaluator.cs:305:18` - which ran in that tail - was reported
+    /// killed in run 15 and surviving in run 14. The fixture may read the wall clock once, in the
+    /// anchor both the host and the seed data are pinned to; a second read is the bug.
+    /// </remarks>
+    [Fact]
+    public void The_wizard_fixture_reads_the_wall_clock_only_where_it_pins_the_host()
+    {
+        var text = RepositoryText("tests", "AIEnabledRma.Tests", "WebWizardTests.cs");
+
+        // An instant, unlike a date, is compared against the frozen host; nothing in a test body
+        // may take one from the wall clock.
+        Assert.DoesNotContain("DateTimeOffset.UtcNow", text, StringComparison.Ordinal);
+
+        // One read of the wall clock, and it is the anchor the host is frozen at.
+        Assert.Equal(1, Regex.Matches(text, @"DateTime\.UtcNow").Count);
+        Assert.Contains(
+            "SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow)",
+            text,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// One cost model, in every file that states one: a mutant pays the filter its shard runs.
     /// </summary>
     /// <remarks>

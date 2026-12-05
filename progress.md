@@ -2734,3 +2734,33 @@ from. One is still running and the other never started.
   dispatches on it (the concurrency entry above).
 - **Gate:** the ids, heads, timestamps, job states and artifact lists above were read from the API at
   2026-12-05T05:38Z; no run was dispatched and no source file changed by this entry.
+
+## 2026-12-05 — The wizard fixture's clock is held to one wall-clock read
+
+- **The two questions are one cause.** The 30 extra killers in run 15 are the tested mutants with id
+  ≥ 1491 — the run's post-midnight tail (22:53:53Z on 2026-12-04 to 00:42:32Z on 2026-12-05, one MTP
+  host for the whole run, so one anchor). The disagreement at `RmaPolicyEvaluator.cs:305:18` is the
+  same event: that mutant is id 1537, inside that tail, and
+  `WebWizardTests.A_draft_past_the_capability_window_refuses_every_step` is the only killer the run
+  15 report lists for it — a test failing on its own `Expected: Gone, Actual: OK`, not a mutant
+  anyone caught. Applied alone on this host the mutant survives, which is what run 14 recorded.
+- **The fix is `5ab79f6`** (in `f0fa18f`, on `origin/main`): the draft is backdated from
+  `AnchorInstant`, the instant the host's clock is frozen at, so the age is exactly 31 days whatever
+  the wall clock says.
+- **Held by a test.** `MutationGateTests.The_wizard_fixture_reads_the_wall_clock_only_where_it_pins_the_host`
+  reads `WebWizardTests.cs` and fails if `DateTimeOffset.UtcNow` appears anywhere, or if
+  `DateTime.UtcNow` appears anywhere but the `SeedAnchor` line — the one read the host and the seed
+  data share.
+- **Red first.** With the line reverted to `DateTimeOffset.UtcNow.AddDays(-31)` the guard failed —
+  `Assert.DoesNotContain() Failure: Sub-string found`, **1 failed, 0 passed, 151 ms**; on the
+  committed file it passes (**238 ms**), and after restoring the file it passes again (**209 ms**).
+- **Measured with the mutant in place.** Applied alone to `RmaPolicyEvaluator.cs` line 305, the
+  shard's whole filter passes: **145 passed, 0 failed, 0 skipped, 2 m 58 s** at the current anchor,
+  and **145 passed, 0 failed, 2 m 49 s** with the anchor a day back — the post-midnight condition that
+  used to fail this test. The mutant survives either way, which is what run 14 recorded and what the
+  budget will carry as its one equivalent survivor.
+- **Why it does not disturb the pair in flight.** `MutationGateTests` is not named by any
+  `mutation/stryker-*.json` filter, so the two policy reports running at `f0fa18f` still measure the
+  same test set, and the next measurement carries both the fix and this guard.
+- **Gate:** guard 1 passed on the committed tree and 1 failed on the reverted line, each run's count
+  above; working tree clean apart from this entry and the guard.
