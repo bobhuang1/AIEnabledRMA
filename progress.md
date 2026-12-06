@@ -3582,3 +3582,37 @@ another note beside them.
   privacy is still outstanding; rows 2–5 cannot be advanced from this machine at all.
 - **Gate:** `PlanDocumentTests` and `MutationGateTests` on this tree — **47 passed, 0 failed, 0 skipped** — after a
   `-warnaserror` build in the pinned SDK image.
+
+## 2026-12-06 — The two survivors the other budgets allow are equivalent, read against the code
+
+The privacy shard's sixth allowed survivor turned out to be a hole rather than an equivalent, so the two the
+others still allow were read the same way: against the code the mutant reaches, not against the reason written
+beside it. Both hold, and neither can be pinned.
+
+- **`RmaPolicyEvaluator.cs:305:18` (policy, the `String` mutation of `ruleId = string.Empty` to
+  `"Stryker was here!"`) cannot be observed.** `MatchesFraudIndicator` is private with one call site —
+  `Evaluate`, line 76 — which reads `fraudRuleId` only inside the true branch (`fired.Add(fraudRuleId)`). The
+  mutation is on the false path, where the parameter is written for definite assignment and read by nothing, so
+  no assertion inside the shard's filter or outside it separates the two files. The budget stays at one.
+- **`EfWebhookEventLedger.cs:50:17` (the explicit `await transaction.RollbackAsync`) cannot be observed either.**
+  The mutant drops the rollback from the branch where the insert returned no rows. `await using var transaction`
+  disposes the transaction uncommitted, and a disposed transaction is rolled back, so the answer (`false`), the
+  row filed (none) and the rollback are the same. The measurement agrees rather than replacing the reading: the
+  mutant survived both runs of 2026-12-04, and `The_same_delivery_is_recorded_once` — which reaches line 50 —
+  requires the third delivery on the same context to be accepted after the refused second one, which an open
+  transaction would refuse, then finds two events and two items. Those tests run against a live PostgreSQL and
+  `Assert.Skip` without one, so a skipped suite could not have produced the guard kill recorded in the same runs.
+- **Nothing was pinned, because nothing can be.** Neither mutant changes an answer, so there is no assertion that
+  would fail on it. The entry of 2026-12-05 reached this reading for the same three mutants; what is new is that
+  the privacy hole has shown what an unchecked reason costs. Both files are older than their measurements — the
+  policy file last changed on 2026-12-03 (`75d99f3`), the ledger on 2026-11-23 (`28e0401`) — so the lines the
+  budgets name are the lines read.
+- **One claim beside them was wrong, and is corrected in place.** § 9 row 1 said the webhooks budget "records two
+  survivors", which stopped being true on 2026-12-05 when `A_blank_number_is_answered_without_a_lookup` killed the
+  blank-number `return`; `mutation/baseline.json` has recorded one since. The sentence now says what the file says.
+- **The plan's closing numbers hold at this commit.** § 9 ends by saying the suite on this tree is 867 passed
+  and that every shard is gated. Measured here rather than read: the suite reports **867 passed, 0 failed, 0
+  skipped (4 m 41 s)** against a live PostgreSQL, and `MUTATION_SELECT=1` prints all six shards under `gated:`
+  with `not gated (no budget): none`. Neither measurement changed a file, so no budget and no test moved.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped** — and the full suite
+  **867 passed, 0 failed, 0 skipped** — after a `-warnaserror` build in the pinned SDK image. Nothing pushed.
