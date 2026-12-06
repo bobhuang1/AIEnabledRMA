@@ -3616,3 +3616,30 @@ beside it. Both hold, and neither can be pinned.
   with `not gated (no budget): none`. Neither measurement changed a file, so no budget and no test moved.
 - **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped** — and the full suite
   **867 passed, 0 failed, 0 skipped** — after a `-warnaserror` build in the pinned SDK image. Nothing pushed.
+
+## 2026-12-06 — The privacy budget is confirmed by a runner pair at the pushed commit
+
+- **The push.** `main` went up `b27ac70..5c288c0`, 24 commits, after `git push --dry-run` printed the ref
+  range; `origin/main` and `HEAD` are the same commit now.
+- **Two dispatches at that commit.** `47707585284` and `47707773880`, both `projects: privacy` with
+  `measure: true` at `5c288c0`. A third, `47707577379`, died 38 seconds in on the runner's connection to the
+  registry — `docker: failed to copy: read tcp …: connection reset by peer` while pulling the SDK image, which
+  the script reported as `FAIL privacy — stryker did not finish` — so nothing was measured, no artifact was
+  uploaded, and it is not part of the pair. The shard's concurrency group runs one privacy job at a time, which
+  is why the second queued behind the first; the pair took about seven minutes end to end.
+- **They agree, mutant for mutant.** Each report counts `5|187|2|0|192|23`: five surviving, 187 detected (two of
+  them by timing out), none never executed, 192 in the population, 23 excluded. `mutation-report.pl compare`
+  prints no difference over all 192 and exits 0, and `survivors` on both trees is byte-identical to
+  `budget-survivors mutation/baseline.json privacy` — the same five keys, on the same lines, for the same
+  replacements.
+- **So the budget was confirmed, not rewritten.** It already read 192 mutants, 5 survivors and 0 never executed
+  on 2026-12-06, from the two runs on this machine that followed the `458` pin; this pair is that number measured
+  at the commit the remote holds, which is what row 1 was waiting for. `mutation/baseline.json` is unchanged —
+  confirming a budget is not editing one — and § 9 row 1 and the README now name the pair instead of saying the
+  row needs a push.
+- **The 38-second failure is worth the line it takes.** It reported `stryker did not finish` for a registry
+  reset, which reads like a shard failure in the check list; the next two dispatches pulled the same image and
+  ran to completion, and nothing in the tree changed for it.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped**. The budget itself is
+  compared by the run rather than by a test: `scripts/mutation.sh` gates against `mutation/baseline.json`, and it
+  is the number the pair above reproduces.

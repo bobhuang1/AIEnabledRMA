@@ -997,8 +997,7 @@ What remains is either a measurement or something only the owner can supply.
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
 
-**Order.** The mutation budget first: every shard now passes its budget, so what remains on that row is a
-dispatch on a pushed commit, which is an action on the remote rather than work in the tree. Then the two
+**Order.** The mutation budget first: every shard now passes its budget, so the dispatch on a pushed commit that the row names is done: `main` went up at `5c288c0` and two dispatches at that commit agree on all 192 mutants. Then the two
 owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
 eval, then payments. The name pass is no longer a gap: it exists, masked 6 of 6 cue-less cases when measured, and
 stays off until a deployment pulls a chat model and accepts one more completion per triage.
@@ -1009,7 +1008,7 @@ then again after one of the six allowed survivors turned out to be a hole rather
 tree records **192 mutants, 187 detected, 5 surviving, 0 never executed** and the gate compares against it
 (`mutation survivors within budget: privacy`). `MUTATION_SELECT=1` reports all six shards gated and none
 ungated, and the suite on this tree is **867 passed, 0 skipped**. What the table still calls open is not
-engineering: row 1 needs a push before the runner pair can be dispatched, and rows 2–5 need the four owner
+engineering: row 1's pair has since run at `5c288c0` — two dispatches, `47707585284` and `47707773880`, each 192 mutants, 187 detected, 5 surviving and 0 never executed, with the same five survivor keys the budget lists — so that row is closed without a number moving, and rows 2–5 need the four owner
 inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
 provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card
 form. Nothing else in this plan can be advanced from this machine.
