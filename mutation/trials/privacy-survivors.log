@@ -1,0 +1,22 @@
+file src/AIEnabledRma.Privacy/PiiRedactor.cs
+project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj
+control PiiRedactorTests
+list mutation/trials/privacy-survivors.txt
+
+line 304 | >= 2 | > 2 | A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not | KILLED
+line 304 | >= 2 and <= 64 | >= 2 or <= 64 | A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not | KILLED
+line 304 | <= 64 | < 64 | A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not | KILLED
+line 322 | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase & RegexOptions.CultureInvariant | A_supplied_customer_name_is_masked_whatever_its_case | KILLED
+line 358 | return false; | return true; | A_blank_text_holds_no_identifier | KILLED
+line 390 | seen + 1 | seen - 1 | A_value_seen_twice_is_counted_twice | KILLED
+line 410 | digits.Length < 13 | digits.Length <= 13 | A_card_that_is_also_phone_shaped_is_still_counted_as_a_card | KILLED
+line 422 | digit *= 2; | digit /= 2; | A_valid_card_of_any_allowed_length_is_redacted | KILLED
+line 425 | digit -= 9; | digit += 9; | A_card_that_is_also_phone_shaped_is_still_counted_as_a_card | KILLED
+line 439 | < 7 | <= 7 | A_phone_at_either_length_bound_is_redacted | KILLED
+line 439 | > 15 | >= 15 | A_phone_at_either_length_bound_is_redacted | KILLED
+line 458 | value.Any(char.IsAsciiLetter) | value.All(char.IsAsciiLetter) | An_identifier_needs_a_letter_and_a_digit | KILLED
+line 458 | value.Any(char.IsAsciiDigit) | value.All(char.IsAsciiDigit) | An_identifier_needs_a_letter_and_a_digit | KILLED
+line 465 | StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries & StringSplitOptions.TrimEntries | An_address_written_with_extra_spaces_keeps_one_placeholder | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    39, Skipped:     0, Total:    39, Duration: 565 ms - AIEnabledRma.Tests.dll (net10.0)

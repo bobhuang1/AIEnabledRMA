@@ -3408,3 +3408,35 @@ owns each.
 - **Gate:** the trial above, then `scripts/verify-all.sh suite` on this tree — exit 0, "all requested gates
   passed", **`Total tests: 848`** — none skipped, which also closes the full-suite run deferred after the digit
   rule.
+
+## 2026-12-06 — The privacy budget does not describe the file, and 14 of its 21 survivors were holes
+
+`plan.md` § 9 row 1 said privacy's budget was stale because the name pass added code to `PiiRedactor`. Running the
+shard at the committed config on this machine says something stronger.
+
+- **Two runs, same survivors.** `MUTATION_MEASURE=1 MUTATION_PROJECTS=privacy scripts/mutation.sh`, twice
+  (about 18 minutes each), each reporting **192 mutants in the population, 171 detected, 21 surviving, 0 never
+  executed**. The committed budget is 178 / 0 / 0. Fourteen of the 192 are mutants of the name-pass code added
+  today; the rest is older code the 2026-12-02 measurement called clean, so the old number cannot simply be
+  "before the new code".
+- **The two runs agree on every survivor and disagree on one entry**: the `Negate expression` on
+  `PiiRedactor.cs:295` was Killed in the first run and Timeout in the second. Under this repository's own rule —
+  a budget is two reports agreeing mutant for mutant — that makes these two runs a measurement and not a budget,
+  and nothing was written into `baseline.json`.
+- **The 21 survivors were triaged, not papered over.** Fourteen are holes and have a test that fails on them
+  alone; seven are equivalent, each with a reason read off the replacement. `mutation/trials/privacy-survivors.txt`
+  is the fourteen, run end to end: **14 rows, 14 killed, 0 survived**, control `PiiRedactorTests` green at
+  **39 passed, 0 failed, 0 skipped**.
+- **Three of those pins needed a second look, and the first versions were wrong.**
+  — The `Logical mutation` on 396 looked like a dropped `value.Contains(p)` arm. It is not: `eq && C` absorbs into
+  `C || D` and the mutant is the original. The row survived the trial, which is what sent me back to read it.
+  — The identifier test used `AB12CD34`, which the serial pattern deliberately does not match without a
+  separator, so the assertion was vacuous and the control run failed; `AB-1234` is the shape that reaches the check.
+  — A 13- or 15-digit card is also phone-shaped, so the text alone cannot tell which rule claimed it. The pin is
+  the count of each kind (`Counts["CARD"]`), which is also what the operator reads in the log.
+- **What is not done.** No budget was written: that needs two runs agreeing mutant for mutant on a pushed commit,
+  and the pins landed after these two runs, so the shard has to be measured again. `plan.md` § 9 row 1 now says
+  that instead of saying the budget is merely stale.
+- **Gate:** the trial above (14 rows, 14 killed, control 39 passed), then `scripts/verify-all.sh suite` on this
+  tree: exit 0, "all requested gates passed", **`Total tests: 864`** (848 plus the 16 this cycle adds), none
+  skipped.

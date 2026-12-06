@@ -361,6 +361,132 @@ public sealed class PiiRedactorTests
     }
 
     [Fact]
+    public void A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not()
+    {
+        var redactor = new PiiRedactor();
+
+        // Two characters is where a Han name often sits, and it is the lower bound of the rule.
+        var shortName = redactor.BeginSession().RedactNames("张伟 reported it", ["张伟"]);
+
+        var atBound = new string('B', 64);
+        var maskedAtBound = redactor.BeginSession().RedactNames("x " + atBound, [atBound]);
+
+        var tooLong = new string('A', 65);
+        var kept = redactor.BeginSession().RedactNames("x " + tooLong, [tooLong]);
+
+        Assert.Contains("[NAME_1]", shortName.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(atBound, maskedAtBound.Text, StringComparison.Ordinal);
+        Assert.Equal("x " + tooLong, kept.Text);
+    }
+
+    [Fact]
+    public void A_supplied_customer_name_is_masked_whatever_its_case()
+    {
+        // People type their own name in lower case; the customer record does not.
+        var result = new PiiRedactor()
+            .BeginSession(customerNames: ["Josephine Smith"])
+            .Redact("josephine smith called about the serial");
+
+        Assert.Contains("[NAME_1]", result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_blank_text_holds_no_identifier()
+    {
+        Assert.False(Session().ContainsIdentifiers("   "));
+    }
+
+    [Fact]
+    public void A_value_seen_twice_is_counted_twice()
+    {
+        var result = Session().Redact("write to ada@example.com, or ada@example.com again");
+
+        Assert.Equal(2, result.Counts["EMAIL"]);
+    }
+
+    [Theory]
+    [InlineData("4111 1111 1111 1111")] // 16 digits
+    [InlineData("4222 2222 2222 2")] // 13 digits, the shortest a card may be
+    [InlineData("4012 8888 8888 1881")] // valid only if the doubled digit is really doubled
+    [InlineData("3782 822463 10005")] // valid only if a doubled digit over nine loses nine
+    public void A_valid_card_of_any_allowed_length_is_redacted(string card)
+    {
+        var result = new PiiRedactor().BeginSession().Redact(card);
+
+        Assert.DoesNotContain(card, result.Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("4222 2222 2222 2")] // 13 digits
+    [InlineData("3782 822463 10005")] // 15 digits
+    public void A_card_that_is_also_phone_shaped_is_still_counted_as_a_card(string card)
+    {
+        // Both are inside the phone pattern's 7..15 digit window, so the text alone cannot tell a
+        // card from a phone: the count of each kind is what says which rule claimed it.
+        var result = new PiiRedactor().BeginSession().Redact(card);
+
+        Assert.Equal(1, result.Counts["CARD"]);
+    }
+
+    [Theory]
+    [InlineData("5551234")] // 7 digits: the shortest a phone may be
+    [InlineData("555123456789012")] // 15 digits: the longest, and not Luhn-valid, so not a card
+    public void A_phone_at_either_length_bound_is_redacted(string number)
+    {
+        var result = new PiiRedactor().BeginSession().Redact(number);
+
+        Assert.DoesNotContain(number, result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_value_that_merely_contains_a_protected_one_is_kept()
+    {
+        // IsProtected has three arms, and the one that matters here is the value containing the
+        // protected serial: without it a serial with an appendix is treated as an identifier.
+        var result = new PiiRedactor()
+            .BeginSession(protectedValues: ["B-1234"])
+            .Redact("the unit AB-1234 failed");
+
+        Assert.Contains("AB-1234", result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_address_written_with_extra_spaces_keeps_one_placeholder()
+    {
+        // The placeholder is keyed by the collapsed match, so the same address typed with two spaces
+        // in one message and one in the next has to land on one index. The role-word trim re-splits a
+        // name candidate and hides this; an address key reaches Collapse directly.
+        var session = new PiiRedactor().BeginSession();
+
+        var first = session.Redact("ship to 2210  Harrison Street").Text;
+        var second = session.Redact("ship to 2210 Harrison Street").Text;
+
+        Assert.Equal(first, second);
+    }
+
+    [Fact]
+    public void A_candidate_split_by_double_spaces_still_matches_the_text()
+    {
+        var result = new PiiRedactor().BeginSession().RedactNames("Priya Raman called", ["Priya  Raman"]);
+
+        Assert.Contains("[NAME_1]", result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_identifier_needs_a_letter_and_a_digit()
+    {
+        var redactor = new PiiRedactor();
+
+        // The pattern needs a separator: a bare letter-and-digit run is refused on purpose, so
+        // "AB-1234" is the shape that reaches HasLetterAndDigit at all.
+        var mixed = redactor.BeginSession().Redact("token AB-1234 was rejected");
+        var lettersOnly = redactor.BeginSession().Redact("token ABCDEFGH was rejected");
+
+        Assert.Contains("[IDENTIFIER_1]", mixed.Text, StringComparison.Ordinal);
+        Assert.Equal("token ABCDEFGH was rejected", lettersOnly.Text);
+    }
+
+    [Fact]
     public void A_full_name_a_recogniser_proposes_is_masked_whole_even_when_a_shorter_name_arrives_first()
     {
         // The candidate list is the model's, so its order is the model's too. Longest first is what

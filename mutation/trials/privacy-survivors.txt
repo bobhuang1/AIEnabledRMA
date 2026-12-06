@@ -1,0 +1,61 @@
+# The privacy shard's survivors, triaged on 2026-12-06, one row per mutant that is a hole.
+#
+# The committed budget says 178 mutants and 0 survivors. Two measurement runs at the committed
+# config on this machine (`MUTATION_MEASURE=1 MUTATION_PROJECTS=privacy scripts/mutation.sh`) both
+# report 192 mutants in the population and the same 21 survivors, so the budget is not describing
+# this file: 14 of the 192 are mutants of the name-pass code added on 2026-12-06, and the extra rows
+# cannot be explained by new code alone. One entry differs between the two runs - the `Negate
+# expression` on `PiiRedactor.cs:295` was Killed in the first and Timeout in the second - so nothing
+# here is a budget; a budget is two agreeing reports, and these two disagree on one mutant while
+# agreeing on every survivor.
+#
+# The rows below are the fourteen holes of those 21. The other seven are equivalent, and each reason
+# is why the mutant cannot change an answer rather than that no test was written:
+#
+#   295 Equality mutation `start <= words.Length - 1`: the loop never drops the last word, and the
+#       only case the two bounds differ on is a final word that is in NotAName - which LooksLikeAName
+#       refuses anyway, so both bounds mask nothing.
+#   382 Block removal of `{ return match.Value; }` for a whitespace key: no recogniser produces one.
+#       Every key is a digits-only run, a collapsed lower-case match, or a supplied name.
+#   396 Logical mutation of the first arm in IsProtected: replacing `eq` with `eq && value.Contains(p)`
+#       gives `(eq && C) || C || D`, which absorbs to `eq || C || D` - the original. Measured, not
+#       assumed: the row was in this list and survived, which is what sent me back to read it.
+#   412 Boolean mutation of Luhn's `return false` for a short number: the call site refuses anything
+#       outside 13..19 digits (`Digits(m.Value).Length is >= 13 and <= 19`), so the guard inside
+#       IsLuhnValid is redundant at the only place it is called.
+#   423 Equality mutation `digit >= 9`: the value tested has just been doubled, so it is even and can
+#       never be 9.
+#   429 Add-to-subtract mutation of `sum += digit`: -s is 0 mod 10 exactly when s is, so the check
+#       digit cannot tell the two directions apart.
+#   458 Logical mutation `Any(letter) || Any(digit)`: every token SerialOrOrder matches contains both
+#       a letter and a digit by construction, so the two operators answer the same on all inputs that
+#       reach the check. Its `Any`/`All` siblings are holes and stay in the list.
+#
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+#
+# Run, one pass over the whole list:
+#   scripts/mutation-trial.sh mutation/trials/privacy-survivors.txt \
+#     --file src/AIEnabledRma.Privacy/PiiRedactor.cs \
+#     --project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj \
+#     --control PiiRedactorTests --log mutation/trials/privacy-survivors.log
+#
+# Verdict: the list was run end to end on 2026-12-06 with the command above — 14 rows, 14 killed, 0
+# survived, and the unmutated file green under `PiiRedactorTests` (39 passed, 0 failed, 0 skipped).
+# `mutation/trials/privacy-survivors.log` is that run. Two rows were removed from an earlier sixteen
+# because they survived: 396 and 458's `||`, now recorded above as equivalent with the reason read off
+# the replacement rather than assumed.
+
+304@>= 2@> 2@A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not
+304@>= 2 and <= 64@>= 2 or <= 64@A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not
+304@<= 64@< 64@A_two_character_name_is_masked_and_a_name_past_the_length_bound_is_not
+322@RegexOptions.IgnoreCase | RegexOptions.CultureInvariant@RegexOptions.IgnoreCase & RegexOptions.CultureInvariant@A_supplied_customer_name_is_masked_whatever_its_case
+358@return false;@return true;@A_blank_text_holds_no_identifier
+390@seen + 1@seen - 1@A_value_seen_twice_is_counted_twice
+410@digits.Length < 13@digits.Length <= 13@A_card_that_is_also_phone_shaped_is_still_counted_as_a_card
+422@digit *= 2;@digit /= 2;@A_valid_card_of_any_allowed_length_is_redacted
+425@digit -= 9;@digit += 9;@A_card_that_is_also_phone_shaped_is_still_counted_as_a_card
+439@< 7@<= 7@A_phone_at_either_length_bound_is_redacted
+439@> 15@>= 15@A_phone_at_either_length_bound_is_redacted
+458@value.Any(char.IsAsciiLetter)@value.All(char.IsAsciiLetter)@An_identifier_needs_a_letter_and_a_digit
+458@value.Any(char.IsAsciiDigit)@value.All(char.IsAsciiDigit)@An_identifier_needs_a_letter_and_a_digit
+465@StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries@StringSplitOptions.RemoveEmptyEntries & StringSplitOptions.TrimEntries@An_address_written_with_extra_spaces_keeps_one_placeholder
