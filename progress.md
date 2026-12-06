@@ -3560,3 +3560,25 @@ found one that does not hold.
   makes the `458` finding a limit of this check and not a proof for the others.
 - **Gate:** `scripts/verify-all.sh suite` on this tree: exit 0, "all requested gates passed", **`Total tests: 867`**,
   none skipped; plus the gate run above and the one-row trial.
+
+## 2026-12-06 — The plan's open table now says what is finished and what only the owner can supply
+
+§ 9 is the file a reader opens to decide what is left. Its rows were accurate about *what* was open and silent
+about how much of it had been closed since the review, so closing it meant checking the claims rather than adding
+another note beside them.
+
+- **The tests the plan names exist.** All nineteen `Class.method` references in `plan.md` resolve in the test tree;
+  the one apparent miss, `OperatorServiceTests.cs`, is a file named in § 9 row 1 rather than a test, and every
+  § 2 finding reads **Resolved** — F4's five refusals are named in backticks rather than as `Class.method`, which
+  is why a regex first reported them as missing, and F7–F9 are Low, which § 8 does not require a test for.
+- **The gate says all six shards are gated.** `MUTATION_SELECT=1` prints `gated: domain-policy domain-operations
+  domain-payment domain-retention domain-webhooks privacy` and `not gated (no budget): none`.
+- **What § 9 now says at the end.** A closing paragraph records that every in-tree item is finished and measured:
+  privacy's **192 mutants, 187 detected, 5 surviving, 0 never executed** from the two runs of the same day, six
+  gated shards, and a suite green at **867 passed, 0 skipped** on this tree. The open rows are named with their
+  owner inputs — the nineteen-article re-read with a regenerated `REVIEWED.sha256`, a real provider key, the Dataverse
+  tenant and app registration, and the Stripe account — plus the push that row 1's dispatch waits on.
+- **What was not done, and why.** Nothing was pushed, so no dispatch was started and the runner-side pair for
+  privacy is still outstanding; rows 2–5 cannot be advanced from this machine at all.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` on this tree — **47 passed, 0 failed, 0 skipped** — after a
+  `-warnaserror` build in the pinned SDK image.

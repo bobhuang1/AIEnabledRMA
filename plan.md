@@ -1003,6 +1003,17 @@ owner-supplied items that unlock product behaviour (the corpus review, then the 
 eval, then payments. The name pass is no longer a gap: it exists, masked 6 of 6 cue-less cases when measured, and
 stays off until a deployment pulls a chat model and accepts one more completion per triage.
 
+**Where this stands at 2026-12-06.** Every in-tree item on this table is finished and measured. `privacy`'s
+budget was rewritten twice the same day: first from two agreeing runs (192 mutants, 186 detected, 6 surviving),
+then again after one of the six allowed survivors turned out to be a hole rather than an equivalent, so the
+tree records **192 mutants, 187 detected, 5 surviving, 0 never executed** and the gate compares against it
+(`mutation survivors within budget: privacy`). `MUTATION_SELECT=1` reports all six shards gated and none
+ungated, and the suite on this tree is **867 passed, 0 skipped**. What the table still calls open is not
+engineering: row 1 needs a push before the runner pair can be dispatched, and rows 2–5 need the four owner
+inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
+provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card
+form. Nothing else in this plan can be advanced from this machine.
+
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval
 measured against a real model, and credentials.
