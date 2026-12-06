@@ -12,8 +12,10 @@
 #   mutation-report.pl count <tree> <project>...              # one row per project, then TOTAL
 #   mutation-report.pl survivors <tree> <project>             # the surviving mutants, one key per line
 #   mutation-report.pl killers <tree> <project>               # one line per kill: the mutant, then the tests that killed it
+#   mutation-report.pl compare <first> <second> <project>      # two runs' reports, compared mutant by mutant
 #   mutation-report.pl budget-survivors <baseline.json> <project>
 #   mutation-report.pl field <baseline.json> <name>           # a top-level field, or nothing
+#
 #   mutation-report.pl entry <baseline.json> <project>        # "yes mutants survivors noCoverage" | "no"
 #
 # A survivor key is
@@ -49,6 +51,10 @@ use warnings;
 use File::Find ();
 use JSON::PP ();
 
+# Keys and replacements carry the source's own characters, and the em dash in `start <= words.Length
+# - 1` turns half of them into something perl will not print to a byte handle without a warning.
+binmode STDOUT, ':encoding(UTF-8)';
+
 # What each status a Stryker report can carry means to this gate. The list is closed on purpose: a
 # status nobody has decided about stops the run instead of falling into whichever branch a reader
 # happened to write, which is how 1066 rows became "the mutants in the webhooks shard".
@@ -73,11 +79,31 @@ my %KIND = (
     'Pending'      => 'excluded',
 );
 
+# Two reports agree when they hold the same mutants and say the same thing about each, and what each
+# says is the class the counting above assigns rather than the raw status: Killed, Timeout and
+# RuntimeError are all detected. Which of the three a mutant lands in is how long its test host was
+# allowed, not the answer the code gave - the privacy shard's `Negate expression` on
+# PiiRedactor.cs:295 was killed on one run and timed out on the next - so a comparison of statuses
+# would call two honest runs a disagreement, and a rule that cannot be met is one that gets waived.
+# A mutant one report holds and the other does not is a disagreement, and so is a different class: a
+# mutant detected on one run and surviving on the next has not been measured.
+#
+# Excluded rows are not compared. Stryker created them and never ran them, so they are not part of the
+# population a budget describes; their counts are printed for the record.
+my %CLASS = (
+    'Killed'       => 'detected',
+    'Timeout'      => 'detected',
+    'RuntimeError' => 'detected',
+    'Survived'     => 'survived',
+    'NoCoverage'   => 'never',
+);
+
 sub usage {
     die "usage:\n"
         . "  mutation-report.pl count <tree> <project>...\n"
         . "  mutation-report.pl survivors <tree> <project>\n"
         . "  mutation-report.pl killers <tree> <project>\n"
+        . "  mutation-report.pl compare <first> <second> <project>\n"
         . "  mutation-report.pl budget-survivors <baseline.json> <project>\n"
         . "  mutation-report.pl field <baseline.json> <name>\n"
         . "  mutation-report.pl entry <baseline.json> <project>\n";
@@ -251,6 +277,82 @@ sub killers {
     }
 }
 
+# The class of every counted mutant in a report, with the status that put it there so a difference
+# can be read without opening the JSON.
+sub class_map {
+    my ($report) = @_;
+
+    my %map;
+
+    for my $pair (mutant_pairs($report)) {
+        my ($key, $mutant) = @$pair;
+        my $status = $mutant->{status} // '';
+
+        exists $CLASS{$status} or next;
+
+        $map{$key} = [ $CLASS{$status}, $status ];
+    }
+
+    return %map;
+}
+
+sub compare {
+    my ($first, $second, $project) = @_;
+
+    defined $project or usage();
+
+    my @a = reports("$first/$project");
+    my @b = reports("$second/$project");
+
+    @a or die "no JSON report for $project under $first/$project\n";
+    @b or die "no JSON report for $project under $second/$project\n";
+
+    my %left  = class_map(decode_file($a[-1]));
+    my %right = class_map(decode_file($b[-1]));
+
+    for my $side ([ $first, \%left ], [ $second, \%right ]) {
+        my ($name, $map) = @$side;
+        my %n = (detected => 0, survived => 0, never => 0, timedout => 0);
+
+        for my $entry (values %$map) {
+            $n{ $entry->[0] }++;
+            $n{timedout}++ if $entry->[1] eq 'Timeout';
+        }
+
+        printf "%s: %d mutants, %d detected (%d timed out), %d surviving, %d never executed\n",
+            $name, $n{detected} + $n{survived} + $n{never},
+            $n{detected}, $n{timedout}, $n{survived}, $n{never};
+    }
+
+    my %seen;
+    my @differences;
+
+    for my $key (sort keys %left, keys %right) {
+        next if $seen{$key}++;
+
+        if (!exists $left{$key}) {
+            push @differences, sprintf 'only in %s: %s (%s)', $second, $key, $right{$key}[1];
+        }
+        elsif (!exists $right{$key}) {
+            push @differences, sprintf 'only in %s: %s (%s)', $first, $key, $left{$key}[1];
+        }
+        elsif ($left{$key}[0] ne $right{$key}[0]) {
+            push @differences, sprintf 'disagrees: %s (%s=%s, %s=%s)',
+                $key, $first, $left{$key}[1], $second, $right{$key}[1];
+        }
+    }
+
+    print "$_\n" for @differences;
+
+    if (@differences) {
+        printf "\n%d difference(s): %s and %s are not one measurement\n",
+            scalar(@differences), $first, $second;
+        exit 1;
+    }
+
+    printf "\nagree: %s and %s say the same about all %d mutants\n", $first, $second, scalar(keys %left);
+}
+
 sub budget_survivors {
     my ($path, $project) = @_;
 
@@ -296,6 +398,9 @@ elsif (defined $mode && $mode eq 'survivors') {
 }
 elsif (defined $mode && $mode eq 'killers') {
     killers(@ARGV);
+}
+elsif (defined $mode && $mode eq 'compare') {
+    compare(@ARGV);
 }
 elsif (defined $mode && $mode eq 'budget-survivors') {
     budget_survivors(@ARGV);

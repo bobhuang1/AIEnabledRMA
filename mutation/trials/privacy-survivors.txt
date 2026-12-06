@@ -1,25 +1,25 @@
 # The privacy shard's survivors, triaged on 2026-12-06, one row per mutant that is a hole.
 #
-# The committed budget says 178 mutants and 0 survivors. Two measurement runs at the committed
-# config on this machine (`MUTATION_MEASURE=1 MUTATION_PROJECTS=privacy scripts/mutation.sh`) both
-# report 192 mutants in the population and the same 21 survivors, so the budget is not describing
-# this file: 14 of the 192 are mutants of the name-pass code added on 2026-12-06, and the extra rows
-# cannot be explained by new code alone. One entry differs between the two runs - the `Negate
-# expression` on `PiiRedactor.cs:295` was Killed in the first and Timeout in the second - so nothing
-# here is a budget; a budget is two agreeing reports, and these two disagree on one mutant while
-# agreeing on every survivor.
+# This was the triage of the privacy shard's survivors on 2026-12-06, when the committed budget - 178 mutants,
+# 0 survivors, taken 2026-12-02 - described neither the file nor the day it was taken. The fourteen holes below
+# are pinned, and the budget is now written from two runs whose reports agree on all 192 mutants: 192 tested,
+# 186 detected (2 of them by timing out), 6 surviving, 0 never executed. One entry differs between those runs'
+# predecessors - the `Negate expression` on `PiiRedactor.cs:295` is killed on one run and times out on the next -
+# which is why two reports are compared by class (detected, surviving, never executed) and not by status.
 #
-# The rows below are the fourteen holes of those 21. The other seven are equivalent, and each reason
-# is why the mutant cannot change an answer rather than that no test was written:
+# The rows below are the fourteen holes of those 21. Six of the other seven are equivalent, and each
+# reason is why the mutant cannot change an answer rather than that no test was written:
 #
 #   295 Equality mutation `start <= words.Length - 1`: the loop never drops the last word, and the
 #       only case the two bounds differ on is a final word that is in NotAName - which LooksLikeAName
 #       refuses anyway, so both bounds mask nothing.
 #   382 Block removal of `{ return match.Value; }` for a whitespace key: no recogniser produces one.
 #       Every key is a digits-only run, a collapsed lower-case match, or a supplied name.
-#   396 Logical mutation of the first arm in IsProtected: replacing `eq` with `eq && value.Contains(p)`
-#       gives `(eq && C) || C || D`, which absorbs to `eq || C || D` - the original. Measured, not
-#       assumed: the row was in this list and survived, which is what sent me back to read it.
+#   396 Is not equivalent, and was in this list until the run of 2026-12-06 said so. The row encoded
+#       `eq` replaced by `eq && value.Contains(p)`, which absorbs to the original - and Stryker does not
+#       raise that mutant. What it raises on 396 drops the arms after the equality test, and
+#       A_value_that_merely_contains_a_protected_one_is_kept kills both; `mutation-report.pl killers`
+#       names it for both. So the row left the list and the two mutants stayed holes.
 #   412 Boolean mutation of Luhn's `return false` for a short number: the call site refuses anything
 #       outside 13..19 digits (`Digits(m.Value).Length is >= 13 and <= 19`), so the guard inside
 #       IsLuhnValid is redundant at the only place it is called.

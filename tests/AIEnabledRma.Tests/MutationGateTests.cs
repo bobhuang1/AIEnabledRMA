@@ -288,6 +288,85 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A budget is written from two reports that agree, and what they have to agree on is what happened
+    /// to each mutant, not how the harness found out. A mutant killed on one run and timed out on the
+    /// next was detected both times: the difference is the time its test host was allowed, not the
+    /// answer the code gave.
+    /// </summary>
+    /// <remarks>
+    /// The privacy shard's own `Negate expression` on `PiiRedactor.cs:295` does exactly that, which is
+    /// why a comparison of statuses could never be satisfied: two honest runs disagreed there, and a rule
+    /// two runs cannot meet is a rule that gets waived rather than followed. So the comparison is by
+    /// class - detected, surviving, never executed - and a timeout is a detection on both sides.
+    /// </remarks>
+    [Fact]
+    public void Two_reports_agree_when_a_mutant_is_detected_in_both_even_if_one_run_timed_out()
+    {
+        var first = LineTree("first", "Killed", "Survived", "Timeout");
+        var second = LineTree("second", "Timeout", "Survived", "Killed");
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "compare", first, second, "privacy");
+
+            Assert.True(exit == 0, $"two reports that agree on every class were refused: {output}{error}");
+            Assert.Contains("3 mutants", output, StringComparison.Ordinal);
+            Assert.Contains("2 detected", output, StringComparison.Ordinal);
+            Assert.Contains("agree:", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_mutant_detected_on_one_run_and_surviving_on_the_next_is_not_an_agreement()
+    {
+        var first = LineTree("first", "Killed", "Survived");
+        var second = LineTree("second", "Killed", "Killed");
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "compare", first, second, "privacy");
+
+            Assert.True(exit != 0, "a survivor on one run and a kill on the next was accepted as a measurement");
+            Assert.Contains("disagrees:", output, StringComparison.Ordinal);
+            Assert.Contains("Survived", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("agree:", output, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, error);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_mutant_one_report_holds_and_the_other_does_not_is_not_an_agreement()
+    {
+        var first = LineTree("first", "Killed", "Killed");
+        var second = LineTree("second", "Killed");
+
+        try
+        {
+            var (exit, output, error) = Run("perl", "scripts/mutation-report.pl", "compare", first, second, "privacy");
+
+            Assert.True(exit != 0, "a mutant one run never created was accepted as a measurement");
+            Assert.Contains("only in", output, StringComparison.Ordinal);
+            Assert.Contains("1 difference", output, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, error);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// A status nobody has decided about stops the run. The alternative is a mutant counted by
     /// whichever branch a reader happened to write, which is how a timeout came to be neither a kill
     /// nor a survivor and how 1056 rows came to be "the mutants in the webhooks shard".
@@ -1237,6 +1316,29 @@ public sealed class MutationGateTests
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "mutation-report.json"), report);
         }
+
+        return tree;
+    }
+
+    /// <summary>
+    /// A report with one mutant per status and a line of its own for each, laid out as
+    /// <c>MUTATION_REPORTS</c> leaves it: the comparison between two runs is about mutants, so the
+    /// keys have to stay still while the statuses change.
+    /// </summary>
+    private static string LineTree(string name, params string[] statuses)
+    {
+        var tree = Path.Combine(Path.GetTempPath(), $"mutation-compare-{name}-{Guid.NewGuid():N}");
+        var directory = Path.Combine(tree, "privacy");
+        Directory.CreateDirectory(directory);
+
+        var mutants = statuses.Select((status, index) =>
+            "{\"id\":\"" + (index + 1) + "\",\"mutatorName\":\"Equality\",\"replacement\":\"r" + index
+            + "\",\"status\":\"" + status + "\",\"location\":{\"start\":{\"line\":" + (index + 1)
+            + ",\"column\":1}}}");
+
+        File.WriteAllText(
+            Path.Combine(directory, "mutation-report.json"),
+            "{\"schemaVersion\":\"1\",\"files\":{\"src/A.cs\":{\"mutants\":[" + string.Join(",", mutants) + "]}}}");
 
         return tree;
     }

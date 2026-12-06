@@ -543,6 +543,18 @@ the projects that have one and reports the rest, naming each ungated shard with 
 measures it. The placeholder this file used to hold (`9999`) passed every night for exactly that reason,
 and the run prints each project's counts beside its budgets and the total they were compared with.
 
+Two reports agree when they hold the same mutants and say the same thing about each, and what each says
+is the class the counting assigns, not the status Stryker recorded: `Killed`, `Timeout` and
+`RuntimeError` are all detected. Which of the three a mutant lands in is how long its test host was
+allowed, not the answer the code gave — on 2026-12-06 the privacy shard's `Negate expression` on
+`PiiRedactor.cs:295` was killed on one run and timed out on the next — so comparing statuses would call
+two honest runs a disagreement, and a rule two runs cannot meet is one that gets waived. `perl
+scripts/mutation-report.pl compare <first> <second> <project>` reads two directories copied by
+`MUTATION_REPORTS` and prints a line for a mutant one report holds and the other does not, or one that
+was detected on one run and survived or went unexecuted on the other; rows Stryker created and never
+ran are counted apart rather than compared, because they are not part of the population a budget
+describes. It exits non-zero on any difference, which is the point a budget may be written from.
+
 The budgets are per project because the measurements arrive separately, so one pair of numbers could not
 say which project produced it, and a budget borrowed from the other project would be a measurement of
 neither.
@@ -551,9 +563,16 @@ The budget must not rise. A survivor is either a missing test or an equivalent m
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
-The privacy project is measured: **158 mutants tested** (178 rows in the report), **158 killed, none
-surviving and none that no test executed**, from two consecutive runs on 2026-12-02 whose reports match
-mutant for mutant, the killing test included. `domain-retention` is measured on
+The privacy project is measured on 2026-12-06: **192 mutants tested, 186 detected (2 of them by timing out),
+6 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192. The
+six survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary
+after the last word, the whitespace key no recogniser produces, Luhn's guard behind the call site's length
+check, the doubled digit that can never be 9, the sum whose direction cancels, and the `||` where every
+matched token has both a letter and a digit — and the fourteen holes beside them are pinned by tests that
+fail on them alone: 14 rows, 14 killed, control `PiiRedactorTests` green at 39 passed. The budget it replaces
+was 158 tested and none surviving, measured 2026-12-02, which was true of neither the file as it stands — 14
+of the 192 mutants are the name pass added on 2026-12-06 — nor of the day it was taken, which counted no
+holes because none had been looked for. `domain-retention` is measured on
 2026-12-03 the same way: **23 mutants tested, 23 killed, none surviving and none that no test executed**, again from
 two consecutive runs whose reports agree mutant for mutant. Its four survivors were pinned before the
 measurement rather than after it — each of the four `<=` to `<` mutants of `EnsureUsable` was applied

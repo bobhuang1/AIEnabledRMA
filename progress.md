@@ -3443,3 +3443,40 @@ shard at the committed config on this machine says something stronger.
 - **Gate:** the trial above (14 rows, 14 killed, control 39 passed), then `scripts/verify-all.sh suite` on this
   tree: exit 0, "all requested gates passed", **`Total tests: 863`** (848 plus the 15 this cycle adds), none
   skipped.
+
+## 2026-12-06 — Privacy's budget is written from two runs that agree, and a timeout is not a disagreement
+
+The pins landed after the two runs that found the survivors, so the shard was measured again, twice, and the budget
+was written from that pair.
+
+- **Two runs, one measurement.** `MUTATION_MEASURE=1 MUTATION_PROJECTS=privacy scripts/mutation.sh`, twice in
+  sequence, each reporting **192 mutants tested, 186 detected (2 of them by timing out), 6 surviving, 0 never
+  executed**, with 23 rows created and never run. `perl scripts/mutation-report.pl compare <first> <second> privacy`
+  exits 0: the two reports say the same about all 192 mutants, and the gate run against the new budget agrees.
+- **The six survivors are the equivalents the triage proved, not holes.** `PiiRedactor.cs:295:20` (the equality bound
+  after the last word), `382:17` (the whitespace key no recogniser produces), `412:24` (Luhn's short-number guard
+  behind the call site's length check), `423:25` (`digit >= 9` after the digit was doubled), `429:17` (the sum's
+  direction, which -s ≡ 0 mod 10 makes invisible) and `458:13` (the `||` where every matched token already has a
+  letter and a digit). `mutation/baseline.json` records 192 mutants, 6 survivors, 0 never executed and those six
+  keys, measured 2026-12-06, and the file's own date moved with it.
+- **A mutant killed on one run and timed out on the next now agrees with itself.** The comparison rule is the class
+  the counting assigns — detected, surviving, never executed — not Stryker's status: the `Negate expression` on
+  `295` flipped Killed↔Timeout between the morning's two runs, and a rule of statuses could only be met by re-running
+  until the dice fell right. `mutation-report.pl compare` prints one line per mutant only one report holds, or whose
+  class differs, and exits non-zero; three `MutationGateTests` pin the agreement, the detected-then-surviving
+  disagreement, and the missing-mutant disagreement. This pair happened to agree on raw statuses too (0 differences
+  over 215 rows, 192 of them counted), so the rule is what makes the next pair checkable rather than what made this
+  one pass — and `mutation-report.pl` now writes UTF-8, because a key carrying the source's em dash warned on
+  every print of it.
+- **Two things written the day before were wrong and are corrected at the source.** The trials file called the `396`
+  row an equivalent by absorption; the mutant it encoded (`eq` replaced by `eq && value.Contains`) is one Stryker
+  never raises, and the two `Logical mutation`s it does raise on that line drop the arms after the equality test —
+  both are killed, one of them by `A_value_that_merely_contains_a_protected_one_is_kept`. And the shard reports **6**
+  survivors, not the 7 the triage implied, because that test is the pin for the pair.
+- **One run of the pair was thrown away before it counted.** The first attempt died with `NU1201 ... does not support
+  any target frameworks`: a `dotnet build` of my own was restoring into the same `rma-verify-all-nuget` volume while
+  Stryker did. The two runs above ran alone, and no build or container ran beside them.
+- **Gate:** `MUTATION_PROJECTS=privacy bash scripts/mutation.sh` — the gate itself, comparing the run with the new
+  budget rather than measuring — prints `mutation survivors within budget: privacy` with `budget: 6 survivors, 0
+  never executed, of 192 mutants`, exit 0; then `scripts/verify-all.sh suite` on this tree: exit 0, "all requested
+  gates passed", **`Total tests: 866`**, none skipped.

@@ -354,6 +354,9 @@ if [ "$MEASURE" = 1 ]; then
     printf 'mutant'
     [ -z "$REPORTS" ] || printf ' — the copies in %s are what to compare' "$REPORTS"
     printf ', and leave the gate to compare the result.\n'
+    printf 'Compare two of them with: perl scripts/mutation-report.pl compare <first> <second> <project>\n'
+    printf 'A mutant detected on both runs agrees even when one of the two timed out; one detected on\n'
+    printf 'one run and surviving on the other does not.\n'
     exit 0
 fi
 
