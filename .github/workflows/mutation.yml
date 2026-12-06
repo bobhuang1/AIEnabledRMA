@@ -11,16 +11,19 @@ on:
     # job is indistinguishable from a broken one when somebody is waiting for it.
     - cron: "17 3 * * *"
   workflow_dispatch:
-    # The domain shards have no budget yet, and a run that produces one is hours long, so it has to be
-    # startable on demand, for one project, without the comparison the nightly makes. Two such runs
-    # whose reports agree mutant for mutant are what each budget is written from, cheapest shard first.
+    # Every shard has a budget, and a run that takes one is hours long, so it has to be startable on
+    # demand, for one project, without the comparison the nightly makes: that is how a shard is
+    # re-measured after its code or its tests change. Two such runs are what a budget is written from,
+    # and whether they agree is decided by `perl scripts/mutation-report.pl compare <first> <second>
+    # <project>`, which compares the class of each mutant - detected, surviving, never executed - so a
+    # mutant killed on one run and timed out on the next is not a disagreement.
     inputs:
       projects:
         description: "Projects to run, space separated; leave empty to run every shard in the matrix"
         type: string
         default: ""
       measure:
-        description: "Measure and report; do not compare with mutation/baseline.json"
+        description: "Measure and report; do not compare with mutation/baseline.json. A budget is written from two such runs that mutation-report.pl compare accepts"
         type: boolean
         default: false
 

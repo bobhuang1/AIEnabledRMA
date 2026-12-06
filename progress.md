@@ -3499,3 +3499,29 @@ corrected where it is written rather than beside it.
   pushed commit; the other rows need the owner's corpus review, CRM tenant, provider key and Stripe account.
 - **Gate:** the documentation pins on this tree — `PlanDocumentTests` and `ToolDocumentationTests`, **4 passed, 0
   failed, 0 skipped** — after `dotnet build AIEnabledRma.slnx -warnaserror` in the pinned SDK image.
+
+## 2026-12-06 — The mutation workflow stops telling operators that half its shards have no budget
+
+The `workflow_dispatch` block in `.github/workflows/mutation.yml` opened with "The domain shards have no budget
+yet", which stopped being true on 2026-12-05 when `domain-operations` and `domain-policy` were budgeted. A reader
+dispatching a re-measurement was told, in the file that runs it, that five of the six shards had no number to compare
+against — and after the privacy budget was rewritten the same day, none of them lacks one.
+
+- **What the comment says now.** Every shard has a budget and a measuring run is hours long, so the dispatch exists to
+  re-measure a shard after its code or its tests change; two such runs are what a budget is written from, and whether
+  they agree is decided by `perl scripts/mutation-report.pl compare <first> <second> <project>`, which compares each
+  mutant's class — detected, surviving, never executed — so a mutant killed on one run and timed out on the next is
+  not a disagreement. The `measure` input's description says the same in one line, because that is the field an
+  operator reads in the dispatch form without opening the file.
+- **Checked rather than trusted.** The class and the plan's documentation pins pass on this tree: **47 passed, 0
+  failed, 0 skipped** over `MutationGateTests` and `PlanDocumentTests` after a `-warnaserror` build in the pinned SDK
+  image — the workflow assertions in that class read the same file, so a matrix or naming regression would have
+  failed with the comment.
+- **And the gate itself was run on a shard that allows no survivor**, because the new `compare` subcommand was added
+  to the reader the gate depends on: `MUTATION_PROJECTS=domain-retention bash scripts/mutation.sh` reports 23 mutants,
+  23 detected, 0 surviving, 0 never executed against its budget of 23, prints `mutation survivors within budget:
+  domain-retention` and exits 0.
+- **What this cycle did not do.** Nothing was pushed, so § 9 row 1's dispatch is still on the owner; the other rows
+  need the owner's corpus review, CRM tenant, provider key and Stripe account. No code changed: the mutation gate's
+  behaviour is the same, and what was wrong was what the tree told its operator about it.
+- **Gate:** the 47 tests above and the `domain-retention` gate run, both on this tree.
