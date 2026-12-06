@@ -563,6 +563,17 @@ The budget must not rise. A survivor is either a missing test or an equivalent m
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
+The population is compared too, and not only the survivors. A run that **tests fewer mutants than the budget records**
+fails its shard: a `mutate` glob that stopped matching after a file moved, a type
+carried into another project, or code deleted without a new measurement leaves a shard whose survivors
+fit inside its budget and whose population is no longer the one that budget describes, and two lists of
+survivors can agree while the population under them has shrunk. Growth is not a failure — a change
+that adds mutants and kills them is still inside its budget — while a shortfall is a stale
+measurement, and the answer is the pair of runs that measures the shard at this commit. The webhooks
+shard is the case that asked for this: on 2026-12-03 it ran in 3m22s having created no mutants at all,
+because its `mutate` glob named a file that holds none, and a gate that counted only survivors would
+have reported it within budget.
+
 The privacy project is measured on 2026-12-06: **192 mutants tested, 187 detected (2 of them by timing out),
 5 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192, and confirmed on the runner at that commit, where the pair `47707585284` and `47707773880` agrees on all 192 as well and lists the same five survivor keys; and the gate itself has run at the pushed tip — dispatch `47713164893` at `29f720d`, with the comparison on rather than measuring — printing `mutation survivors within budget` for all six shards, privacy among them at 5 survivors of 192. The
 five survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary

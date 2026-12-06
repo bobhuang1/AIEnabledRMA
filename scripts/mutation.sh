@@ -315,6 +315,20 @@ while IFS='|' read -r project survived detected timedout no_coverage mutants exc
     printf '  budget:         %s survivors, %s never executed, of %s mutants\n' \
         "$budget_survived" "$budget_uncovored" "$budget_mutants"
 
+    # A shard has to mutate the code its budget was measured over. Both comparisons below count
+    # survivors, so a run that tested fewer mutants than the budget records fits inside it whatever
+    # those survivors are, and two empty lists agree perfectly: on 2026-12-03 the webhooks shard
+    # finished in 3m22s having created no mutants, because its mutate glob pointed at a file that
+    # holds none, and this gate would have called that shard within budget. A glob that stops
+    # matching after a file moves, a type carried into another project, and code deleted without a
+    # new measurement all look the same from here. The shortfall is the failure; the answer is the
+    # pair of runs that measures the shard at this commit, not a smaller number in the file.
+    if [ "$mutants" -lt "$budget_mutants" ]; then
+        printf 'FAIL  %s: this run tested %s mutants and the budget records %s, so the shard is not mutating the code it was measured over\n' \
+            "$project" "$mutants" "$budget_mutants" >&2
+        failures=1
+    fi
+
     if [ "$survived" -gt "$budget_survived" ]; then
         printf 'FAIL  %s: surviving mutants rose: %s > %s\n' "$project" "$survived" "$budget_survived" >&2
         failures=1

@@ -3668,3 +3668,28 @@ beside it. Both hold, and neither can be pinned.
   `plan.md`, `README.md` and `progress.md` only, so the run's evidence describes the same code.
 - **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped**.
 
+
+## 2026-12-06 — The gate fails a shard that tests fewer mutants than its budget records
+
+- **The hole.** `scripts/mutation.sh` compared survivors with the budget twice — the count (`-gt`) and
+  then the identities (`diff`) — and never the population. A shard whose `mutate` glob stopped matching
+  reports 0 mutants, an empty survivor list against an empty budget list, and passed. That is not
+  hypothetical: on 2026-12-03 the webhooks shard finished in 3m22s having created no mutants, because its
+  glob named `Operations/WebhookEvents.cs`, which holds only an entity, a record and an interface
+  (section 9). The fix then repointed the shard; no rule stopped the next glob from going quiet.
+- **Red first.** `A_shard_that_tests_fewer_mutants_than_its_budget_records_fails` was written against the
+  script as it stood and failed on it: 1 failed, 0 passed, "the gate does not compare the run's population
+  with its budget's".
+- **The rule.** The run's `mutants` is compared with the budget's after the budget line and before the
+  survivors, and a shortfall fails the shard with `is not mutating the code it was measured over`. Growth is
+  not a failure — new mutants that are killed stay inside the budget — while a shortfall means the
+  budget describes a population the run is no longer mutating, and the answer is the pair of runs that
+  measures the shard at this commit rather than a smaller number in the file.
+- **Why the comparison is one-sided.** The gate is a floor on detection, not an equality check: a change
+  that adds mutants and kills them is doing more than the budget asked for, while a change that removes
+  them is the one that can hide a survivor, and nothing in a run's report says which mutants left.
+- **At the tip.** All six shards test exactly what their budgets record — 23, 95, 18, 35, 130 and 192 —
+  so the check passes on the gate run `47713164893` and would have failed the webhooks incident.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` — **48 passed, 0 failed, 0 skipped** — after
+  `bash -n scripts/mutation.sh`.
+

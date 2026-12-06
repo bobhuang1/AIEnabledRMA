@@ -1051,6 +1051,46 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A shard that tests fewer mutants than its budget records has stopped mutating the code that
+    /// budget describes, and neither comparison the gate already makes can see it: survivors below
+    /// the budget's allowance pass the count, and two lists of survivors can agree while the
+    /// population under them has shrunk. On 2026-12-03 the webhooks shard finished in 3m22s having
+    /// created no mutants, because its `mutate` glob pointed at a file that holds none - a run this
+    /// gate would have reported as within budget.
+    /// </summary>
+    /// <remarks>
+    /// The comparison is against the population the budget was measured from, so growth is not a
+    /// failure: a change that adds mutants and kills them is still inside its budget. A shortfall is
+    /// not a smaller budget but a stale one, and the answer is the pair of runs that measures the
+    /// shard at this commit rather than a smaller number in the file.
+    /// </remarks>
+    [Fact]
+    public void A_shard_that_tests_fewer_mutants_than_its_budget_records_fails()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+        var readme = RepositoryText("README.md");
+
+        // Inside the gate's own comparison, after the budget line and before the survivors: the
+        // population is what both of those checks are counted over.
+        var measureSkips = script.IndexOf("[ \"$MEASURE\" = 0 ] || continue", StringComparison.Ordinal);
+        var budgetLine = script.IndexOf("budget:         %s survivors, %s never executed, of %s mutants", StringComparison.Ordinal);
+        var shortfall = script.IndexOf("if [ \"$mutants\" -lt \"$budget_mutants\" ]", StringComparison.Ordinal);
+        var survivors = script.IndexOf("if [ \"$survived\" -gt \"$budget_survived\" ]", StringComparison.Ordinal);
+
+        Assert.True(measureSkips > 0, "the comparison does not skip a project being measured");
+        Assert.True(budgetLine > 0, "the run no longer prints the population its budget records");
+        Assert.True(shortfall > budgetLine, "the gate does not compare the run's population with its budget's");
+        Assert.True(shortfall < survivors, "the population is compared after the survivors rather than before them");
+
+        // It fails the shard and says what the shortfall means, not only that two numbers differ.
+        Assert.Contains("is not mutating the code it was measured over", script, StringComparison.Ordinal);
+        Assert.Contains("failures=1", script[shortfall..survivors], StringComparison.Ordinal);
+
+        // And the README describes the rule rather than only the number it protects.
+        Assert.Contains("tests fewer mutants than the budget records", readme, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The webhooks shard's budget is one survivor, and it is the one no test can observe: the
     /// blank-number `return` was pinned by watching the SQL and is killed, while the explicit
     /// `RollbackAsync` leaves the same answer, row and rollback behind.
