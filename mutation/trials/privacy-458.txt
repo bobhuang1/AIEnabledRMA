@@ -1,0 +1,21 @@
+# The survivor the privacy budget listed as equivalent, and is not.
+#
+# The budget written on 2026-12-06 allows six survivors, and `458:13` was one of them: the claim was
+# that every token SerialOrOrder matches carries both a letter and a digit, so `Any(letter) ||
+# Any(digit)` answered the same as `Any(letter) && Any(digit)`. The pattern's dashed alternative is
+# `\d{6,12}[-–—][A-Z0-9]{2,8}`, whose right side may be all digits, so a token can match it without a
+# letter. Under the mutant such a token is masked `[IDENTIFIER_n]`; under the original it is refused
+# there and masked `[PHONE_n]` by the phone rule. Two different placeholders and two different counts,
+# which is a hole rather than an equivalence.
+#
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+#
+# Run, one pass over the whole list:
+#   scripts/mutation-trial.sh mutation/trials/privacy-458.txt \
+#     --file src/AIEnabledRma.Privacy/PiiRedactor.cs \
+#     --project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj \
+#     --control PiiRedactorTests --log mutation/trials/privacy-458.log
+#
+# Verdict: see the log beside this file.
+
+458@value.Any(char.IsAsciiLetter) && value.Any(char.IsAsciiDigit)@value.Any(char.IsAsciiLetter) || value.Any(char.IsAsciiDigit)@A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier

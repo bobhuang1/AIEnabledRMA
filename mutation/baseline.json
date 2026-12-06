@@ -5,15 +5,14 @@
     "privacy": {
       "measured": "2026-12-06",
       "mutants": 192,
-      "survivors": 6,
+      "survivors": 5,
       "noCoverage": 0,
       "survivingMutants": [
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:295:20:Equality mutation:start <= words.Length - 1",
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:382:17:Block removal mutation:{}",
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:412:24:Boolean mutation:true",
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:423:25:Equality mutation:digit >= 9",
-        "src/AIEnabledRma.Privacy/PiiRedactor.cs:429:17:AddAssignmentExpression to SubtractAssignmentExpression mutation:sum -= digit",
-        "src/AIEnabledRma.Privacy/PiiRedactor.cs:458:13:Logical mutation:value.Any(char.IsAsciiLetter) || value.Any(char.IsAsciiDigit)"
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:429:17:AddAssignmentExpression to SubtractAssignmentExpression mutation:sum -= digit"
       ]
     },
     "domain-retention": {

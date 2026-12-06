@@ -465,6 +465,20 @@ public sealed class PiiRedactorTests
     }
 
     [Fact]
+    public void A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier()
+    {
+        // The serial pattern's dashed alternative is `\d{6,12}-[A-Z0-9]{2,8}`, which accepts an
+        // all-digit right side: a token can match it while carrying no letter at all. The kind it is
+        // counted under is what tells the two answers apart — refusing it here leaves the phone rule
+        // to mask the number, accepting it makes it an identifier.
+        var result = new PiiRedactor().BeginSession().Redact("order 123456-7890 shipped");
+
+        Assert.Contains("[PHONE_1]", result.Text, StringComparison.Ordinal);
+        Assert.Equal(1, result.Counts["PHONE"]);
+        Assert.False(result.Counts.ContainsKey("IDENTIFIER"));
+    }
+
+    [Fact]
     public void An_identifier_needs_a_letter_and_a_digit()
     {
         var redactor = new PiiRedactor();

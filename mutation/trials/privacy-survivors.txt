@@ -7,7 +7,7 @@
 # predecessors - the `Negate expression` on `PiiRedactor.cs:295` is killed on one run and times out on the next -
 # which is why two reports are compared by class (detected, surviving, never executed) and not by status.
 #
-# The rows below are the fourteen holes of those 21. Six of the other seven are equivalent, and each
+# The rows below are the fourteen holes of those 21. Five of the other seven are equivalent, and each
 # reason is why the mutant cannot change an answer rather than that no test was written:
 #
 #   295 Equality mutation `start <= words.Length - 1`: the loop never drops the last word, and the
@@ -27,9 +27,14 @@
 #       never be 9.
 #   429 Add-to-subtract mutation of `sum += digit`: -s is 0 mod 10 exactly when s is, so the check
 #       digit cannot tell the two directions apart.
-#   458 Logical mutation `Any(letter) || Any(digit)`: every token SerialOrOrder matches contains both
-#       a letter and a digit by construction, so the two operators answer the same on all inputs that
-#       reach the check. Its `Any`/`All` siblings are holes and stay in the list.
+#   458 Is not equivalent, and was in this list until 2026-12-06. The claim was that every token
+#       SerialOrOrder matches carries both a letter and a digit, so `Any(letter) || Any(digit)`
+#       answered the same as `&&`. The dashed alternative is `\d{6,12}-[A-Z0-9]{2,8}`, whose right
+#       side may be all digits, so "123456-7890" matches without a letter: under the mutant it is
+#       masked `[IDENTIFIER_n]`, under the original it is refused there and masked `[PHONE_n]` by
+#       the phone rule. Different placeholder, different count, so a hole. The pin is
+#       `A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier`, measured alone on its
+#       mutant in `mutation/trials/privacy-458.txt`: 1 row, 1 killed, control 39 passed.
 #
 #   <line>@<text in that line>@<replacement>@<test that must fail>
 #

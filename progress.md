@@ -3525,3 +3525,38 @@ against — and after the privacy budget was rewritten the same day, none of the
   need the owner's corpus review, CRM tenant, provider key and Stripe account. No code changed: the mutation gate's
   behaviour is the same, and what was wrong was what the tree told its operator about it.
 - **Gate:** the 47 tests above and the `domain-retention` gate run, both on this tree.
+
+## 2026-12-06 — The privacy budget's sixth survivor was a hole, and the budget allows five
+
+Every number in `mutation/baseline.json` is a measurement, and so is every survivor the budget allows — the six
+were recorded as equivalent on the strength of a written reason each. Re-reading those reasons against the code
+found one that does not hold.
+
+- **The claim, and the counter-example.** `PiiRedactor.cs:458` allows `Any(char.IsAsciiLetter) && Any(char.IsAsciiDigit)`
+  to be replaced by `||`, and the budget called that equivalent because "every token SerialOrOrder matches contains
+  both a letter and a digit". The pattern's second alternative is `\d{6,12}[-\u2013\u2014][A-Z0-9]{2,8}`, whose right side may
+  be digits only: `123456-7890` matches it and carries no letter. Under the mutant the token becomes
+  `[IDENTIFIER_1]`; under the original it is refused there and masked `[PHONE_1]` by the phone rule. Different
+  placeholder, different `Counts`, so it is a hole — the same mistake, in the same file, as the `396` row corrected
+  earlier the same day: an equivalence argued from the replacement text instead of from the inputs the check sees.
+- **Red first.** `mutation/trials/privacy-458.txt`, one row: **1 row, 1 killed**, control `PiiRedactorTests` **39
+  passed, 0 failed, 0 skipped**. The pin is
+  `A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier`, which asserts the placeholder and the counts
+  rather than the masked text, since the number is masked either way.
+- **Measured twice, then written.** Two runs of the shard, `MUTATION_MEASURE=1 MUTATION_PROJECTS=privacy
+  scripts/mutation.sh`, both reporting **192 mutants tested, 187 detected (2 of them by timing out), 5 surviving, 0
+  never executed**; `mutation-report.pl compare` exits 0 over all 192, so the pair is one measurement and the budget
+  was written from it: **192 mutants, 5 survivors, 0 never executed**, the five keys being the equivalents that
+  remain — `295:20`, `382:17`, `412:24`, `423:25`, `429:17`.
+- **The gate was run against it, not assumed.** A third run in compare mode prints `budget: 5 survivors, 0 never
+  executed, of 192 mutants` and `mutation survivors within budget: privacy`, exit 0, with the survivor identities
+  diffing clean against the new list.
+- **What changed in the documents.** `plan.md` § 9 row 1 and `README.md` carry 187 and five; the trials file says
+  five equivalents and records why `458` left the list; the two other reasons checked in the same pass — `382`'s
+  blank key, since supplied names are filtered to non-blank before they reach it, and `412`'s short-number guard,
+  since the call site already refuses anything outside 13..19 digits — stand.
+- **What this cycle did not do.** Nothing was pushed, so § 9 row 1's dispatch is still the owner's; no other shard's
+  budget was touched, and the five remaining equivalence claims were re-read rather than re-proved, which is what
+  makes the `458` finding a limit of this check and not a proof for the others.
+- **Gate:** `scripts/verify-all.sh suite` on this tree: exit 0, "all requested gates passed", **`Total tests: 867`**,
+  none skipped; plus the gate run above and the one-row trial.

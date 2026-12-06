@@ -563,13 +563,17 @@ The budget must not rise. A survivor is either a missing test or an equivalent m
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
 budget that moves silently is the hand-run step this replaced.
 
-The privacy project is measured on 2026-12-06: **192 mutants tested, 186 detected (2 of them by timing out),
-6 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192. The
-six survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary
+The privacy project is measured on 2026-12-06: **192 mutants tested, 187 detected (2 of them by timing out),
+5 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192. The
+five survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary
 after the last word, the whitespace key no recogniser produces, Luhn's guard behind the call site's length
-check, the doubled digit that can never be 9, the sum whose direction cancels, and the `||` where every
-matched token has both a letter and a digit — and the fourteen holes beside them are pinned by tests that
-fail on them alone: 14 rows, 14 killed, control `PiiRedactorTests` green at 39 passed. The budget it replaces
+check, the doubled digit that can never be 9, and the sum whose direction cancels — and the fourteen holes
+beside them are pinned by tests that fail on them alone: 14 rows, 14 killed, control `PiiRedactorTests` green
+at 39 passed. A sixth survivor was allowed at first: the `Logical mutation` on `458`, recorded as equivalent
+because every matched token was said to carry a letter and a digit. The serial pattern's dashed alternative
+accepts an all-digit right side, so "123456-7890" is an identifier under the mutant and a phone under the
+original; `A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier` kills it, and the budget allows
+five. The budget it replaces
 was 158 tested and none surviving, measured 2026-12-02, which was true of neither the file as it stands — 14
 of the 192 mutants are the name pass added on 2026-12-06 — nor of the day it was taken, which counted no
 holes because none had been looked for. `domain-retention` is measured on

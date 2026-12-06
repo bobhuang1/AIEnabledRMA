@@ -1,0 +1,9 @@
+file src/AIEnabledRma.Privacy/PiiRedactor.cs
+project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj
+control PiiRedactorTests
+list mutation/trials/privacy-458.txt
+
+line 458 | value.Any(char.IsAsciiLetter) && value.Any(char.IsAsciiDigit) | value.Any(char.IsAsciiLetter) || value.Any(char.IsAsciiDigit) | A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    39, Skipped:     0, Total:    39, Duration: 456 ms - AIEnabledRma.Tests.dll (net10.0)
