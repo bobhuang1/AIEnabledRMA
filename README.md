@@ -564,7 +564,7 @@ budget is a decision that belongs in the change that causes it, with the reason 
 budget that moves silently is the hand-run step this replaced.
 
 The privacy project is measured on 2026-12-06: **192 mutants tested, 187 detected (2 of them by timing out),
-5 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192, and confirmed on the runner at that commit, where the pair `47707585284` and `47707773880` agrees on all 192 as well and lists the same five survivor keys. The
+5 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192, and confirmed on the runner at that commit, where the pair `47707585284` and `47707773880` agrees on all 192 as well and lists the same five survivor keys; and the gate itself has run at the pushed tip — dispatch `47713164893` at `29f720d`, with the comparison on rather than measuring — printing `mutation survivors within budget` for all six shards, privacy among them at 5 survivors of 192. The
 five survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary
 after the last word, the whitespace key no recogniser produces, Luhn's guard behind the call site's length
 check, the doubled digit that can never be 9, and the sum whose direction cancels — and the fourteen holes

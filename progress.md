@@ -3643,3 +3643,28 @@ beside it. Both hold, and neither can be pinned.
 - **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped**. The budget itself is
   compared by the run rather than by a test: `scripts/mutation.sh` gates against `mutation/baseline.json`, and it
   is the number the pair above reproduces.
+
+## 2026-12-06 — The gate itself compares all six shards at the pushed tip
+
+- **The dispatch.** `47713164893`, `measure` off and no `projects` input, so the whole matrix ran, at
+  `29f720d` — `HEAD` and `origin/main` were that commit with a clean tree. Attempt 1, conclusion
+  `success`; every job carries `MUTATION_MEASURE: 0` and runs `bash ./scripts/mutation.sh`, which is the
+  comparison against `mutation/baseline.json` and not a measurement.
+- **What each shard printed.** Each job ends `mutation survivors within budget: <shard>` and no `FAIL`
+  line appears anywhere: `domain-retention` 23 mutants, 0 surviving; `domain-policy` 95, 1;
+  `domain-webhooks` 18, 1; `domain-payment` 35, 0; `domain-operations` 130, 0; `privacy` 192 with 187
+  detected (2 of them by timing out), 5 surviving and 0 never executed. The rows counted apart print
+  beside them — 11, 46, 1048, 23, 45, 23 — and each budget line repeats the number in the file
+  the run was compared with.
+- **Why this is not the pair's evidence again.** A measure run reports numbers and compares nothing, and
+  row 1 closed on two of those agreeing mutant for mutant. This run is the gate's own comparison:
+  survivor counts against the budget, then the surviving mutants by identity, where a shard that killed
+  one and created another fails on the diff. It is also the first time all six shards were compared at
+  the commit the remote holds rather than on this machine.
+- **What it cost.** Five shards finished in about two minutes each; `domain-operations` took 33
+  (22:56:53Z to 23:30:38Z), the shard whose 130 mutants are the most in the matrix. Each shard's JSON
+  report is uploaded under its own name and kept 30 days.
+- **Nothing moved.** `mutation/baseline.json` is unchanged, and the commit carrying this entry touches
+  `plan.md`, `README.md` and `progress.md` only, so the run's evidence describes the same code.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` — **47 passed, 0 failed, 0 skipped**.
+

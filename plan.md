@@ -1008,7 +1008,7 @@ then again after one of the six allowed survivors turned out to be a hole rather
 tree records **192 mutants, 187 detected, 5 surviving, 0 never executed** and the gate compares against it
 (`mutation survivors within budget: privacy`). `MUTATION_SELECT=1` reports all six shards gated and none
 ungated, and the suite on this tree is **867 passed, 0 skipped**. What the table still calls open is not
-engineering: row 1's pair has since run at `5c288c0` — two dispatches, `47707585284` and `47707773880`, each 192 mutants, 187 detected, 5 surviving and 0 never executed, with the same five survivor keys the budget lists — so that row is closed without a number moving, and rows 2–5 need the four owner
+engineering: row 1's pair has since run at `5c288c0` — two dispatches, `47707585284` and `47707773880`, each 192 mutants, 187 detected, 5 surviving and 0 never executed, with the same five survivor keys the budget lists — so that row is closed without a number moving. The gate itself has since compared all six shards at the pushed tip: dispatch `47713164893` at `29f720d` with `measure` off printed `mutation survivors within budget` for each of them — 23 mutants with none surviving, 95 with one, 18 with one, 35 with none, 130 with none and 192 with five, the numbers `mutation/baseline.json` records — so the row rests on the gate's own comparison and not only on the pair. Rows 2–5 need the four owner
 inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
 provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card
 form. Nothing else in this plan can be advanced from this machine.
