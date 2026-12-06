@@ -3434,9 +3434,12 @@ shard at the committed config on this machine says something stronger.
   separator, so the assertion was vacuous and the control run failed; `AB-1234` is the shape that reaches the check.
   — A 13- or 15-digit card is also phone-shaped, so the text alone cannot tell which rule claimed it. The pin is
   the count of each kind (`Counts["CARD"]`), which is also what the operator reads in the log.
+  — The double-space name candidate test added in this cycle was removed again: the role-word trim splits the
+  candidate before `Collapse`'s options can matter, so it passed with and without them and pinned nothing. The
+  address-placeholder test is what kills that mutant.
 - **What is not done.** No budget was written: that needs two runs agreeing mutant for mutant on a pushed commit,
   and the pins landed after these two runs, so the shard has to be measured again. `plan.md` § 9 row 1 now says
   that instead of saying the budget is merely stale.
 - **Gate:** the trial above (14 rows, 14 killed, control 39 passed), then `scripts/verify-all.sh suite` on this
-  tree: exit 0, "all requested gates passed", **`Total tests: 864`** (848 plus the 16 this cycle adds), none
+  tree: exit 0, "all requested gates passed", **`Total tests: 863`** (848 plus the 15 this cycle adds), none
   skipped.

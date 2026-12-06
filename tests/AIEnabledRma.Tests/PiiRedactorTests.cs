@@ -465,14 +465,6 @@ public sealed class PiiRedactorTests
     }
 
     [Fact]
-    public void A_candidate_split_by_double_spaces_still_matches_the_text()
-    {
-        var result = new PiiRedactor().BeginSession().RedactNames("Priya Raman called", ["Priya  Raman"]);
-
-        Assert.Contains("[NAME_1]", result.Text, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void An_identifier_needs_a_letter_and_a_digit()
     {
         var redactor = new PiiRedactor();
