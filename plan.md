@@ -81,9 +81,11 @@ decisions (D1–D6) are in section 4; this table covers the engineering choices 
   person signs in; the RAG admin endpoints take a shared key.
 - A real CRM import: P6's Dataverse source runs against a fake API until the owner's tenant (D1) is configured.
 - A real payment: the Stripe client is in the tree, but the account, keys and card form are D5's.
-- A model-backed name pass in the redactor: a titled name and a self-introduction are found deterministically now,
-  but a name with no cue in front of it, one written in another script, or one spelled like a product the deny-list
-  does not know still needs a local NER model, and none is configured (P3's remaining half).
+- A model-backed name pass in the redactor: **shipped on 2026-12-06 behind `Privacy:NamePass:Enabled` and measured
+  6 of 6 on the cue-less cases** P3 was missing — a name with no cue, one in another script, one beside a role word —
+  with the deterministic pass still masking the cue-present control (§ 5 P3, § 9 row 6). It stays off until a
+  deployment installs a chat model and accepts one more completion per triage, so what is missing is the deployment,
+  not the pass.
 - A measured run against a real model provider, and a human re-review of the corpus (P7 and P4).
 
 ## 2. Review findings

@@ -3480,3 +3480,22 @@ was written from that pair.
   budget rather than measuring — prints `mutation survivors within budget: privacy` with `budget: 6 survivors, 0
   never executed, of 192 mutants`, exit 0; then `scripts/verify-all.sh suite` on this tree: exit 0, "all requested
   gates passed", **`Total tests: 866`**, none skipped.
+
+## 2026-12-06 — The plan stops calling a shipped name pass missing
+
+`plan.md` § 1 still listed the model-backed name pass as missing and ended the bullet "and none is configured",
+while § 5 P3 and § 9 row 6 record it shipped the same day and measured 6 of 6 on the cue-less cases. A reader who
+took § 1 as the summary of what is unfinished would have gone looking for work that exists, so the bullet is
+corrected where it is written rather than beside it.
+
+- **What it says now.** The pass shipped on 2026-12-06 behind `Privacy:NamePass:Enabled`, measured 6 of 6 on the
+  cases with no cue, with the cue-present control still masked by the deterministic half, and it stays off until a
+  deployment installs a chat model and accepts one more completion per triage — so what is missing is the
+  deployment, not the pass.
+- **What was checked for the same staleness.** `privacy` appears in `plan.md` beside numbers only in § 9 row 1,
+  which was rewritten with the budget; `README.md`'s privacy paragraph carries the 192 and 6 the runs reported; no
+  other statement in either file prices the privacy shard or calls the name pass missing.
+- **What is still not done, and cannot be from here.** § 9 row 1's remaining half is a dispatch, which needs a
+  pushed commit; the other rows need the owner's corpus review, CRM tenant, provider key and Stripe account.
+- **Gate:** the documentation pins on this tree — `PlanDocumentTests` and `ToolDocumentationTests`, **4 passed, 0
+  failed, 0 skipped** — after `dotnet build AIEnabledRma.slnx -warnaserror` in the pinned SDK image.
