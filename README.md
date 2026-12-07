@@ -643,8 +643,18 @@ test: the two constructor guards, a vocabulary with no topic word refused with t
 states, the `request` guard, the reason each of the six refusals writes to the audit log, the boundary
 where the topic ratio equals its minimum, and which turns of a conversation count
 (`mutation/trials/scope-guard.txt`: 15 rows, 15 killed, control 14 passed). The shard mutates
-`ScopeGuard.cs` alone; the vocabulary file's 60 survivors from that probe are a separately shaped
-concern - a derivation of stems and function words rather than a decision - and no shard mutates it yet.
+`ScopeGuard.cs` alone, because the vocabulary file's share of that probe cannot be gated the same way.
+Of its 64 tested mutants 60 survived: 59 are the function-word literals and one the null guard at the
+top of `Derive`. Three of those are holes and are pinned red first
+(`mutation/trials/scope-vocabulary.txt`: 3 rows, 3 killed, control 6 passed) - the null guard, and
+`not` and `please`, the list's only two live entries: neither is a tokeniser stopword, so emptying its
+literal lets the word through as a topic term. The other 57 are equivalent by the code that runs first:
+every one of those words is in `TextTokens.Stopwords`, so the tokeniser drops it before this filter and
+the guard's own entry never removes a token. A shard over the file would not see the two pinned ones
+either: on the shard runner all 59 literals come back surviving, because the function-word set is a
+static initializer that the runner's in-process execution initialises once and never re-runs, while
+every row of a trial is a fresh build. So the file is measured, its holes are pinned, and a shard over
+it would add a count that understates its tests.
 
 With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-scope`, `domain-retention`,
 `domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any

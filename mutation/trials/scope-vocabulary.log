@@ -1,0 +1,11 @@
+file src/AIEnabledRma.Domain/Triage/ScopeGuardVocabulary.cs
+project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+control ScopeGuardVocabularyTests
+list mutation/trials/scope-vocabulary.txt
+
+line 63 | "not" | "" | A_function_word_carries_no_topic_signal | KILLED
+line 63 | "please" | "" | A_function_word_carries_no_topic_signal | KILLED
+line 89 | ArgumentNullException.ThrowIfNull(articles); |  | A_null_article_list_is_refused_by_the_derivation | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     6, Skipped:     0, Total:     6, Duration: 182 ms - AIEnabledRma.Tests.dll (net10.0)

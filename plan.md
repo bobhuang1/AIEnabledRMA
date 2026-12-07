@@ -1011,8 +1011,10 @@ ungated, and the suite on this tree is **886 passed, 0 skipped**. `domain-scope`
 budget on 2026-12-07 the same way: a probe of `ScopeGuard.cs` with the vocabulary file (98 mutants, 23
 detected, 75 surviving) named fifteen holes in the guard, each pinned by a test that fails on it alone
 (`mutation/trials/scope-guard.txt`: 15 rows, 15 killed, control 14 passed), and two runs of the narrowed
-shard then agreed on all 34 mutants with none surviving. The vocabulary file's 60 survivors from that
-probe are not in a shard yet. What the table still calls open is not
+shard then agreed on all 34 mutants with none surviving. The vocabulary file was measured the same way
+and keeps no shard: of its 60 survivors 57 are literals whose word the tokeniser already drops, and its
+three holes - `not`, `please` and the null guard - are pinned red first (`scope-vocabulary.txt`: 3 rows,
+3 killed), because a shard over the file would report all 59 literals as surviving on its runner. What the table still calls open is not
 engineering: row 1's pair has since run at `5c288c0` — two dispatches, `47707585284` and `47707773880`, each 192 mutants, 187 detected, 5 surviving and 0 never executed, with the same five survivor keys the budget lists — so that row is closed without a number moving. The gate itself has since compared all six shards at the pushed tip: dispatch `47713164893` at `29f720d` with `measure` off printed `mutation survivors within budget` for each of them — 23 mutants with none surviving, 95 with one, 18 with one, 35 with none, 130 with none and 192 with five, the numbers `mutation/baseline.json` records — so the row rests on the gate's own comparison and not only on the pair. Rows 2–5 need the four owner
 inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
 provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card

@@ -3827,3 +3827,34 @@ sees and what the audit log records — and no shard mutated it.
   and the domain-shard partition carry the shard; README and plan §9 say eight shards.
 - **Gate:** `MutationGateTests`, `MutationTrialTests`, `PlanDocumentTests` and `ScopeGuardTests` green
   below, and the gate-mode run above. Nothing pushed.
+## 2026-12-07 — The scope guard's vocabulary is measured, and its three holes are tests
+
+The guard shard mutates `ScopeGuard.cs` alone, and the probe that shaped it left sixty survivors in
+`ScopeGuardVocabulary.cs`. Those were measured next: 64 tested mutants, of which four were already
+killed, and 60 survived.
+
+- **All but three are one family.** 59 of the 60 are the literal-mutation mutants of the function-word
+  list — each word replaced by the empty string — and one is the statement mutation of the null guard at
+  the top of `Derive`.
+- **Two words are live, 57 are not.** `not` and `please` are the list's only entries that filter something
+  the tokeniser has not dropped already: neither is a `TextTokens.Stopwords` entry, so emptying its literal
+  lets the word through as a topic term. Every one of the other 57 is in that stopword list, so the
+  tokeniser removes the word before the guard's filter runs and the entry never removes a token — removing
+  it changes no token stream, in any sentence.
+- **The three holes are pinned red first.** `ScopeGuardVocabularyTests` gained
+  `A_function_word_carries_no_topic_signal`, which names all 59 words rather than reading the code's own
+  set and asserts that `Tokens` keeps none of them, and
+  `A_null_article_list_is_refused_by_the_derivation`, which asserts the guard's own refusal and its
+  parameter name. `mutation/trials/scope-vocabulary.txt` applies the three: **3 rows, 3 killed, 0
+  survived**, control **6 passed**, exit 0.
+- **Why the file keeps no shard.** A first attempt extended the config to both files and measured twice:
+  **98 mutants, 39 detected, 59 surviving, 0 never executed**, and every one of the 59 was a literal —
+  including the two the trial kills. The same mutant dies in a fresh build and lives on the shard runner
+  because the function-word set is a static initializer, executed once when the runner's test process
+  starts and never re-run for the mutant that changes it. A shard over the file would therefore record a
+  number that understates its tests and would invite a budget allowing two false survivors; the config is
+  back to `ScopeGuard.cs`, and the 98-mutant run was discarded rather than written down as a budget.
+- **Also recorded.** `MutationTrialTests` resolves the three rows against the file and counts them, and
+  README and plan §9 state what the file's sixty survivors are and why only three needed rows.
+- **Gate:** the trial above, `MutationTrialTests`, `MutationGateTests`, `PlanDocumentTests` and
+  `ScopeGuardTests`, and a `-warnaserror` build below. Nothing pushed.

@@ -1,0 +1,34 @@
+# The scope guard's vocabulary: the three holes a probe of 2026-12-07 found, one per line.
+#
+# That probe mutated this file with ScopeGuard.cs and reported 60 survivors of the file's 64 tested
+# mutants. They split three ways, and only these three are holes:
+#
+#   - 59 are the literal-mutation mutants of the function-word list, each word replaced by the empty
+#     string. 57 of them are equivalent: every one of those words is in `TextTokens.Stopwords`, so the
+#     tokeniser drops it before this filter runs and the entry removes no token. Nothing can tell the
+#     mutation apart, and a row for each would pin nothing.
+#   - The other two, "not" and "please", are the list's only live entries: neither word is a tokeniser
+#     stopword, so emptying its literal lets it through as a topic term. They are rows here.
+#   - The last is the statement mutation of `ArgumentNullException.ThrowIfNull(articles)` at the top of
+#     `Derive`, which no test reached until `A_null_article_list_is_refused_by_the_derivation`.
+#
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+#
+# What pins the two words is one theory, `A_function_word_carries_no_topic_signal`, which names all 59
+# words and asserts that `ScopeGuardVocabulary.Tokens` keeps none of them. That theory is also why this
+# file is not a shard of its own: on the shard runner all 59 literals survive, the two here included,
+# because the function-word set is a static initializer that the runner's in-process execution
+# initialises once - the same two rows die here, where every row is a fresh build.
+#
+# Run:
+#   scripts/mutation-trial.sh mutation/trials/scope-vocabulary.txt \
+#     --file src/AIEnabledRma.Domain/Triage/ScopeGuardVocabulary.cs \
+#     --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
+#     --control ScopeGuardVocabularyTests --log mutation/trials/scope-vocabulary.log
+#
+# Verdict, 2026-12-07: 3 rows, 3 killed, 0 survived, 0 without a verdict; control
+# `ScopeGuardVocabularyTests` 6 passed, 0 failed.
+
+63@"not"@""@A_function_word_carries_no_topic_signal
+63@"please"@""@A_function_word_carries_no_topic_signal
+89@ArgumentNullException.ThrowIfNull(articles);@@A_null_article_list_is_refused_by_the_derivation
