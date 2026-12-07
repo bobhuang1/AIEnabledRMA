@@ -1,0 +1,12 @@
+file src/AIEnabledRma.Ai/ModelNameRecognizer.cs
+project src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj
+control ModelNameRecognizerTests
+list mutation/trials/name-pass-model.txt
+
+line 58 | ArgumentNullException.ThrowIfNull(redactedTexts); |  | A_null_list_is_refused_before_a_completion_is_spent | KILLED
+line 99 | throw new InvalidOperationException("The name pass answered with nothing."); |  | An_answer_that_is_not_the_agreed_object_is_a_failure | KILLED
+line 112 | || names.ValueKind != JsonValueKind.Array | && names.ValueKind != JsonValueKind.Array | An_answer_that_is_not_the_agreed_object_is_a_failure | KILLED
+line 114 | throw new InvalidOperationException("The name pass answered without a names array."); |  | An_answer_that_is_not_the_agreed_object_is_a_failure | KILLED
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    16, Skipped:     0, Total:    16, Duration: 398 ms - AIEnabledRma.Tests.dll (net10.0)

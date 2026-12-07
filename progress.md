@@ -3727,3 +3727,35 @@ beside it. Both hold, and neither can be pinned.
   class **16 passed**, the full suite **886 passed, 0 failed, 0 skipped (4 m 2 s)** against a live
   PostgreSQL, and the shard's own gate run **`mutation survivors within budget: namepass`**.
 
+## 2026-12-07 — The name-pass mutants the tests kill are rows a script can rerun, not prose
+
+The `namepass` shard's four holes were recorded as "applied alone and failing the test that owns each",
+with the counts 1, 2, 1 and 3 — a claim with no committed list behind it, because
+`mutation/trials/name-pass.txt` covers the redactor's name pass and not the model half added on
+2026-12-06.
+
+- **The rows.** `mutation/trials/name-pass-model.txt` holds the four `ModelNameRecognizer` mutants that
+  `ModelNameRecognizerTests` kills: the `ArgumentNullException.ThrowIfNull` deleted (58), the
+  empty-answer refusal deleted (99), the `||` that requires a `names` array turned into `&&` (112) and
+  the wrong-shape refusal deleted (114). Three are statement mutations with a blank replacement; the
+  fourth is the logical mutation of the `||`. The test column names the method, not a case, because
+  deleting either refusal is a fault every answer of that shape sees — two cases for the empty answer,
+  three for the wrong shape — while the `&&` row is the one answer whose property exists and is not an
+  array, `{"names":"Ada"}`.
+- **The budgeted survivor is noted beside them and is not a row.** `ModelNameRecognizer.cs:104:26`, the
+  `Equality mutation` of `end <= start` to `end < start`, cannot be killed: `start` indexes a `{` and
+  `end` a `}`, so the two can never be equal. A surviving row fails this trial by design, so the key and
+  the reason sit in the same file as a comment, and the shard's budget keeps the one survivor it records.
+- **Re-run end to end on this machine.** `scripts/mutation-trial.sh mutation/trials/name-pass-model.txt
+  --file src/AIEnabledRma.Ai/ModelNameRecognizer.cs --project src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj
+  --control ModelNameRecognizerTests`: **4 rows, 4 killed, 0 survived, 0 without a verdict**, and the
+  unmutated file green under `ModelNameRecognizerTests` (**16 passed, 0 failed, 0 skipped**); the
+  complete run, one line per row in list order plus the control, is
+  `mutation/trials/name-pass-model.log`. `--check` resolved all four rows against the file first
+  (`resolved 4 row(s)`, exit 0).
+- **The list is kept honest by the suite.** `MutationTrialTests` carries it in both theories — the row
+  count (4) and the `--check` against `ModelNameRecognizer.cs` — so a moved line turns a test red rather
+  than into a row that applies nothing and reports whatever the test host was already carrying.
+  `README.md`'s `namepass` paragraph names the file and its result.
+- **Gate:** `MutationTrialTests` **10 passed, 0 failed, 0 skipped (4 s)**, the trial above exit 0 with
+  all four rows killed and the control green. No budget moved; nothing pushed.

@@ -628,7 +628,9 @@ one surviving and none that no test executed**, from two consecutive runs whose 
 Its four holes were pinned first, each applied alone and failing its own test: the guard's own
 `ArgumentNullException` naming `redactedTexts` rather than the one LINQ raises further down, the refusal of
 an answer that is empty, the `||` that makes a `names` value of the wrong kind a failure instead of an
-empty list, and the refusal of an answer with no names array. The survivor is the `Equality mutation` of
+empty list, and the refusal of an answer with no names array. All four are rows in
+`mutation/trials/name-pass-model.txt`, which reruns them one at a time against that class (**4 rows, 4
+killed**, control 16 passed), and the equivalent survivor is noted beside them there. That survivor is the `Equality mutation` of
 `start < 0 || end <= start` to `end < start` in `Parse`: `start` is the index of a `{` and `end` the index
 of a `}`, so the two can never be equal, no text exists that tells the two comparisons apart, and the
 budget allows the one.

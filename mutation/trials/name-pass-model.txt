@@ -1,0 +1,43 @@
+# The model half of the name pass, one mutant per line, applied alone against the test that owns it.
+#
+# The `namepass` shard (`mutation/stryker-namepass.json`, budget 45 mutants) reported four survivors
+# before `ModelNameRecognizerTests` existed, because nothing in the suite constructed
+# `ModelNameRecognizer` at all: the pipeline tests hand the seam a `StubNameRecognizer`. The four rows
+# below are those four mutants, and each names the test class method that must fail on it. Until this
+# file the proof lived in the journal's prose; now it lives in rows a reviewer can rerun.
+#
+#   <line>@<text in that line>@<replacement>@<test that must fail>
+#
+# A blank replacement deletes the text, which is how the three statement mutations are written. The
+# fourth is Stryker's `Logical mutation` of the `||` that requires a `names` array.
+#
+# Run, one pass over the whole list:
+#   scripts/mutation-trial.sh mutation/trials/name-pass-model.txt \
+#     --file src/AIEnabledRma.Ai/ModelNameRecognizer.cs \
+#     --project src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj \
+#     --control ModelNameRecognizerTests --log mutation/trials/name-pass-model.log
+#
+# Verdict: the list was run end to end on 2026-12-07 with the command above - 4 rows, 4 killed,
+# 0 survived, 0 without a verdict, and the unmutated file green under `ModelNameRecognizerTests`.
+# `mutation/trials/name-pass-model.log` is that run's complete log.
+#
+# The three statement rows fail more than one test each, which is why the test column names the method
+# rather than a case: the empty-answer refusal has two cases (a blank answer and a whitespace one) and
+# the wrong-shape refusal has three (`{}`, an object with another property, and `names` that is not an
+# array), and deleting either refusal is a fault every case of that shape sees. The `||` row is the one
+# case that needs the second condition at all: with `&&`, `{"names":"Ada"}` stops being refused
+# because `TryGetProperty` succeeded, which is the only answer in the file whose property exists and is
+# not an array.
+#
+# The shard's one budgeted survivor is deliberately not a row, because a surviving row fails this trial
+# and this mutant cannot be killed:
+#   src/AIEnabledRma.Ai/ModelNameRecognizer.cs:104:26:Equality mutation:end < start
+# It is `end <= start` replaced by `end < start` on the JSON-object check. `start` is the index of the
+# first `{` and `end` the index of the last `}`, and one character cannot be both, so `end == start`
+# is unreachable and no text tells the two comparisons apart. `mutation/baseline.json` allows it, with
+# the same reason beside the key.
+
+58@ArgumentNullException.ThrowIfNull(redactedTexts);@@A_null_list_is_refused_before_a_completion_is_spent
+99@throw new InvalidOperationException("The name pass answered with nothing.");@@An_answer_that_is_not_the_agreed_object_is_a_failure
+112@|| names.ValueKind != JsonValueKind.Array@&& names.ValueKind != JsonValueKind.Array@An_answer_that_is_not_the_agreed_object_is_a_failure
+114@throw new InvalidOperationException("The name pass answered without a names array.");@@An_answer_that_is_not_the_agreed_object_is_a_failure
