@@ -29,10 +29,12 @@
 # put back with the source file. A build that times out has no pristine copy to restore and removes its
 # output instead.
 #
-# Stopped from outside - a cancelled job, a Ctrl-C, a `timeout` around this script - the run exits through
-# the same cleanup: both containers are removed and the source file and assemblies are settled back to the
-# bytes the run started with. Bash runs an EXIT trap on a signal only when it has a handler for that signal,
-# so INT, TERM and HUP are trapped into an exit rather than left to kill the shell.
+# Stopped from outside - a cancelled job, a Ctrl-C, a `timeout` around this script, the driver's per-list
+# ceiling - the run exits through the same cleanup: both containers are removed and the source file and
+# assemblies are settled back to the bytes the run started with. Stopped before the build has finished, there
+# is nothing to settle back to and the Debug output it had begun writing is removed instead. Bash runs an
+# EXIT trap on a signal only when it has a handler for that signal, so INT, TERM and HUP are trapped into an
+# exit rather than left to kill the shell.
 #
 # A list can name the three things it needs, so the command that runs it is not a second copy of them
 # that goes stale beside it:
@@ -205,8 +207,20 @@ BUILD_CONTAINER="rma-trial-build-$$"
 CONTAINER="rma-trial-$$"
 
 # Nothing to put back until the build has produced the files the snapshots copy; until then a kill has only
-# containers to stop.
+# containers to stop. STOPPED says the run was killed rather than ended, which is the difference between
+# leaving the build's output alone and removing what it had begun writing.
 SNAPSHOTS=""
+STOPPED=""
+
+# Every project's Debug output. A killed build has no pristine copy to put back to, and an incremental build
+# reads a truncated assembly as up to date and copies it into the test host, so the output is removed and the
+# next run builds it again. Every project under src/ and tests/, because which of them the killed build had
+# already written is not something this can know.
+drop_debug_output() {
+    for project in src/*/*.csproj tests/*/*.csproj; do
+        rm -rf "$(dirname "$project")/bin/Debug" "$(dirname "$project")/obj/Debug"
+    done
+}
 
 cleanup() {
     docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true
@@ -218,12 +232,14 @@ cleanup() {
         fi
 
         rm -rf "$PRISTINE" "$BUILD_PRISTINE"
+    elif [ -n "$STOPPED" ]; then
+        drop_debug_output
     fi
 }
 
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+trap 'STOPPED=1; exit 130' INT
+trap 'STOPPED=1; exit 143' TERM HUP
 
 # The one build every row's test host starts from, bounded like a row: a restore or a compiler that never
 # answers is the whole job too, and a bound the rows alone carry never gets to fire in front of them.
@@ -241,14 +257,9 @@ if [ "$build_status" = 124 ]; then
     docker rm -f "$BUILD_CONTAINER" >/dev/null 2>&1 || true
 
     # No pristine output to put back to yet, and an incremental build reads a truncated assembly as up to
-    # date, so the output is removed and the next run builds it again. Every project under src/ and tests/,
-    # because which of them the killed build had already written is not something this can know - and the
-    # mutated project is in that set: its assembly is the one a row copies into the test host, so cleaning
-    # the test project alone would leave the truncated file the next build trusts and copies, which is the
-    # poisoned tree the row restore exists to prevent, one level up.
-    for project in src/*/*.csproj tests/*/*.csproj; do
-        rm -rf "$(dirname "$project")/bin/Debug" "$(dirname "$project")/obj/Debug"
-    done
+    # date - including the mutated project's, which is the file a row copies into the test host - so the Debug
+    # output of every project in the tree is removed.
+    drop_debug_output
 
     fail "trial" "the test project did not build within ${TRIAL_TIMEOUT}s; the Debug output of the projects in the tree was removed rather than left half-written"
 fi

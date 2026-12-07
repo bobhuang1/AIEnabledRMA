@@ -735,7 +735,12 @@ ceiling. The one-time build in front of the rows is under the same bound — it 
 before any row's bound can fire — and a timed-out row puts back the assemblies it was writing, the mutated
 project's and the copy in the test host's bin, as well as the source file, so the next row's `--no-build`
 host cannot load a half-written one; a build that times out removes its output instead, because a truncated
-assembly reads as up to date to the next incremental build. The list of lists is the directory, so a new
+assembly reads as up to date to the next incremental build. Each list is also stopped at its own ceiling —
+ninety seconds for every row it has, plus five minutes for the build and the control — because a bound on a
+row is not a bound on the list: ten minutes a row for the longest list is eleven hours, and the job would be
+killed with the lists after that one never run. The ten ceilings add up to 288 minutes against the job's own
+300, so a night in which every list reaches its cap still ends with a report; a stopped list fails like a
+survivor does and the lists after it still run. The list of lists is the directory, so a new
 list is run by being committed. It is also the only check that can kill what a shard could not: a shard over
 the vocabulary file reported all 59 of its literal
 mutants surviving, and three of them — `not`, `please` and the null guard — die at once against a trial that

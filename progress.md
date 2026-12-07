@@ -4232,3 +4232,39 @@ outright - the trap never ran.
   and `scope-vocabulary.txt` still runs 3 rows killed with the control green (exit 0) under the new trap.
 - **Gate:** `MutationTrialTests` 18 passed and `PlanDocumentTests` passed (19 together); `dotnet build
   -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.
+
+## 2026-12-07 — A list that hangs is stopped so the night still reports
+
+The bound above is a bound on one mutant at a time, and nothing bounded their sum: 159 rows at the ten
+minutes a hanging row may take is more than a day, and the job's own 300-minute ceiling would kill the run
+with the lists after the bad one never attempted - the loss the driver's "keep going" exists to prevent,
+arriving from the shape of the night instead of from one broken list.
+- **Every list is stopped at its own ceiling.** `count * 90 + 300` seconds: three times the slowest row
+  measured here (about 29 s) for every row, plus five minutes for the build and the control. The ten ceilings
+  add up to 159 x 90 s + 10 x 300 s = 17,310 s - 288 minutes - against the job's 300, so a night in which
+  every list reaches its cap still ends with a report rather than a runner kill. `MUTATION_TRIALS_LIST_TIMEOUT`
+  overrides it, which is how the bound was proved with seconds instead of an hour.
+- **A stopped list is its own sentence.** `timeout`'s 124 prints `did not finish within Ns and was stopped; the
+  lists after it still run` and counts as a failed list, so the summary still names what was cut off. A machine
+  without `timeout` refuses the run (`timeout is required to stop a list`) rather than going unbounded.
+- **Stopped before the build finished, the tree's build output is swept.** In that state the cleanup had
+  nothing to put back and left what the killed build had begun writing, and an incremental build reads a
+  truncated assembly as up to date. `STOPPED` is set by the signal traps and the cleanup runs the same
+  `drop_debug_output` the timed-out build runs, which is now one function both paths call.
+- **Pinned red first.** `A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run` asks for the ceiling,
+  the override, the wrapper, the sentence and the refusal, and the stopped-from-outside test gained the
+  `STOPPED` and `drop_debug_output` assertions: 2 failed, 17 passed before the scripts changed. The first
+  draft of the sentence was single-quoted and printed `${budget}` literally; the probe caught it, and the
+  test now pins the `%ss` form and the `"$budget"` argument rather than the words around them.
+- **Measured.** `MUTATION_TRIALS_LIST_TIMEOUT=5 bash scripts/mutation-trials.sh`: all ten lists stopped, each
+  with its own sentence, `== 10 list(s), 159 row(s)` and exit 1 - the driver reached the last list. Afterwards
+  no `rma-trial-*` container existed, no source file was modified, and no project had a `bin/Debug`. The price
+  of that sweep is a cold build for the next list: each of the ten paid its own 30-80 s build here.
+- **Measured, the wrapper's healthy path.** `timeout 600 bash scripts/mutation-trial.sh
+  mutation/trials/scope-vocabulary.txt`, which is the command the driver now runs: exit 0, 3 rows killed,
+  control 6 passed.
+- **One limit, measured.** A ceiling is exact between container runs, not inside one: `timeout` sent TERM at
+  five seconds and the trial's trap waits for the container it is in, so each list in that probe ran its whole
+  build (30-80 s) before stopping. Inside a row the same deferral is bounded by the row's own ten minutes.
+- **Gate:** `MutationTrialTests` 19 passed and `PlanDocumentTests` passed (20 together); `MutationGateTests`
+  58 passed; `dotnet build -warnaserror` 0 errors; `bash -n` clean on both scripts. Nothing pushed.

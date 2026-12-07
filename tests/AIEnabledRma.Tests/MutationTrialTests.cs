@@ -239,9 +239,10 @@ public sealed class MutationTrialTests
             Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
 
         // The three ways it is stopped: Ctrl-C, a cancellation, a hangup. Each exits rather than letting
-        // the signal kill the shell, which is what makes the EXIT trap run at all.
-        Assert.Contains("trap 'exit 130' INT", script, StringComparison.Ordinal);
-        Assert.Contains("trap 'exit 143' TERM HUP", script, StringComparison.Ordinal);
+        // the signal kill the shell, which is what makes the EXIT trap run at all, and each says so, because
+        // a run stopped before its build finished leaves something different from a run stopped mid-row.
+        Assert.Contains("trap 'STOPPED=1; exit 130' INT", script, StringComparison.Ordinal);
+        Assert.Contains("trap 'STOPPED=1; exit 143' TERM HUP", script, StringComparison.Ordinal);
 
         // One cleanup, installed before the first container is started, so a kill during the build is
         // covered as well as one during a row.
@@ -257,6 +258,48 @@ public sealed class MutationTrialTests
             "killed before the tree could be put back",
             script,
             StringComparison.Ordinal);
+
+        // Stopped before the build produced anything to snapshot, there is no pristine output to restore
+        // to - and a half-built assembly is what an incremental build would trust - so the same sweep the
+        // timed-out build runs removes it.
+        Assert.Contains("elif [ -n \"$STOPPED\" ]; then", script, StringComparison.Ordinal);
+        Assert.Contains("drop_debug_output", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A bound on a row is not a bound on the list: 159 rows at the ten minutes a hanging row may take is
+    /// more than a day, and the job would be killed with the lists after the bad one never run at all.
+    /// </summary>
+    /// <remarks>
+    /// The ceiling is three times the slowest row measured here (about 29 s) for every row, plus five
+    /// minutes for the build and the control. The ten ceilings add up to 159 x 90 s + 10 x 300 s = 17,310 s
+    /// - 288 minutes - against the job's own 300-minute ceiling, so a night in which every list reaches its
+    /// cap still ends with a report rather than a runner kill. A stopped list fails like a survivor does,
+    /// and the driver goes on to the lists after it.
+    /// </remarks>
+    [Fact]
+    public void A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run()
+    {
+        var driver = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trials.sh"));
+
+        // Per list, from its own row count, with the same override a probe needs.
+        Assert.Contains(
+            "MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 90 + 300))",
+            driver,
+            StringComparison.Ordinal);
+        Assert.Contains("timeout \"$budget\" bash ./scripts/mutation-trial.sh", driver, StringComparison.Ordinal);
+
+        // A stopped list is its own sentence in the report: "a survivor" and "never finished" are
+        // different failures to chase, and only one of them has a row to look at.
+        Assert.Contains("did not finish within %ss and was stopped", driver, StringComparison.Ordinal);
+
+        // The number, not a literal placeholder: the first draft had the sentence in single quotes and the
+        // report read "did not finish within ${budget}s", which no reader can act on.
+        Assert.Contains("\"$list\" \"$budget\" >&2", driver, StringComparison.Ordinal);
+
+        // And a machine without `timeout` refuses the run instead of quietly going unbounded.
+        Assert.Contains("timeout is required to stop a list", driver, StringComparison.Ordinal);
     }
 
     [Fact]

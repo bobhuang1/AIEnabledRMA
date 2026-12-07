@@ -1029,7 +1029,12 @@ lines for its file, project and control. Every row is rebuilt and must fail the 
 class must stay green, and the resolution half (`--check`, about a second) runs first so a moved line fails
 before a build. The build in front of the rows carries the same bound, because it is the one step that runs
 before any row can time out, and a row that times out puts back the assemblies it was writing as well as the
-source file, so the next row's `--no-build` host cannot load a half-written one. And the budget's
+source file, so the next row's `--no-build` host cannot load a half-written one. Each list is stopped at its
+own ceiling as well - ninety seconds for every row it has, plus five minutes for the build and the control -
+because a bound on a row is not a bound on the list: ten minutes a row for the 69-row list is eleven hours,
+and one hanging list would take the night. The ten ceilings add up to 288 minutes against the job's 300, so
+a night in which every list reaches its cap still reports; a stopped list fails and the lists after it still
+run. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:
 `mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
 must be the same set, each reason has to be a sentence, and the three that had only prose are

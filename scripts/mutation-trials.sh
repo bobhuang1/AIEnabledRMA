@@ -25,6 +25,15 @@
 # list that forgot its header would otherwise spend an hour mutating a file it does not mention, and
 # the only sign of it would be rows that do not resolve.
 #
+# Each list is stopped at its own ceiling: ninety seconds for every row it has - three times the slowest
+# row measured here, about 29 s - plus five minutes for the build and the control. A bound on a row is not a
+# bound on the list: 159 rows at the ten minutes a hanging row may take is a day, and the job would be killed
+# with the lists after the bad one never run. The ten ceilings add up to 159 x 90 s + 10 x 300 s = 17,310 s -
+# 288 minutes - against the job's own 300, so a night in which every list reaches its cap still ends with a
+# report rather than a runner kill. A stopped list fails like a survivor does, and the lists after it are
+# still attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides the ceiling, which is how the bound is proved with
+# seconds rather than an hour.
+#
 # MUTATION_TRIALS_LOGS=<directory> keeps one log per list there, and the job uploads it. The logs
 # committed beside the lists are the evidence of the pass that produced their verdicts, so this script
 # does not write to them.
@@ -66,6 +75,16 @@ if [ -n "$LOGS" ]; then
     mkdir -p "$LOGS"
 fi
 
+# Refused rather than run unbounded, for the reason the trial gives for its own bound: a list stopped at a
+# ceiling is a failed list the next run can try again, and a job stopped at its own ceiling is a night with
+# no report at all.
+if [ "$MODE" != check ]; then
+    command -v timeout >/dev/null 2>&1 || {
+        printf 'FAIL  trials\n        timeout is required to stop a list that hangs\n' >&2
+        exit 1
+    }
+fi
+
 failed=0
 lists=0
 rows=0
@@ -104,11 +123,27 @@ for list in "${LISTS[@]}"; do
         arguments+=(--log "$LOGS/$(basename "${list%.txt}").log")
     fi
 
-    if bash ./scripts/mutation-trial.sh "${arguments[@]}"; then
+    # The list's own ceiling, from its row count: three times the slowest row measured here for every row,
+    # plus the build and the control. Bounding the rows one at a time is not bounding their sum, and the sum
+    # is what takes the job.
+    budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 90 + 300))}
+
+    # 124 is the list stopping, not the list failing a row: the trial that is killed settles its own tree on
+    # the way out, so the next list starts from a tree this one put back.
+    list_status=0
+    timeout "$budget" bash ./scripts/mutation-trial.sh "${arguments[@]}" || list_status=$?
+
+    if [ "$list_status" = 0 ]; then
         printf 'PASS  %s (%s row(s) killed, control green)\n' "$list" "$count"
     else
-        printf 'FAIL  %s (%s row(s)) did not pass; every row has to kill its mutant and the control has to stay green\n' \
-            "$list" "$count" >&2
+        if [ "$list_status" = 124 ]; then
+            printf 'FAIL  %s did not finish within %ss and was stopped; the lists after it still run\n' \
+                "$list" "$budget" >&2
+        else
+            printf 'FAIL  %s (%s row(s)) did not pass; every row has to kill its mutant and the control has to stay green\n' \
+                "$list" "$count" >&2
+        fi
+
         failed=$((failed + 1))
     fi
 done
