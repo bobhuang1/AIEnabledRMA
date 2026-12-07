@@ -4174,3 +4174,28 @@ is not evidence of anything.
   rebuild the mutant and still fail on it.
 - **Gate:** `MutationTrialTests` 17 passed (3 of them red before the script changed) and `PlanDocumentTests`
   passed; `dotnet build -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.
+
+## 2026-12-07 — The output a timed-out build removes is every project's, not just the test project's
+
+The entry above bounded the build and, when the bound fired, removed the test project's `bin` and `obj` so a
+half-written assembly could not read as up to date. That was one project of the closure the build writes. The
+mutated project's assembly is built in the same step, and it is the file a row copies into the test host: a
+build killed while compiling it leaves a truncated `AIEnabledRma.Domain.dll` that the next incremental build
+trusts, copies and never recompiles, so every row runs against bytes no test built - and the snapshot the run
+restores to is that same truncated file. It is the defect the row restore exists to prevent, one level up, in
+the path that fails the least often and is therefore easiest to leave.
+- **The removal covers the projects in the tree.** The timeout path loops `src/*/*.csproj` and
+  `tests/*/*.csproj` and removes each project's `bin/Debug` and `obj/Debug`. Which of them the killed build had
+  already written is not something the harness can know, and all of it is regenerable output; restore output
+  (`obj/project.assets.json` and the lock files beside it) is kept, so the next build does not restore again.
+- **Pinned red first.** The assertion in `A_timed_out_row_puts_back_the_build_output_it_may_have_half_written`
+  moved from the test project's single `rm -rf` to the loop and the per-project paths, with the reason written
+  beside it. Against the script as it stood: 16 passed, 1 failed.
+- **Measured.** `TRIAL_TIMEOUT=15 scripts/mutation-trial.sh mutation/trials/scope-vocabulary.txt` printed
+  `the test project did not build within 15s; the Debug output of the projects in the tree was removed rather
+  than left half-written` and exited 1, and afterwards `bin/Debug` and `obj/Debug` were gone for
+  `AIEnabledRma.Domain`, `AIEnabledRma.Tests` and `AIEnabledRma.Web` - the mutated project included - with the
+  working tree clean. A run from that cleaned tree then built in 75 s and killed all three rows with the
+  control green (exit 0), so the removal costs a rebuild and nothing else.
+- **Gate:** `MutationTrialTests` 17 passed and `PlanDocumentTests` passed (18 together); `dotnet build
+  -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.

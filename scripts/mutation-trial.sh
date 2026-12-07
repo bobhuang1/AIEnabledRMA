@@ -211,9 +211,16 @@ if [ "$build_status" = 124 ]; then
     docker rm -f "$BUILD_CONTAINER" >/dev/null 2>&1 || true
 
     # No pristine output to put back to yet, and an incremental build reads a truncated assembly as up to
-    # date, so the output is removed and the next run builds it again.
-    rm -rf "$(dirname "$TESTS_PROJECT")/bin" "$(dirname "$TESTS_PROJECT")/obj"
-    fail "trial" "the test project did not build within ${TRIAL_TIMEOUT}s; its output was removed rather than left half-written"
+    # date, so the output is removed and the next run builds it again. Every project under src/ and tests/,
+    # because which of them the killed build had already written is not something this can know - and the
+    # mutated project is in that set: its assembly is the one a row copies into the test host, so cleaning
+    # the test project alone would leave the truncated file the next build trusts and copies, which is the
+    # poisoned tree the row restore exists to prevent, one level up.
+    for project in src/*/*.csproj tests/*/*.csproj; do
+        rm -rf "$(dirname "$project")/bin/Debug" "$(dirname "$project")/obj/Debug"
+    done
+
+    fail "trial" "the test project did not build within ${TRIAL_TIMEOUT}s; the Debug output of the projects in the tree was removed rather than left half-written"
 fi
 
 [ "$build_status" = 0 ] || fail "trial" "the test project does not build"

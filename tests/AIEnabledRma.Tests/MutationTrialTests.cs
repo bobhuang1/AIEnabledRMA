@@ -208,9 +208,14 @@ public sealed class MutationTrialTests
         Assert.Contains("cmp -s \"$BUILD_PRISTINE/tests.dll\" \"$TESTS_BIN/$ASSEMBLY\"", script, StringComparison.Ordinal);
 
         // A build that times out has no pristine assembly to restore, and a truncated one would read as
-        // up to date to the next incremental build, so its output is removed instead.
+        // up to date to the next incremental build, so its output is removed instead - for every project
+        // it wrote, not only the test project. The mutated project is in that closure, and its assembly is
+        // the one the row copies into the test host: cleaning the test project alone would leave the
+        // truncated file the next build trusts and copies, which is the same poisoned tree the row restore
+        // exists to prevent, one level up.
+        Assert.Contains("for project in src/*/*.csproj tests/*/*.csproj; do", script, StringComparison.Ordinal);
         Assert.Contains(
-            "rm -rf \"$(dirname \"$TESTS_PROJECT\")/bin\" \"$(dirname \"$TESTS_PROJECT\")/obj\"",
+            "rm -rf \"$(dirname \"$project\")/bin/Debug\" \"$(dirname \"$project\")/obj/Debug\"",
             script,
             StringComparison.Ordinal);
         Assert.Contains("the test project did not build within", script, StringComparison.Ordinal);
