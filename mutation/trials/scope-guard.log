@@ -3,21 +3,22 @@ project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
 control ScopeGuardTests
 list mutation/trials/scope-guard.txt
 
-line 65 | ArgumentNullException.ThrowIfNull(options); |  | A_null_option_or_vocabulary_is_refused_by_the_constructor | KILLED
-line 66 | ArgumentNullException.ThrowIfNull(topicVocabulary); |  | A_null_option_or_vocabulary_is_refused_by_the_constructor | KILLED
-line 83 | refuses every question as off-topic. |  | A_vocabulary_with_no_topic_word_is_refused_with_the_message_it_states | KILLED
-line 94 | ArgumentNullException.ThrowIfNull(request); |  | A_null_request_is_refused_before_the_session_is_read | KILLED
-line 99 | no-devices-in-session |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED
-line 105 | empty-input |  | A_request_with_no_text_is_out_of_scope_for_that_reason | KILLED
-line 113 | no-scoped-knowledge |  | A_session_with_no_article_for_its_devices_is_out_of_scope_for_that_reason | KILLED
-line 130 | no-meaningful-tokens |  | A_question_of_only_function_words_is_out_of_scope_for_that_reason | KILLED
-line 136 | topicRatio < _options.MinimumTopicTokenRatio | topicRatio <= _options.MinimumTopicTokenRatio | A_ratio_exactly_at_the_minimum_is_still_in_scope | KILLED
-line 141 | in-scope |  | An_on_topic_question_says_it_is_in_scope | KILLED
-line 155 | parts.AddRange(request.Conversation | parts.AddRange(request.Conversation.Take(0) | A_customer_turn_is_part_of_the_question_when_the_statement_is_empty | KILLED
-line 157 | .TakeLast(_options.CustomerTurnsToConsider) | .SkipLast(_options.CustomerTurnsToConsider) | Only_the_last_customer_turns_are_considered | KILLED
-line 156 | t.Role == TriageRole.Customer | t.Role != TriageRole.Customer | An_assistant_turn_is_not_part_of_the_question | KILLED
-line 185 | I can only help with troubleshooting the item you are returning. |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED
-line 186 | If you need help with anything else, please contact our support team. |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED
+line 65 | ArgumentNullException.ThrowIfNull(options); |  | A_null_option_or_vocabulary_is_refused_by_the_constructor | KILLED | 28s
+line 66 | ArgumentNullException.ThrowIfNull(topicVocabulary); |  | A_null_option_or_vocabulary_is_refused_by_the_constructor | KILLED | 20s
+line 83 | refuses every question as off-topic. |  | A_vocabulary_with_no_topic_word_is_refused_with_the_message_it_states | KILLED | 20s
+line 94 | ArgumentNullException.ThrowIfNull(request); |  | A_null_request_is_refused_before_the_session_is_read | KILLED | 20s
+line 99 | no-devices-in-session |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED | 21s
+line 105 | empty-input |  | A_request_with_no_text_is_out_of_scope_for_that_reason | KILLED | 20s
+line 113 | no-scoped-knowledge |  | A_session_with_no_article_for_its_devices_is_out_of_scope_for_that_reason | KILLED | 20s
+line 130 | no-meaningful-tokens |  | A_question_of_only_function_words_is_out_of_scope_for_that_reason | KILLED | 20s
+line 136 | topicRatio < _options.MinimumTopicTokenRatio | topicRatio <= _options.MinimumTopicTokenRatio | A_ratio_exactly_at_the_minimum_is_still_in_scope | KILLED | 20s
+line 141 | in-scope |  | An_on_topic_question_says_it_is_in_scope | KILLED | 20s
+line 155 | parts.AddRange(request.Conversation | parts.AddRange(request.Conversation.Take(0) | A_customer_turn_is_part_of_the_question_when_the_statement_is_empty | KILLED | 19s
+line 157 | .TakeLast(_options.CustomerTurnsToConsider) | .SkipLast(_options.CustomerTurnsToConsider) | Only_the_last_customer_turns_are_considered | KILLED | 20s
+line 156 | t.Role == TriageRole.Customer | t.Role != TriageRole.Customer | An_assistant_turn_is_not_part_of_the_question | KILLED | 19s
+line 185 | I can only help with troubleshooting the item you are returning. |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED | 20s
+line 186 | If you need help with anything else, please contact our support team. |  | A_session_with_no_device_is_out_of_scope_for_that_reason | KILLED | 20s
 A total of 1 test files matched the specified pattern.
 
-Passed!  - Failed:     0, Passed:    14, Skipped:     0, Total:    14, Duration: 254 ms - AIEnabledRma.Tests.dll (net10.0)
+Passed!  - Failed:     0, Passed:    14, Skipped:     0, Total:    14, Duration: 230 ms - AIEnabledRma.Tests.dll (net10.0)
+== mutation/trials/scope-guard.txt: 15 row(s), 15 killed, 0 survived, 0 without a verdict in 368s

@@ -1,0 +1,37 @@
+file src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs
+project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+control RmaPolicyEvaluatorTests
+list mutation/trials/policy-strings-and-statements.txt
+
+line 61 | ArgumentNullException.ThrowIfNull(request); |  | Evaluate_rejects_a_null_request | KILLED | 20s
+line 70 | "That item is not in our product catalog, so we cannot check its coverage." | "" | An_empty_device_id_is_not_a_coverage_decision | KILLED | 20s
+line 78 | fired.Add(fraudRuleId); |  | A_fraud_flagged_serial_escalates_rather_than_denying | KILLED | 20s
+line 83 | "This serial number has been flagged for manual verification. " | "" | A_fraud_flagged_serial_escalates_rather_than_denying | KILLED | 20s
+line 84 | "A support specialist will take it from here." | "" | A_fraud_flagged_serial_escalates_rather_than_denying | KILLED | 20s
+line 96 | "A return for this item is already on its way to us. " | "" | An_existing_open_request_escalates_rather_than_denying | KILLED | 20s
+line 97 | "A specialist will confirm its status for you." | "" | An_existing_open_request_escalates_rather_than_denying | KILLED | 19s
+line 119 | $"This item was shipped more than {_options.ReturnWindowDays} days ago, " | $"" | An_item_shipped_beyond_the_return_window_is_denied | KILLED | 21s
+line 120 | "so it falls outside our return window." | "" | An_item_shipped_beyond_the_return_window_is_denied | KILLED | 20s
+line 132 | "We could not find proof of purchase for this item. " | "" | Missing_proof_of_purchase_escalates_and_says_so | KILLED | 21s
+line 133 | "A specialist will review the purchase record." | "" | Missing_proof_of_purchase_escalates_and_says_so | KILLED | 20s
+line 145 | fired.Add("warranty.expired"); |  | Out_of_warranty_device_routes_to_a_paid_repair | KILLED | 21s
+line 145 | "warranty.expired" | "" | Out_of_warranty_device_routes_to_a_paid_repair | KILLED | 20s
+line 150 | "This item is not currently covered by a warranty, so a free " | "" | Out_of_warranty_device_routes_to_a_paid_repair | KILLED | 20s
+line 151 | "replacement is not available. It can still be repaired for a fee." | "" | Out_of_warranty_device_routes_to_a_paid_repair | KILLED | 19s
+line 159 | fired.Add($"warranty.tier:{tier.Name}"); |  | An_uncovered_tier_routes_to_a_paid_repair | KILLED | 21s
+line 159 | $"warranty.tier:{tier.Name}" | $"" | An_uncovered_tier_routes_to_a_paid_repair | KILLED | 20s
+line 164 | $"The '{warranty.PlanName}' plan does not include a free " | $"" | An_uncovered_tier_routes_to_a_paid_repair | KILLED | 19s
+line 165 | "replacement. It can still be repaired for a fee." | "" | An_uncovered_tier_routes_to_a_paid_repair | KILLED | 21s
+line 177 | fired.Add($"region:{request.RegionCode}"); |  | A_human_review_region_escalates | KILLED | 21s
+line 177 | $"region:{request.RegionCode}" | $"" | A_human_review_region_escalates | KILLED | 20s
+line 182 | "Returns from your region are reviewed by a specialist before approval." | "" | A_human_review_region_escalates | KILLED | 20s
+line 193 | fired.Add("ai.confidence.low"); |  | Low_confidence_escalates_once_the_lockdown_is_relaxed | KILLED | 21s
+line 193 | "ai.confidence.low" | "" | Low_confidence_escalates_once_the_lockdown_is_relaxed | KILLED | 20s
+line 198 | "We could not confirm the fault automatically, so a specialist will review it." | "" | Low_confidence_escalates_once_the_lockdown_is_relaxed | KILLED | 20s
+line 209 | "This item is covered and the fault has been confirmed by troubleshooting." | "" | In_warranty_device_is_eligible | KILLED | 20s
+line 222 | ArgumentNullException.ThrowIfNull(device); |  | SelectWarranty_rejects_a_null_device | KILLED | 20s
+line 300 | $"fraud.prefix:{prefix}" | $"" | A_fraud_flagged_serial_escalates_rather_than_denying | KILLED | 21s
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    44, Skipped:     0, Total:    44, Duration: 430 ms - AIEnabledRma.Tests.dll (net10.0)
+== mutation/trials/policy-strings-and-statements.txt: 28 row(s), 28 killed, 0 survived, 0 without a verdict in 625s

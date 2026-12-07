@@ -4341,3 +4341,38 @@ already contradicted, because a list's first row is 60 s.
   and `The_list_ceilings_fit_under_the_job_timeout...` pass, and the three suites ran green together.
 - **Gate:** `MutationGateTests` 59, `MutationTrialTests` 20 and `PlanDocumentTests` 1 - 80 passed;
   `dotnet build -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.
+## 2026-12-07 — The full pass ran, and what it cost corrected the ceiling it was written for
+
+Every bound in the trial harness was justified by rows measured a few at a time, and the plan's own
+evidence stopped there: ten lists, 159 rows, none of it run end to end on one machine. It ran here, with
+the committed lists and no changes to them: 159 rows, every row killed its mutant, no survivor, no row
+without a verdict, every control class green, exit 0, **5,351 s (89 minutes)** end to end, with the ten
+lists' own summaries adding to 5,322 s.
+- **The per-list figures**, which is what the ceilings had never been checked against: name-pass-model 241 s,
+  name-pass 867 s, operations-service 2,199 s (69 rows), policy-boundaries 379 s, policy-strings 625 s,
+  policy-tier 94 s, privacy-458 77 s, privacy-survivors 356 s, scope-guard 368 s, scope-vocabulary 116 s.
+- **A healthy list one row from being called hanging.** The ceilings were ninety seconds a row plus five
+  minutes, fitted so the ten caps added up to 288 minutes against the job's 300. name-pass spent 867 s of its
+  930 s cap - 93% - because two of its rows are 220 s and two more 221 s and 224 s in operations-service. The
+  arithmetic was sound and the shape was wrong: a per-row allowance small enough to keep the caps under 300
+  minutes stops a list whose rows are simply three times a typical row, and the caps were never the night's
+  cost anyway. The night cost a third of the job.
+- **The ceiling is now twice the slowest measured row.** 240 s a row plus five minutes for the build and the
+  control: twice 224 s, and twice name-pass's 124 s a row. name-pass's cap is 1,980 s against its measured
+  867 s. `MUTATION_TRIALS_LIST_TIMEOUT` still overrides it, so the bound is still proved with seconds.
+- **The pass is the evidence, committed.** All ten logs are in `mutation/trials/` (three new: policy-boundaries
+  and policy-strings had none, policy-tier had none), and each now ends with its list's own summary line,
+  because `scripts/mutation-trial.sh` writes the summary into the log as well as to the console - proved by a
+  fresh `policy-tier-rule-id.txt` run whose log ends `... without a verdict in 108s` with the console unchanged.
+- **The test reads the pass, not a sum of worst cases.** `The_ceilings_clear_the_pass...` replaces the
+  sum-under-the-job test: it parses the ceiling out of the driver, reads every list's total from the log
+  committed beside it, requires each under that list's cap, requires their sum under the workflow's
+  `timeout-minutes`, and requires `5,322 s` in the driver, README and plan. Red first:
+  at `count * 20` the driver fails with `name-pass.txt took 867 s against its 440 s ceiling`.
+- **The documents state the measurement.** Driver header, README, both plan paragraphs and the workflow's
+  timeout comment now price the night at 5,322 s (89 minutes) and call the caps allowances rather than a
+  budget the job is fitted to; the limit the old shape carried - a three-row list's 570 s ceiling below the
+  600 s a row may take - is gone, because that list's ceiling is 1,020 s.
+- **Gate:** `MutationTrialTests` 20, `MutationGateTests` 59 and `PlanDocumentTests` 1 - 80 passed;
+  `dotnet build -warnaserror` 0 errors; `bash -n` clean on both scripts; `mutation-trials.sh --check` resolves
+  10 lists and 159 rows. Nothing pushed.

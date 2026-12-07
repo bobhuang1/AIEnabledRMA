@@ -25,17 +25,16 @@
 # list that forgot its header would otherwise spend an hour mutating a file it does not mention, and
 # the only sign of it would be rows that do not resolve.
 #
-# Each list is stopped at its own ceiling: ninety seconds for every row it has, plus five minutes for the
-# build and the control. Ninety is three and a half times a typical row measured here (23-26 s) and one and a
-# half times the slowest row seen, the first of a list (60 s, 2026-12-07) - it also builds more of the tree
-# than the rows after it - and it is the largest round allowance whose ten caps still fit the job's 300
-# minutes, where 120 s a row would need 368. A bound on a row is not a bound on the list: 159 rows at the ten
-# minutes a hanging row may take is a day, and the job would be killed with the lists after the bad one never
-# run. The ten ceilings add up to 159 x 90 s + 10 x 300 s = 17,310 s -
-# 288 minutes - against the job's own 300, so a night in which every list reaches its cap still ends with a
-# report rather than a runner kill. A stopped list fails like a survivor does, and the lists after it are
-# still attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides the ceiling, which is how the bound is proved with
-# seconds rather than an hour.
+# Each list is stopped at its own ceiling: 240 seconds for every row it has, plus five minutes for the build
+# and the control. Two hundred and forty is about twice the slowest row measured here (224 s, 2026-12-07) and
+# twice the per-row cost of the slowest list (867 s over name-pass's seven rows, 124 s a row). A bound on a
+# row is not a bound on the list: 159 rows at the ten minutes a hanging row may take is a day, and the job
+# would be killed with the lists after the bad one never run. The ceilings are allowances rather than a
+# budget the job is fitted to: the full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89
+# minutes end to end, what the job's 300 minutes covers - and each list's own figure is in the log committed
+# beside it, which is what the ceilings are checked against. A stopped list fails like a survivor does, and
+# the lists after it are still attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides the ceiling, which is how
+# the bound is proved with seconds rather than an hour.
 #
 # MUTATION_TRIALS_LOGS=<directory> keeps one log per list there, and the job uploads it. The logs
 # committed beside the lists are the evidence of the pass that produced their verdicts, so this script
@@ -126,10 +125,10 @@ for list in "${LISTS[@]}"; do
         arguments+=(--log "$LOGS/$(basename "${list%.txt}").log")
     fi
 
-    # The list's own ceiling, from its row count: ninety seconds a row, plus the build and the control. The
-    # header works that number out from the rows every run now reports. Bounding the rows one at a time is not
+    # The list's own ceiling, from its row count: 240 seconds a row, plus the build and the control. The header
+    # works the allowance out from the pass in the committed logs. Bounding the rows one at a time is not
     # bounding their sum, and the sum is what takes the job.
-    budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 90 + 300))}
+    budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 240 + 300))}
 
     # 124 is the list stopping, not the list failing a row: the trial that is killed settles its own tree on
     # the way out, so the next list starts from a tree this one put back.

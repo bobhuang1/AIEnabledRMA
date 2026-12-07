@@ -1030,11 +1030,11 @@ class must stay green, and the resolution half (`--check`, about a second) runs 
 before a build. The build in front of the rows carries the same bound, because it is the one step that runs
 before any row can time out, and a row that times out puts back the assemblies it was writing as well as the
 source file, so the next row's `--no-build` host cannot load a half-written one. Each list is stopped at its
-own ceiling as well - ninety seconds for every row it has, plus five minutes for the build and the control -
-because a bound on a row is not a bound on the list: ten minutes a row for the 69-row list is eleven hours,
-and one hanging list would take the night. The ten ceilings add up to 288 minutes against the job's 300, so
-a night in which every list reaches its cap still reports; a stopped list fails and the lists after it still
-run. And the budget's
+own ceiling as well - 240 seconds for every row it has, plus five minutes for the build and the control,
+twice the slowest row measured - because a bound on a row is not a bound on the list: ten minutes a row for
+the 69-row list is eleven hours, and one hanging list would take the night. The ceilings are allowances, not
+a budget: the full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89 minutes end to end,
+which is what the job's 300 covers; a stopped list fails and the lists after it still run. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:
 `mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
 must be the same set, each reason has to be a sentence, and the three that had only prose are
@@ -1050,14 +1050,16 @@ truncated assembly as up to date and copies it into the test host; a timed-out r
 project's assembly and the copy in the test host's bin as well as the source file, verified with `cmp`
 rather than asserted with a `cp`; a run stopped by a signal - a cancelled job, a `timeout`, a Ctrl-C - exits
 through the same cleanup, so it leaves neither a mutated file nor a running container; and each list is
-stopped at its own ceiling of ninety seconds a row plus five minutes, so one hanging list costs that list
-instead of the night. The ten ceilings add up to 288 minutes against the job's 300, and a test recomputes
-that from the committed rows and the workflow's own timeout, so adding rows cannot leave the sentence true
-only on the day it was written. Each run also prints what its build and rows cost, which is what makes the
-figure above a measurement rather than a memory: `scope-vocabulary.txt` on 2026-12-07 was a 72 s build and
-rows of 60, 26 and 23 s. What that arithmetic exposed and left standing: a three-row list's ceiling is
-570 s against a row that may take 600, so a hanging row there is reported as a stopped list rather than by
-the row that hung, and raising the floor would take the ten caps past the job's 300.
+stopped at its own ceiling of 240 seconds a row plus five minutes - twice the slowest row measured (224 s)
+and twice name-pass's 124 s a row - so one hanging list costs that list instead of the night. The ceilings
+are allowances rather than a budget the job is fitted to: the full pass measured on 2026-12-07 took 5,322 s
+across the ten lists, 89 minutes end to end, and a test reads each list's own total from the log committed
+beside it, requires it under that list's ceiling, and requires the pass under the job's 300 minutes, so a
+slower run or a new list fails a sentence instead of a review. Each run also prints what its build and rows
+cost, which is what made that pass readable at all. The first shape of the ceiling is on the record too: at
+ninety seconds a row, fitted so the ten caps added up to 288 minutes, name-pass's two 220 s rows took it to
+867 s of a 930 s cap, a healthy list within one row of being reported as hanging, and a three-row list's
+ceiling sat below the 600 s a row may take.
 
 **One audit answered by reading rather than by a run.** The vocabulary row above says a shard over the file
 "would report all 59 literals as surviving on its runner". That is measured, and it is narrower than the wording

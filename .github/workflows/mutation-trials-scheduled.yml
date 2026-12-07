@@ -35,12 +35,10 @@ jobs:
   trials:
     runs-on: ubuntu-latest
 
-    # 159 rows, each a rebuild of its project and one filtered test run. A run reports its own cost since
-    # 2026-12-07: scope-vocabulary was a 72 s build and rows of 60, 26 and 23 s, so the first row of a list
-    # is the expensive one. The ten list ceilings - 90 s a row plus five minutes for the build and the
-    # control, in scripts/mutation-trials.sh - add up to 288 minutes, so 300 is a bound the ceilings are
-    # fitted to rather than headroom over the work; a test recomputes that from the committed rows, and
-    # GitHub's own ceiling is 360.
+    # 159 rows, each a rebuild of its project and one filtered test run. The full pass measured on
+    # 2026-12-07 took 5,322 s across the ten lists - 89 minutes end to end - so 300 is headroom over the work
+    # as it has been measured rather than a bound fitted to a worst case; each list is stopped at its own
+    # ceiling (240 s a row plus five minutes, in scripts/mutation-trials.sh) and GitHub's own ceiling is 360.
     timeout-minutes: 300
 
     steps:

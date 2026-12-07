@@ -797,17 +797,20 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
-    /// The ceiling the driver applies to a list and the job's own timeout are one arithmetic, stated in four
-    /// files: the driver's header, README, plan and the workflow.
+    /// The ceilings the driver applies are checked against the pass their lists last ran, and the job's own
+    /// timeout against that pass's total: both numbers come from the evidence committed beside the lists.
     /// </summary>
     /// <remarks>
-    /// "A night in which every list reaches its cap still ends with a report" is true of 159 rows and false of
-    /// 166, and nothing recomputes it when a list is added - which is how a sentence stays true in the review
-    /// that wrote it and stops being true a month later. This recomputes it from the committed lists and fails
-    /// with the figure the documents now need, rather than with a diff nobody can act on.
+    /// The first shape of this test required the ten caps to add up to less than the job's timeout, and the
+    /// full pass of 2026-12-07 took that apart. The night cost 5,322 s - 89 minutes, a third of the job - but
+    /// it was spent unevenly: name-pass used 867 s of its 930 s cap because two of its rows are 220 s, while a
+    /// per-row allowance small enough to keep the caps under 300 minutes stops it. A sum of worst cases was
+    /// never the night's cost. Each committed log now carries its list's own total, so this reads the pass
+    /// instead: every list under its ceiling, the pass under the job, and that figure in the files that state
+    /// it - which fails when a list is added or a run gets slower, not only when the arithmetic changes.
     /// </remarks>
     [Fact]
-    public void The_list_ceilings_fit_under_the_job_timeout_and_the_documents_state_the_same_total()
+    public void The_ceilings_clear_the_pass_their_lists_ran_and_the_job_timeout_covers_it()
     {
         var driver = RepositoryText("scripts", "mutation-trials.sh");
         var workflow = RepositoryText(".github", "workflows", "mutation-trials-scheduled.yml");
@@ -818,32 +821,45 @@ public sealed class MutationGateTests
         var perRow = int.Parse(ceiling.Groups[1].Value, CultureInfo.InvariantCulture);
         var perList = int.Parse(ceiling.Groups[2].Value, CultureInfo.InvariantCulture);
 
-        var jobMinutes = int.Parse(
+        var jobSeconds = int.Parse(
             Regex.Match(workflow, @"timeout-minutes: (\d+)").Groups[1].Value,
-            CultureInfo.InvariantCulture);
+            CultureInfo.InvariantCulture) * 60;
 
-        var lists = Directory.GetFiles(
-            Path.Combine(RepositoryRoot().FullName, "mutation", "trials"), "*.txt");
-        var rows = lists.Sum(list => File.ReadAllLines(list)
-            .Count(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@')));
+        var total = 0;
 
-        var seconds = (rows * perRow) + (lists.Length * perList);
-        var minutes = seconds / 60;
+        foreach (var list in Directory.GetFiles(
+            Path.Combine(RepositoryRoot().FullName, "mutation", "trials"), "*.txt"))
+        {
+            var rows = File.ReadAllLines(list)
+                .Count(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@'));
+            var limit = (rows * perRow) + perList;
+
+            // The log's own summary, which every run writes there as well as to the console.
+            var log = File.ReadAllText(list[..^4] + ".log");
+            var measured = Regex.Match(log, @"without a verdict in (\d+)s");
+            Assert.True(
+                measured.Success,
+                $"{Path.GetFileName(list)}'s log carries no measured total: every run writes its summary into the log");
+
+            var seconds = int.Parse(measured.Groups[1].Value, CultureInfo.InvariantCulture);
+            Assert.True(
+                seconds < limit,
+                $"{Path.GetFileName(list)} took {seconds} s against its {limit} s ceiling: the ceiling is no longer an allowance over the pass it last ran");
+            total += seconds;
+        }
 
         Assert.True(
-            seconds < jobMinutes * 60,
-            $"{lists.Length} lists and {rows} rows at {perRow} s a row plus {perList} s a list add up to {seconds} s ({minutes} minutes) against the job's {jobMinutes}: raise timeout-minutes, or lower the ceiling");
+            total < jobSeconds,
+            $"the pass in the committed logs adds up to {total} s against the job's {jobSeconds}: raise timeout-minutes, or run fewer lists a night");
 
-        // The same total in the files a reader meets first, so nobody decides whether the night fits from the
-        // arithmetic of a run that had fewer rows.
-        Assert.Contains(
-            $"{seconds.ToString("N0", CultureInfo.InvariantCulture)} s",
-            driver,
-            StringComparison.Ordinal);
-
+        // The pass's own figure in the files a reader meets first, so nobody prices the night from a sum of
+        // allowances or from a run that had fewer lists.
         foreach (var text in new[] { driver, RepositoryText("README.md"), RepositoryText("plan.md") })
         {
-            Assert.Contains($"{minutes} minutes", text, StringComparison.Ordinal);
+            Assert.Contains(
+                $"{total.ToString("N0", CultureInfo.InvariantCulture)} s",
+                text,
+                StringComparison.Ordinal);
         }
     }
 

@@ -461,11 +461,15 @@ fi
 printf '%s\n' "$control_out" >> "$LOG"
 printf '%s\n' "$control_out"
 
-printf '\n== %s: %s row(s), %s killed, %s survived, %s without a verdict in %ss\n' \
-    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$other" "$((SECONDS - RUN_START))"
+# The summary goes into the log as well as onto the console: the log is the evidence committed beside the
+# list, and the figure the ceilings are checked against is this one.
+summary=$(printf '== %s: %s row(s), %s killed, %s survived, %s without a verdict in %ss' \
+    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$other" "$((SECONDS - RUN_START))")
+printf '\n%s\n' "$summary"
 printf '   build %ss, slowest row %ss: %s\n' \
     "$BUILD_SECONDS" "$slowest_seconds" "${slowest_row:-no row ran}"
 printf '   log: %s\n' "$LOG"
+printf '%s\n' "$summary" >> "$LOG"
 
 if [ "$number" -ne "$ROW_COUNT" ]; then
     fail "trial" "$ROW_COUNT row(s) in $LIST but $number were run: a short log is not a complete run"

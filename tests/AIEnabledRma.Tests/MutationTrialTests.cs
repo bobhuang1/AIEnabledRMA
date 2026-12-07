@@ -271,12 +271,11 @@ public sealed class MutationTrialTests
     /// more than a day, and the job would be killed with the lists after the bad one never run at all.
     /// </summary>
     /// <remarks>
-    /// The ceiling is ninety seconds a row - three and a half times a typical row measured here (23-26 s) -
-    /// plus five minutes for the build and the control, and it is the largest round allowance whose ten caps
-    /// fit the job's 300 minutes: 120 s a row would need 368. The ten ceilings add up to 159 x 90 s + 10 x
-    /// 300 s = 17,310 s - 288 minutes - against the job's own 300, so a night in which every list reaches its
-    /// cap still ends with a report rather than a runner kill. A stopped list fails like a survivor does, and
-    /// the driver goes on to the lists after it.
+    /// The ceiling is 240 seconds a row - about twice the slowest row measured here (224 s), and twice the
+    /// per-row cost of the slowest list (867 s over name-pass's seven rows) - plus five minutes for the build
+    /// and the control. It is an allowance rather than a share of the job: the first shape, ninety seconds a
+    /// row, was fitted so the ten caps added up to 288 minutes, and the full pass took name-pass to 867 s of
+    /// its 930 s cap. A stopped list fails like a survivor does, and the driver goes on to the lists after it.
     /// </remarks>
     [Fact]
     public void A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run()
@@ -286,7 +285,7 @@ public sealed class MutationTrialTests
 
         // Per list, from its own row count, with the same override a probe needs.
         Assert.Contains(
-            "MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 90 + 300))",
+            "MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 240 + 300))",
             driver,
             StringComparison.Ordinal);
         Assert.Contains("timeout \"$budget\" bash ./scripts/mutation-trial.sh", driver, StringComparison.Ordinal);
