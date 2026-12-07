@@ -1,0 +1,23 @@
+{
+  "stryker-config": {
+    "project": "AIEnabledRma.Domain.csproj",
+    "mutate": [
+      "**/Triage/ScopeGuard.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName~TriagePipelineTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~TriageRefusalTests|FullyQualifiedName~ScopeGuardConfigurationTests|FullyQualifiedName~ScopeGuardVocabularyTests|FullyQualifiedName~ScopeGuardTests",
+    "test-runner": "mtp",
+    "reporters": [
+      "json",
+      "cleartext"
+    ],
+    "report-file-name": "domain-scope",
+    "mutation-level": "Standard",
+    "coverage-analysis": "off",
+    "concurrency": 1,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 0
+    }
+  }
+}

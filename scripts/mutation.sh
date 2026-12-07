@@ -76,7 +76,7 @@ TREE="$WORK/tree"
 # can be attributed, checked and budgeted on its own: the policy shard's wizard class left the filter on
 # 2026-12-05 once the two mutants it alone killed were pinned in the fast suite, and a class is only
 # ever where a mutant happens to die, which is a thing that can move.
-PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks namepass privacy"}
+PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks namepass privacy domain-scope"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.
 MEASURE=${MUTATION_MEASURE:-0}

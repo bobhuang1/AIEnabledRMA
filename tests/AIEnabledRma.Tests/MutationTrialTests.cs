@@ -20,6 +20,7 @@ public sealed class MutationTrialTests
     [InlineData("mutation/trials/policy-boundaries-and-matching.txt", 16)]
     [InlineData("mutation/trials/operations-service.txt", 69)]
     [InlineData("mutation/trials/name-pass-model.txt", 4)]
+    [InlineData("mutation/trials/scope-guard.txt", 15)]
     public void The_committed_lists_hold_the_rows_the_journal_records(string list, int rows)
     {
         var path = Path.Combine(RepositoryRoot(), list.Replace('/', Path.DirectorySeparatorChar));
@@ -52,6 +53,7 @@ public sealed class MutationTrialTests
     [InlineData("mutation/trials/policy-boundaries-and-matching.txt", "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
     [InlineData("mutation/trials/operations-service.txt", "src/AIEnabledRma.Domain/Operations/Operations.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
     [InlineData("mutation/trials/name-pass-model.txt", "src/AIEnabledRma.Ai/ModelNameRecognizer.cs", "src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj")]
+    [InlineData("mutation/trials/scope-guard.txt", "src/AIEnabledRma.Domain/Triage/ScopeGuard.cs", "src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj")]
     public void Every_committed_row_still_resolves_against_its_file(string list, string file, string project)
     {
         var (exit, output, error) = Bash(

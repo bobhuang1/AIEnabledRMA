@@ -1006,8 +1006,13 @@ stays off until a deployment pulls a chat model and accepts one more completion 
 budget was rewritten twice the same day: first from two agreeing runs (192 mutants, 186 detected, 6 surviving),
 then again after one of the six allowed survivors turned out to be a hole rather than an equivalent, so the
 tree records **192 mutants, 187 detected, 5 surviving, 0 never executed** and the gate compares against it
-(`mutation survivors within budget: privacy`). `MUTATION_SELECT=1` reports all seven shards gated and none
-ungated, and the suite on this tree is **886 passed, 0 skipped**. What the table still calls open is not
+(`mutation survivors within budget: privacy`). `MUTATION_SELECT=1` reports all eight shards gated and none
+ungated, and the suite on this tree is **886 passed, 0 skipped**. `domain-scope` joined the matrix and the
+budget on 2026-12-07 the same way: a probe of `ScopeGuard.cs` with the vocabulary file (98 mutants, 23
+detected, 75 surviving) named fifteen holes in the guard, each pinned by a test that fails on it alone
+(`mutation/trials/scope-guard.txt`: 15 rows, 15 killed, control 14 passed), and two runs of the narrowed
+shard then agreed on all 34 mutants with none surviving. The vocabulary file's 60 survivors from that
+probe are not in a shard yet. What the table still calls open is not
 engineering: row 1's pair has since run at `5c288c0` — two dispatches, `47707585284` and `47707773880`, each 192 mutants, 187 detected, 5 surviving and 0 never executed, with the same five survivor keys the budget lists — so that row is closed without a number moving. The gate itself has since compared all six shards at the pushed tip: dispatch `47713164893` at `29f720d` with `measure` off printed `mutation survivors within budget` for each of them — 23 mutants with none surviving, 95 with one, 18 with one, 35 with none, 130 with none and 192 with five, the numbers `mutation/baseline.json` records — so the row rests on the gate's own comparison and not only on the pair. Rows 2–5 need the four owner
 inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
 provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card

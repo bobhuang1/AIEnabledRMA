@@ -3796,3 +3796,34 @@ night's report, a day after the change merged. A pull request had no answer at a
   0 failed, 0 skipped (17 s)**.
 - **Gate:** that test run, `bash -n scripts/mutation-touched.sh` clean, and the seven hand runs above.
   No budget moved; nothing pushed.
+## 2026-12-07 — The scope guard is the eighth shard, and its fifteen holes are tests
+
+`ScopeGuard` decides whether a question may reach the model at all — its refusals are what a customer
+sees and what the audit log records — and no shard mutated it.
+
+- **A probe first, then a narrower shard.** Mutating `ScopeGuard.cs` and `ScopeGuardVocabulary.cs`
+  together reported **98 mutants, 23 detected, 75 surviving, 0 never executed**: 15 of the survivors in
+  the guard, 60 in the vocabulary. The vocabulary's sixty are a derivation — stems, function words,
+  ordering — rather than a decision, so the shard mutates `ScopeGuard.cs` alone (34 mutants) and the
+  vocabulary file is recorded as not yet sharded rather than folded into a budget it would dominate.
+- **Fifteen holes, each pinned by a test that fails on it alone.** `ScopeGuardTests` (14 cases) now names
+  both constructor guards by parameter, the no-topic-word refusal by its whole message, the `request`
+  guard, the reason of each of the six refusals, the boundary where the ratio equals its minimum (0.2 is
+  in scope), and which turns count: a statement-less question answered from a customer turn, only the last
+  customer turns, and an assistant turn excluded. `mutation/trials/scope-guard.txt` applies the fifteen:
+  **15 rows, 15 killed, 0 survived**, control **14 passed**. One row is not literal: the statement removal
+  at 155:9 spans four lines, so the row empties the sequence (`Take(0)`), which is its observable effect,
+  and the file's header says so.
+- **Measured twice and compared.** Two consecutive runs of the narrowed shard: **34 mutants, 34 detected,
+  0 surviving, 0 never executed** each, and `perl scripts/mutation-report.pl compare` prints
+  `agree ... about all 34 mutants` with exit 0. A first attempt at the pair is not counted: the script was
+  edited while a run was executing, bash resumed mid-file and died on `syntax error near unexpected token
+  'fi'` after Stryker had written the report. Its numbers matched the later runs, but a crashed run is not
+  half a measurement, so the pair above is two clean runs.
+- **The gate reads it.** `mutation/baseline.json` records 34 mutants, 0 survivors and 0 never executed,
+  dated 2026-12-07, and a gate-mode run (`MUTATION_PROJECTS=domain-scope bash scripts/mutation.sh`) prints
+  `budget: 0 survivors, 0 never executed, of 34 mutants` and `mutation survivors within budget:
+  domain-scope`, exit 0. The matrix, the script's default list, the config theories, the reachability list
+  and the domain-shard partition carry the shard; README and plan §9 say eight shards.
+- **Gate:** `MutationGateTests`, `MutationTrialTests`, `PlanDocumentTests` and `ScopeGuardTests` green
+  below, and the gate-mode run above. Nothing pushed.

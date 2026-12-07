@@ -1,5 +1,5 @@
 {
-  "measured": "2026-12-06",
+  "measured": "2026-12-07",
   "stryker": "5.1.0",
   "projects": {
     "privacy": {
@@ -62,6 +62,13 @@
       "survivingMutants": [
         "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\""
       ]
+    },
+    "domain-scope": {
+      "measured": "2026-12-07",
+      "mutants": 34,
+      "survivors": 0,
+      "noCoverage": 0,
+      "survivingMutants": []
     }
   }
 }

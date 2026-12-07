@@ -53,6 +53,7 @@ public sealed class MutationGateTests
     [InlineData("mutation/stryker-domain-webhooks.json", "AIEnabledRma.Data.csproj", "**/EfWebhookEventLedger.cs")]
     [InlineData("mutation/stryker-privacy.json", "AIEnabledRma.Privacy.csproj", "**/PiiRedactor.cs")]
     [InlineData("mutation/stryker-namepass.json", "AIEnabledRma.Ai.csproj", "**/ModelNameRecognizer.cs")]
+    [InlineData("mutation/stryker-domain-scope.json", "AIEnabledRma.Domain.csproj", "**/Triage/ScopeGuard.cs")]
     public void The_configs_mutate_the_types_the_gate_promises(string config, string project, string file)
     {
         var root = JsonDocument.Parse(RepositoryText(config)).RootElement.GetProperty("stryker-config");
@@ -109,6 +110,7 @@ public sealed class MutationGateTests
     [InlineData("mutation/stryker-domain-webhooks.json")]
     [InlineData("mutation/stryker-privacy.json")]
     [InlineData("mutation/stryker-namepass.json")]
+    [InlineData("mutation/stryker-domain-scope.json")]
     public void The_runner_that_can_activate_a_mutant_is_the_one_configured(string config)
     {
         var root = JsonDocument.Parse(RepositoryText(config)).RootElement.GetProperty("stryker-config");
@@ -1164,6 +1166,7 @@ public sealed class MutationGateTests
             "mutation/stryker-domain-payment.json",
             "mutation/stryker-domain-retention.json",
             "mutation/stryker-domain-webhooks.json",
+            "mutation/stryker-domain-scope.json",
         ];
 
         var claimed = new List<string>();
@@ -1193,6 +1196,7 @@ public sealed class MutationGateTests
                 "**/Operations/Retention.cs",
                 "**/Rules/RmaDecisionReason.cs",
                 "**/Rules/RmaPolicyEvaluator.cs",
+                "**/Triage/ScopeGuard.cs",
             },
             claimed.OrderBy(entry => entry, StringComparer.Ordinal));
 
@@ -1237,6 +1241,7 @@ public sealed class MutationGateTests
             "mutation/stryker-domain-retention.json",
             "mutation/stryker-domain-webhooks.json",
             "mutation/stryker-namepass.json",
+            "mutation/stryker-domain-scope.json",
         ];
 
         var testClasses = typeof(MutationGateTests).Assembly.GetTypes()

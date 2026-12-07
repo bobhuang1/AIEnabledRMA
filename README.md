@@ -507,8 +507,8 @@ A green suite says the tests pass; it does not say they would notice a wrong bra
 this repository used to be mutation-checked by hand — break the code, watch a test go red, put it back
 — which is exactly the step that disappears when a change is rushed. `scripts/mutation.sh` does it
 mechanically over the types where a wrong branch is a wrong decision: the policy evaluator,
-`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, `PiiRedactor` and
-the model half of the name pass, `ModelNameRecognizer`.
+`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, `PiiRedactor`, the
+model half of the name pass, `ModelNameRecognizer`, and the triage scope guard, `ScopeGuard`.
 
 ```bash
 scripts/mutation.sh                      # every shard, one after another
@@ -635,7 +635,18 @@ killed**, control 16 passed), and the equivalent survivor is noted beside them t
 of a `}`, so the two can never be equal, no text exists that tells the two comparisons apart, and the
 budget allows the one.
 
-With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-retention`,
+`domain-scope` is measured on 2026-12-07 from two consecutive runs of its own: **34 mutants tested, 34
+killed, none surviving and none that no test executed**, from two consecutive runs whose reports agree on
+all 34. Its fifteen holes came out of a probe of `ScopeGuard.cs` and `ScopeGuardVocabulary.cs` together
+(98 mutants, 23 detected, 75 surviving) and were pinned first, each applied alone and failing its own
+test: the two constructor guards, a vocabulary with no topic word refused with the whole message it
+states, the `request` guard, the reason each of the six refusals writes to the audit log, the boundary
+where the topic ratio equals its minimum, and which turns of a conversation count
+(`mutation/trials/scope-guard.txt`: 15 rows, 15 killed, control 14 passed). The shard mutates
+`ScopeGuard.cs` alone; the vocabulary file's 60 survivors from that probe are a separately shaped
+concern - a derivation of stems and function words rather than a decision - and no shard mutates it yet.
+
+With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-scope`, `domain-retention`,
 `domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any
 shard that has no entry and fails a run in which nothing could be gated rather than passing with no
 number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
@@ -657,13 +668,13 @@ part of per-push CI: it mutates hundreds of code paths, and the answer changes o
 
 It runs **one job per shard**, each with all six hours GitHub allows and its own artifact. The shards
 together are more than one job may take — the five domain shards were costed at about 5 h 06 when they
-were split, and the privacy shard is hours of its own — and a single job that runs all seven is cancelled
+were split, and the privacy shard is hours of its own — and a single job that runs all eight is cancelled
 inside the last one. A cancelled Stryker writes no JSON and the report lives in a tree the script
 deletes, so that night would leave nothing to compare and no shard would have had the ceiling it could
 have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
 rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
 the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
-seven. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
+eight. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
 job the dispatch did not name says so in its name and runs a step named after the `Mutation-test` one
 it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
 of one project listed six green jobs and read as a night that gated six.
@@ -674,8 +685,8 @@ job asks its own question: does the diff against the base commit match a glob in
 file, so the matrix stays the only list of shards — there is no `paths:` filter on the trigger and no
 second copy of the mapping to keep in step, and a shard that starts mutating a new file is selectable
 the moment its config says so. The shards it reaches run the gate, comparing survivors with the budget,
-and a shard it cannot reach says so in a step of its own and measures nothing: seven green jobs on a
-review that changed a paragraph would read as seven shards gated. A pull request also gets a
+and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
+review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours
 behind — the nightly measurement of the same shard.
 
