@@ -271,11 +271,12 @@ public sealed class MutationTrialTests
     /// more than a day, and the job would be killed with the lists after the bad one never run at all.
     /// </summary>
     /// <remarks>
-    /// The ceiling is three times the slowest row measured here (about 29 s) for every row, plus five
-    /// minutes for the build and the control. The ten ceilings add up to 159 x 90 s + 10 x 300 s = 17,310 s
-    /// - 288 minutes - against the job's own 300-minute ceiling, so a night in which every list reaches its
-    /// cap still ends with a report rather than a runner kill. A stopped list fails like a survivor does,
-    /// and the driver goes on to the lists after it.
+    /// The ceiling is ninety seconds a row - three and a half times a typical row measured here (23-26 s) -
+    /// plus five minutes for the build and the control, and it is the largest round allowance whose ten caps
+    /// fit the job's 300 minutes: 120 s a row would need 368. The ten ceilings add up to 159 x 90 s + 10 x
+    /// 300 s = 17,310 s - 288 minutes - against the job's own 300, so a night in which every list reaches its
+    /// cap still ends with a report rather than a runner kill. A stopped list fails like a survivor does, and
+    /// the driver goes on to the lists after it.
     /// </remarks>
     [Fact]
     public void A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run()
@@ -300,6 +301,34 @@ public sealed class MutationTrialTests
 
         // And a machine without `timeout` refuses the run instead of quietly going unbounded.
         Assert.Contains("timeout is required to stop a list", driver, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Every run says what its build and its rows cost. The bounds here and in the driver are multiples of a
+    /// row measured by hand once - about 29 s, on one machine, on 2026-12-07 - and a multiple of a hand
+    /// measurement cannot be re-read when the machine, the project or the tests change.
+    /// </summary>
+    /// <remarks>
+    /// The numbers go where the evidence already goes: each row's seconds beside its verdict on the console
+    /// and in the log, the build's seconds after it, and the slowest row in the summary. So the nightly log
+    /// carries the figure the next reading of the bounds needs, instead of the figure the day they were set.
+    /// </remarks>
+    [Fact]
+    public void Every_run_reports_what_its_build_and_its_rows_cost()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        Assert.Contains("RUN_START=$SECONDS", script, StringComparison.Ordinal);
+        Assert.Contains("BUILD_SECONDS=$((SECONDS - RUN_START))", script, StringComparison.Ordinal);
+        Assert.Contains("row_seconds=$((SECONDS - row_start))", script, StringComparison.Ordinal);
+
+        // Beside the verdict, where a reader of the log already is, and in the row's own line.
+        Assert.Contains("| %s | %ss", script, StringComparison.Ordinal);
+
+        // And in the summary, where the whole list's cost is decided: the total, the build, the slowest row.
+        Assert.Contains("in %ss", script, StringComparison.Ordinal);
+        Assert.Contains("build %ss, slowest row %ss: %s", script, StringComparison.Ordinal);
     }
 
     [Fact]

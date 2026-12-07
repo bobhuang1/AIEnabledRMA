@@ -77,6 +77,11 @@ TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
 # before any row can time out.
 TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}
 
+# Every row's seconds are printed with its verdict and written to the log, and the summary names the build and
+# the slowest row. The bounds here and in the driver are multiples of a row measured by hand once (about 29 s);
+# a multiple of a hand measurement cannot be re-read when the machine, the project or the tests change, and a
+# run that prints its own seconds can be.
+
 FILE=""
 PROJECT=""
 CONTROL=""
@@ -243,6 +248,7 @@ trap 'STOPPED=1; exit 143' TERM HUP
 
 # The one build every row's test host starts from, bounded like a row: a restore or a compiler that never
 # answers is the whole job too, and a bound the rows alone carry never gets to fire in front of them.
+RUN_START=$SECONDS
 printf '== building %s once, so a mutated assembly has a test host to run in\n' "$TESTS_PROJECT"
 
 build_status=0
@@ -265,6 +271,9 @@ if [ "$build_status" = 124 ]; then
 fi
 
 [ "$build_status" = 0 ] || fail "trial" "the test project does not build"
+
+BUILD_SECONDS=$((SECONDS - RUN_START))
+printf '== built in %ss\n' "$BUILD_SECONDS"
 
 TEST_ASSEMBLY=$(ls -d "$(dirname "$TESTS_PROJECT")"/bin/Debug/*/AIEnabledRma.Tests.dll 2>/dev/null | head -1 || true)
 [ -n "$TEST_ASSEMBLY" ] || fail "trial" "no built test assembly under $(dirname "$TESTS_PROJECT")/bin/Debug"
@@ -392,6 +401,8 @@ number=0
 killed=0
 survived=0
 other=0
+slowest_seconds=0
+slowest_row=""
 
 while IFS='@' read -r line old new test; do
     case "$line" in
@@ -400,6 +411,7 @@ while IFS='@' read -r line old new test; do
 
     number=$((number + 1))
     restore
+    row_start=$SECONDS
 
     # `timeout` inside the function reports 124 when it kills the container, and that is a verdict of
     # its own rather than an empty result: the row has no answer because its test host has none.
@@ -413,10 +425,17 @@ while IFS='@' read -r line old new test; do
         verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
     fi
 
-    printf '%2s/%-2s line %-4s %-46s %s\n' \
-        "$number" "$ROW_COUNT" "$line" "$test" "${verdict:-NO-RESULT}"
-    printf 'line %s | %s | %s | %s | %s\n' \
-        "$line" "$old" "$new" "$test" "${verdict:-NO-RESULT}" >> "$LOG"
+    row_seconds=$((SECONDS - row_start))
+
+    if [ "$row_seconds" -gt "$slowest_seconds" ]; then
+        slowest_seconds=$row_seconds
+        slowest_row="line $line ($test)"
+    fi
+
+    printf '%2s/%-2s line %-4s %-46s %s %ss\n' \
+        "$number" "$ROW_COUNT" "$line" "$test" "${verdict:-NO-RESULT}" "$row_seconds"
+    printf 'line %s | %s | %s | %s | %s | %ss\n' \
+        "$line" "$old" "$new" "$test" "${verdict:-NO-RESULT}" "$row_seconds" >> "$LOG"
     printf '%s\n' "$result" | grep -v '^RESULT=' >> "$LOG" || true
 
     case "${verdict:-}" in
@@ -442,8 +461,10 @@ fi
 printf '%s\n' "$control_out" >> "$LOG"
 printf '%s\n' "$control_out"
 
-printf '\n== %s: %s row(s), %s killed, %s survived, %s without a verdict\n' \
-    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$other"
+printf '\n== %s: %s row(s), %s killed, %s survived, %s without a verdict in %ss\n' \
+    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$other" "$((SECONDS - RUN_START))"
+printf '   build %ss, slowest row %ss: %s\n' \
+    "$BUILD_SECONDS" "$slowest_seconds" "${slowest_row:-no row ran}"
 printf '   log: %s\n' "$LOG"
 
 if [ "$number" -ne "$ROW_COUNT" ]; then

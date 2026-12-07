@@ -4291,3 +4291,28 @@ to go back and correct.
   measured needs the change, so the format stays as it is.
 - **Gate:** `MutationGateTests` 59 passed; `MutationTrialTests` 19 and `PlanDocumentTests` 1 (20 together);
   `dotnet build -warnaserror` 0 errors. Nothing pushed.
+
+## 2026-12-07 — Every run reports what its build and its rows cost, and that report corrected a comment
+
+The bounds here rest on a row measured by hand once: "about 29 s", taken on this machine, for the row bound's
+multiple and for the driver's per-list ceiling. A number measured once cannot be re-read when the machine, the
+project or the tests change. Every run now prints its own: each row's seconds beside its verdict on the console
+and in the log, the build's seconds after it, and the total and the slowest row in the summary.
+- **The first run with it disagreed with the comment that justified the ceiling.** `scope-vocabulary.txt`: build
+  72 s, rows 60 s / 26 s / 23 s, 207 s in total, slowest row line 63 at 60 s. The ceiling's header said "three
+  times the slowest row measured here, about 29 s", and 29 s is a typical row, not the slowest one: the first
+  row of a list takes about two and a half times the rows after it, because it builds more of the tree. The
+  basis now reads ninety seconds as three and a half times a typical row and one and a half times the slowest
+  row seen, and as the largest round allowance whose ten caps still fit the job's 300 minutes - 120 s a row
+  would need 368. Corrected in the driver's header, its inline comment and the test's remarks, rather than
+  left as the figure that was true when it was typed.
+- **Pinned.** `Every_run_reports_what_its_build_and_its_rows_cost` requires the start and per-row timers, the
+  seconds in the log's row line, and the summary line that names the build and the slowest row, so the
+  measurement is part of what a run produces instead of something somebody repeats.
+- **A limit the arithmetic exposed.** A small list's ceiling can be below the row bound: three rows give
+  570 s against a row that may take 600. A hanging row there is reported as a stopped list rather than as a
+  `TIMEOUT` row, so the row that hung is not named - the list still fails, with its own sentence. Raising the
+  floor to a row plus the build would take the ten caps past the job's 300 minutes, so the limit stands, and
+  the figures in the driver's header are what any later change to it has to keep true.
+- **Gate:** `MutationTrialTests` 20 passed with the ceiling test and `PlanDocumentTests` (22 together);
+  `dotnet build -warnaserror` 0 errors; `bash -n` clean. Nothing pushed.
