@@ -4007,3 +4007,29 @@ pending run, not the flag.
 - **Gate:** red first — the test failed on `github.event.pull_request.number` not being in the group;
   then 57 tests passed across `MutationGateTests` and `PlanDocumentTests`, and the `-warnaserror` build
   was clean. Nothing pushed.
+
+## 2026-12-07 — Every survivor the budget allows carries its reason beside the allowance
+
+Eight mutants are allowed to survive — five in privacy and one each in namepass, domain-webhooks and
+domain-policy — and only privacy's five had their argument written down, in
+`mutation/trials/privacy-survivors.txt`. The other three were recorded as equivalent in the README and
+the plan: prose a reader had to find, and nothing beside the budget that could be checked against it. An
+allowance whose argument lives somewhere else is the hole this gate exists to keep out of the tree.
+
+- **The reason sits with the allowance.** Each project in `mutation/baseline.json` gains `reasons`, keyed
+  by the exact string in `survivingMutants`; a project that allows nothing carries an empty map, so an
+  allowance cannot be added without one and a reason cannot outlive the mutant it describes.
+- **The three new arguments, each read off the code.** namepass: `start` indexes the first `{` and `end`
+  the last `}`, one character cannot be both, and `start < 0` has answered otherwise, so `end <= start`
+  and `end < start` cannot differ. webhooks: `transaction` is `await using` and the false path returns
+  without a commit, so disposing it rolls back exactly what the explicit call does. policy: `ruleId` is
+  an `out` parameter whose only caller reads it inside the `if (MatchesFraudIndicator(...))` arm, so the
+  false path discards the value.
+- **Pinned as a set, not a count.** `MutationGateTests.Every_allowed_survivor_carries_the_reason_it_is_allowed`
+  requires `reasons` and `survivingMutants` to be the same set, the list to agree with the `survivors`
+  count, and every reason to be at least 80 characters — a label like "equivalent" falls short. Red
+  first: with the map absent the test failed with `KeyNotFoundException`.
+- **The reader and the preflight still work.** `mutation-report.pl entry` and `budget-survivors` read the
+  entries unchanged (192/5, 45/1, 18/1, 95/1), and `MUTATION_SELECT=1` still gates all eight shards.
+- **Gate:** red first as above; then 58 tests passed across `MutationGateTests` and `PlanDocumentTests`,
+  and the `-warnaserror` build was clean. Nothing pushed.

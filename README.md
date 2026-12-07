@@ -544,6 +544,15 @@ the projects that have one and reports the rest, naming each ungated shard with 
 measures it. The placeholder this file used to hold (`9999`) passed every night for exactly that reason,
 and the run prints each project's counts beside its budgets and the total they were compared with.
 
+A survivor the budget allows carries one more record: `reasons` in `mutation/baseline.json` holds one
+argument per key in `survivingMutants`, and the two have to be the same set. `MutationGateTests` refuses a
+budget where an allowance has no reason, where a reason's mutant is no longer allowed, or where the
+reason is a label rather than a sentence — "equivalent" on its own is a claim about every test that
+could ever exist, and the sentence has to say which property makes the mutant indistinguishable, so a
+reader can disagree with it. Until 2026-12-07 only privacy's five were written down (in
+`mutation/trials/privacy-survivors.txt`); the three other shards allowed one each on an argument that
+lived in this README and the plan, where the budget could not check it.
+
 Two reports agree when they hold the same mutants and say the same thing about each, and what each says
 is the class the counting assigns, not the status Stryker recorded: `Killed`, `Timeout` and
 `RuntimeError` are all detected. Which of the three a mutant lands in is how long its test host was

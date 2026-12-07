@@ -13,7 +13,14 @@
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:412:24:Boolean mutation:true",
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:423:25:Equality mutation:digit >= 9",
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:429:17:AddAssignmentExpression to SubtractAssignmentExpression mutation:sum -= digit"
-      ]
+      ],
+      "reasons": {
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:295:20:Equality mutation:start <= words.Length - 1": "The loop throws before it tries to drop the last word, and the only final word the two bounds differ on is one in NotAName, which LooksLikeAName refuses anyway: both bounds mask nothing.",
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:382:17:Block removal mutation:{}": "No recogniser produces a whitespace key: every key is a digits-only run, a collapsed lower-case match, or a supplied customer name.",
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:412:24:Boolean mutation:true": "The call site refuses anything outside 13..19 digits (`Digits(m.Value).Length is >= 13 and <= 19`), so IsLuhnValid cannot be reached with a number short enough for this guard to answer.",
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:423:25:Equality mutation:digit >= 9": "The value tested has just been doubled, so it is even and can never be 9; both forms subtract nothing.",
+        "src/AIEnabledRma.Privacy/PiiRedactor.cs:429:17:AddAssignmentExpression to SubtractAssignmentExpression mutation:sum -= digit": "-s is 0 mod 10 exactly when s is, so the check digit cannot tell which direction the digits were summed in."
+      }
     },
     "namepass": {
       "measured": "2026-12-06",
@@ -22,21 +29,26 @@
       "noCoverage": 0,
       "survivingMutants": [
         "src/AIEnabledRma.Ai/ModelNameRecognizer.cs:104:26:Equality mutation:end < start"
-      ]
+      ],
+      "reasons": {
+        "src/AIEnabledRma.Ai/ModelNameRecognizer.cs:104:26:Equality mutation:end < start": "`start` indexes the first `{` and `end` the last `}`: one character cannot be both, so the two are unequal whenever both are found, and `start < 0` has answered otherwise. No text tells `end <= start` from `end < start`."
+      }
     },
     "domain-retention": {
       "measured": "2026-12-03",
       "mutants": 23,
       "survivors": 0,
       "noCoverage": 0,
-      "survivingMutants": []
+      "survivingMutants": [],
+      "reasons": {}
     },
     "domain-payment": {
       "measured": "2026-12-03",
       "mutants": 35,
       "survivors": 0,
       "noCoverage": 0,
-      "survivingMutants": []
+      "survivingMutants": [],
+      "reasons": {}
     },
     "domain-webhooks": {
       "measured": "2026-12-04",
@@ -45,14 +57,18 @@
       "noCoverage": 0,
       "survivingMutants": [
         "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;"
-      ]
+      ],
+      "reasons": {
+        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;": "`transaction` is `await using`, so disposing it at the end of the scope rolls it back when it was never committed; the false path returns without a commit, and the server sees the same rollback with or without the explicit call."
+      }
     },
     "domain-operations": {
       "measured": "2026-12-05",
       "mutants": 130,
       "survivors": 0,
       "noCoverage": 0,
-      "survivingMutants": []
+      "survivingMutants": [],
+      "reasons": {}
     },
     "domain-policy": {
       "measured": "2026-12-05",
@@ -61,14 +77,18 @@
       "noCoverage": 0,
       "survivingMutants": [
         "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\""
-      ]
+      ],
+      "reasons": {
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\"": "`ruleId` is an `out` parameter and its only caller reads it inside the `if (MatchesFraudIndicator(...))` arm, so on the false path this assignment's value is discarded and no test can observe it."
+      }
     },
     "domain-scope": {
       "measured": "2026-12-07",
       "mutants": 34,
       "survivors": 0,
       "noCoverage": 0,
-      "survivingMutants": []
+      "survivingMutants": [],
+      "reasons": {}
     }
   }
 }

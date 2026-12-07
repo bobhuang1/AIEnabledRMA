@@ -205,6 +205,51 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A budget may allow a survivor; what it must not do is allow one quietly. Each entry under
+    /// `reasons` is the argument for exactly one key in `survivingMutants`, and the two are the same
+    /// set — so an allowance cannot be written without the sentence that justifies it, and a reason
+    /// cannot outlive the mutant it describes.
+    /// </summary>
+    /// <remarks>
+    /// The reason is where the argument can be disagreed with: "equivalent" on its own is a claim
+    /// about every possible test, and the three shards that carried one until 2026-12-07 said nothing
+    /// about why — `end &lt; start` against `end &lt;= start`, an explicit rollback under `await using`, and
+    /// an `out` parameter whose value the false path discards. Each of those is now a sentence beside
+    /// the key, and the budget's own count is held to the list as well, so a survivor added to one and
+    /// not the other fails here rather than in a review nobody reads.
+    /// </remarks>
+    [Fact]
+    public void Every_allowed_survivor_carries_the_reason_it_is_allowed()
+    {
+        var projects = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement
+            .GetProperty("projects");
+
+        foreach (var project in projects.EnumerateObject())
+        {
+            var allowed = project.Value.GetProperty("survivingMutants").EnumerateArray()
+                .Select(key => key.GetString()!)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+
+            var reasons = project.Value.GetProperty("reasons").EnumerateObject()
+                .ToDictionary(reason => reason.Name, reason => reason.Value.GetString()!);
+
+            Assert.Equal(project.Value.GetProperty("survivors").GetInt32(), allowed.Count);
+
+            Assert.Equal(allowed, reasons.Keys.Order(StringComparer.Ordinal).ToList());
+
+            foreach (var reason in reasons)
+            {
+                // Long enough to be an argument with a subject and a consequence, not the word
+                // "equivalent" and not a restatement of the mutator's name.
+                Assert.True(
+                    reason.Value.Length >= 80,
+                    $"{project.Name} allows '{reason.Key}' on {reason.Value.Length} characters of reason, which is a label rather than an argument");
+            }
+        }
+    }
+
+    /// <summary>
     /// The budget is a gate only if it can fail. This file used to hold 9999 for both numbers — larger
     /// than every mutant either project can produce — so the script compared a real count against a
     /// value nothing could exceed and the nightly job reported a pass with no measurement behind it.
