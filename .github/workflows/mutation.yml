@@ -90,12 +90,22 @@ jobs:
     # can join. The membership test is the one the job's name uses, so the two cannot disagree about
     # which shard a job is.
     #
-    # A pull request gets a group of its own, keyed on the run id, and the suffix is `shared` on every
-    # other event. A review is not a measurement: as a pending run in the shard's group it could be
-    # cancelled by the next nightly - the loss above, with a red check on a pull request instead of a
-    # lost report - and as a running one it would hold a review behind a measurement for hours.
+    # A pull request gets a group of its own, keyed on the pull request, and the suffix is `shared` on
+    # every other event. A review is not a measurement: as a pending run in the shard's group it could
+    # be cancelled by the next nightly - the loss above, with a red check on a pull request instead of
+    # a lost report - and as a running one it would hold a review behind a measurement for hours.
+    #
+    # Keyed on the pull request and not on the run. Three pushes to one branch are three answers to one
+    # question, and only the newest is worth hours of runner time; with the run id in the group no two
+    # pull-request runs ever met, so each push queued a full set of shards behind the last and the
+    # review's check list carried a run per push, most of them about code already replaced. With the
+    # pull request in the group the newer push joins the group its predecessor is waiting in, and
+    # GitHub cancels that waiting run - the one cancellation `cancel-in-progress: false` does not stop,
+    # and the reason it can stay false: a run that has started is never killed, only one that had not.
+    # Two pull requests carry different numbers, so one review cannot cancel another review's waiting
+    # run either.
     concurrency:
-      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.run_id) || 'shared' }}
+      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'shared' }}
       cancel-in-progress: false
 
     # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six

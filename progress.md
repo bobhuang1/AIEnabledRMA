@@ -3983,3 +3983,27 @@ a number, about a population nobody chose.
 - **Gate:** red first — the new test failed on the two-way step, `Assert.Contains` for `exit "$status"`;
   then 57 tests passed across `MutationGateTests` and `PlanDocumentTests`, and the `-warnaserror` build
   was clean. Nothing pushed.
+
+## 2026-12-07 — A newer pull-request run supersedes the waiting one instead of queueing behind it
+
+The pull-request concurrency group was keyed on the run id, so no two pull-request runs ever shared a
+group: each push queued its own full set of shards behind the one before it. Three pushes to a branch
+were three multi-hour runs, two of them about code the newest commit had already replaced, and a
+review's check list filled with runs that could never be superseded. The key is the pull request now,
+so a newer push joins the group its predecessor is waiting in and GitHub cancels that waiting run — the
+cancellation `cancel-in-progress: false` does not suppress, because it is the join that cancels a
+pending run, not the flag.
+
+- **Only the waiting one is cancelled.** `cancel-in-progress` stays false: a run that has started — a
+  review's or a measurement's — is never killed halfway. Two pull requests carry different numbers, so
+  one review cannot cancel another review's waiting run, and nightlies and dispatches keep the `shared`
+  suffix with the serialisation they had.
+- **Pinned by the group test.** `MutationGateTests.A_shard_this_dispatch_did_not_name_waits_in_its_own_group`
+  now requires `github.event.pull_request.number` in the suffix, `github.run_id` absent from it, the whole
+  group expression written out, and `cancel-in-progress: false` beside it — the per-run key cannot come
+  back without failing it.
+- **Docs.** The concurrency comment says why the key is the pull request and not the run, and what stays
+  uncancelled; the README paragraph says a second push supersedes its own waiting run.
+- **Gate:** red first — the test failed on `github.event.pull_request.number` not being in the group;
+  then 57 tests passed across `MutationGateTests` and `PlanDocumentTests`, and the `-warnaserror` build
+  was clean. Nothing pushed.

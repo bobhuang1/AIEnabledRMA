@@ -709,8 +709,10 @@ project and a shard that reported a number about a population nobody chose is wo
 red. The shards a change does reach run the gate, comparing survivors with the budget,
 and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
-concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours
-behind — the nightly measurement of the same shard.
+concurrency group of its own, keyed on the pull request rather than on the run: a review cannot be
+cancelled by — or wait hours behind — the nightly measurement of the same shard, and a second push
+supersedes its own waiting run instead of queueing another full set of shards behind the first, while a
+run that has started is never killed.
 
 The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
 once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs

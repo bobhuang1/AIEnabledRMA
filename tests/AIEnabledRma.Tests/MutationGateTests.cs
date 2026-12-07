@@ -605,13 +605,26 @@ public sealed class MutationGateTests
         // A shard this dispatch did not name has to land somewhere else.
         Assert.Contains("not-named", group, StringComparison.Ordinal);
 
-                // A pull request is not a measurement and has no business in the group a nightly or a dispatch
+        // A pull request is not a measurement and has no business in the group a nightly or a dispatch
         // is waiting in: as a pending run it could be cancelled by the next nightly - the loss this
         // group exists to prevent - and as a running one it would hold a review for hours behind a
-        // measurement nobody asked it to wait for. So the run id separates it, and only a pull request
-        // gets that suffix: a dispatch and the nightly still share one group per shard.
+        // measurement nobody asked it to wait for. So only a pull request gets that suffix: a dispatch
+        // and the nightly still share one group per shard.
         Assert.Contains("github.event_name == 'pull_request'", group, StringComparison.Ordinal);
-        Assert.Contains("github.run_id", group, StringComparison.Ordinal);
+
+        // Keyed on the pull request, not on the run. With the run id in the group no two
+        // pull-request runs ever meet, so three pushes to one branch queue three full sets of shards
+        // behind each other - hours of runner time for commits the newest has already replaced. With
+        // the pull request in the group a newer push joins the group its predecessor is waiting in,
+        // and GitHub cancels that waiting run.
+        Assert.Contains("github.event.pull_request.number", group, StringComparison.Ordinal);
+        Assert.DoesNotContain("github.run_id", group, StringComparison.Ordinal);
+
+        // Which is why cancel-in-progress can stay false: a newer push cancels the waiting run by
+        // joining its group, and the run that is executing - a running review or a measurement - is
+        // never killed. Two pull requests have different numbers, so one review cannot cancel another
+        // review's waiting run either.
+        Assert.Equal("false", jobGroup.Groups["cancel"].Value);
 
         // The whole expression, not its pieces: a fallback that returned the shard's own group, or a
         // branch that put `not-named-` where it does not name the stub's group, would still contain
@@ -622,7 +635,7 @@ public sealed class MutationGateTests
         Assert.Equal(
             "mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || " + membership
             + ") && matrix.project || format('not-named-{0}', matrix.project) }}"
-            + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.run_id) || 'shared' }}",
+            + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'shared' }}",
             group);
     }
 
