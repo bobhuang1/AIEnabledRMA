@@ -3858,3 +3858,35 @@ killed, and 60 survived.
   README and plan §9 state what the file's sixty survivors are and why only three needed rows.
 - **Gate:** the trial above, `MutationTrialTests`, `MutationGateTests`, `PlanDocumentTests` and
   `ScopeGuardTests`, and a `-warnaserror` build below. Nothing pushed.
+## 2026-12-07 — A pull request that changes a shard's tests runs that shard
+
+The pull-request path selected a shard from its `mutate` globs alone, so the one change that creates a
+survivor without touching mutated code — deleting a killing test, or weakening it until it stops
+asserting — ran nothing at all.
+
+- **The tests are read from the same config.** `scripts/mutation-touched.sh` now also reads
+  `test-case-filter` from `mutation/stryker-<project>.json`, splits it on `|` the way the filter does,
+  and takes each entry as a substring of a test class name, which is what
+  `dotnet test --filter FullyQualifiedName~X` means: a file is selected when its name contains the entry
+  or its text does, case folded, because a file can hold several classes. Nothing is listed in the
+  workflow, so the matrix stays the only shard list and a shard that starts running a new test class is
+  selectable the moment its filter names it.
+- **Four defects the direct runs found, all before the suite could.** A filter with a single entry fed
+  `read` a line with no newline, so the loop body never ran and namepass, domain-scope and the other
+  single-token shards selected nothing. Ninety `basename` calls cost 16.9 s per invocation, 2.1 s with
+  parameter expansion. A `**/*.cs` glob walked `bin` and `obj` — 74 MB of build output — which on a
+  bind-mounted checkout is 46 s per invocation and made the test's 31 invocations look like a hung test
+  host; a `find` bounded to `tests/<project>/<file>.cs` brought it to 0.19 s. And matching on file names
+  alone missed `McpPolicyToolTests`, which is declared in `McpToolTests.cs`: the selector now also
+  matches a file that holds the class, one `grep` over the list it already resolved rather than a walk.
+- **Pinned by a test that runs the selector.** `MutationGateTests` gained
+  `A_pull_request_that_changes_a_shards_tests_runs_that_shard`: for every committed config, every filter
+  entry is resolved to a test file (failing the test if no class name contains it) and that path is fed
+  to the script, which must exit 0 and name the path; then a test file no filter names must exit 1 for
+  every shard, so a selector that selected everything fails too. Red first: the test failed on
+  `domain-operations` naming `OperatorPolicyTests.cs` before the script changed.
+- **The workflow says what it now does.** The trigger comment, the `Decide` step's comment and the
+  not-touched step's message all named globs only; they now name the filter as well, so a reviewer reading
+  a green list sees which question was asked.
+- **Gate:** the selector run against every config's own test files (above), `MutationGateTests`,
+  `MutationTrialTests` and `PlanDocumentTests` below, and the `-warnaserror` build. Nothing pushed.

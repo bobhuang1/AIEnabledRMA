@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Which shards a pull request can reach. Reads changed paths on stdin and answers for one shard: does
-# any of them match a glob that shard's Stryker config mutates?
+# any of them match a glob that shard's Stryker config mutates, or live in a test file the filter it
+# runs names?
 #
 # Why it exists: the nightly is the wrong moment to learn that a change created a survivor. A pull
 # request that edits a mutated file should fail review, and the shards it cannot reach should not
@@ -9,11 +10,20 @@
 # rather than written down here, so the matrix in the workflow stays the only list of shards and a
 # shard that starts mutating a new file is selectable the moment its config says so.
 #
+# The tests are half of that mapping. Deleting a test, or weakening one until it stops asserting, kills
+# no mutant by itself: it makes the mutant survive, which is the regression a shard is gated on. A
+# selection that read only `mutate` would run nothing for exactly the change that causes the survivor.
+# So a path in a file whose test class the shard's `test-case-filter` runs selects the shard too, read
+# from the same config. An entry there is a substring of a fully qualified test name, the way
+# `dotnet test --filter FullyQualifiedName~X` reads it; the file-level form is that the test class's
+# name contains the entry.
+#
 # Usage:
 #   git diff --name-only "$BASE...HEAD" | scripts/mutation-touched.sh privacy
 #
 # Exit status:
-#   0  a changed path matches one of the shard's globs; the line printed names the path and the glob
+#   0  a changed path matches one of the shard's globs, or is a test file its filter runs; the line
+#      printed names the path and the glob, or the path and the filter entry that selected it
 #   1  none matches; the line printed says so, on stderr, so a caller piping stdout still sees it
 #   2  the shard has no config, the config names no globs, or no shard was named
 #
@@ -56,6 +66,63 @@ if [ -z "$GLOBS" ]; then
     exit 2
 fi
 
+# The test files the shard's filter runs, each with the entry that selected it so the log says why.
+# Entries are split on `|`, the way the filter itself is, and taken from the config rather than listed
+# here: a shard that starts running another test class is selectable the moment its filter names it.
+FILTER=$(sed -n '/"test-case-filter"[[:space:]]*:/p' "$CONFIG" \
+    | sed -e 's/^[^:]*:[[:space:]]*//' \
+    | sed -n 's/^"\(.*\)".*$/\1/p' \
+    | tr -d '\r')
+
+TEST_FILES=''
+
+if [ -n "$FILTER" ]; then
+    # Two levels, because a test class lives in `tests/<project>/<Class>.cs`. Globbing the tree
+    # instead descends into `bin` and `obj`, which on a bind-mounted checkout cost 46 s per invocation
+    # for a list of ninety files - and an invocation is what a mocked-up pull request runs per shard.
+    TEST_SOURCES=$(find "$REPO_ROOT/tests" -maxdepth 2 -type f -name '*.cs')
+
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+
+        case "$entry" in
+            *'~'*) token=${entry##*~} ;;
+            *) token=$entry ;;
+        esac
+
+        [ -n "$token" ] || continue
+
+        # Folded, because the filter matches a name case-insensitively: a token compared as written
+        # would silently select nothing wherever the two disagree on case, which is the failure this
+        # whole file exists to prevent.
+        while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+
+            # Expanded rather than cut with `basename`: this runs once per test file and once per
+            # filter entry, and on this machine's bash a fork per file costs seconds per shard.
+            name=${candidate##*/}
+            name=${name%.cs}
+
+            case "${name,,}" in
+                *"${token,,}"*) TEST_FILES+="${candidate#"$REPO_ROOT"/}|$token"$'\n' ;;
+            esac
+        done <<< "$TEST_SOURCES"
+
+        # Then the files that hold the class rather than being named after it: `McpPolicyToolTests` is
+        # declared in `McpToolTests.cs`, and a rule that read only the file name would run nothing for a
+        # change to the class the filter names. Content is read with one grep over the list already
+        # resolved, never by walking the tree: `bin` and `obj` on a bind-mounted checkout cost tens of
+        # seconds per invocation, which is how this rule first went in and had to come out again.
+        if [ -n "$TEST_SOURCES" ]; then
+            while IFS= read -r hit; do
+                [ -n "$hit" ] || continue
+
+                TEST_FILES+="${hit#"$REPO_ROOT"/}|$token"$'\n'
+            done < <(printf '%s\n' "$TEST_SOURCES" | xargs -r -d '\n' grep -liF -- "$token" 2>/dev/null || true)
+        fi
+    done < <(printf '%s\n' "$FILTER" | tr '|' '\n')
+fi
+
 # An expanded word is one pattern, not a list of them: `case $path in $pattern)` with `a|b` in the
 # variable matches a literal `a|b` and nothing else. The two alternatives are written separately here,
 # with `|` in the source rather than in the expansion, which is the form bash parses as a choice.
@@ -89,13 +156,29 @@ matches_any() {
     return 1
 }
 
+matches_test_file() {
+    local path=$1 candidate token
+
+    while IFS='|' read -r candidate token; do
+        [ -n "$candidate" ] || continue
+
+        if [ "$candidate" = "$path" ]; then
+            printf '%s: %s is a test class its filter runs (%s)\n' "$PROJECT" "$path" "$token"
+            return 0
+        fi
+    done <<< "$TEST_FILES"
+
+    return 1
+}
+
 while IFS= read -r path; do
     [ -n "$path" ] || continue
 
-    if matches_any "$path"; then
+    if matches_any "$path" || matches_test_file "$path"; then
         exit 0
     fi
 done
 
-printf '%s: no changed file matches %s\n' "$PROJECT" "$(printf '%s' "$GLOBS" | tr '\n' ' ')" >&2
+printf '%s: no changed file matches %s or the test classes its filter runs\n' \
+    "$PROJECT" "$(printf '%s' "$GLOBS" | tr '\n' ' ')" >&2
 exit 1

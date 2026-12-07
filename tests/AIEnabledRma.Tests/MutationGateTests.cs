@@ -1441,6 +1441,77 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A pull request that weakens or deletes a killing test creates a survivor exactly as editing the
+    /// code does, so a change to the files a shard's filter runs selects that shard too.
+    /// </summary>
+    /// <remarks>
+    /// Read from the same configs the run is: a `test-case-filter` entry is a substring of the test
+    /// class's name, the way `dotnet test --filter FullyQualifiedName~X` reads it, so it selects every
+    /// test file that is named after the class or holds it - `McpPolicyToolTests` is declared in
+    /// `McpToolTests.cs`, and a rule that read only file names would miss the change it is there for.
+    /// Each entry is run through the selector rather than its text being asserted, because a mapping
+    /// that matched nothing would look exactly like a correct one.
+    /// </remarks>
+    [Fact]
+    public void A_pull_request_that_changes_a_shards_tests_runs_that_shard()
+    {
+        var root = RepositoryRoot().FullName;
+        var testFiles = Directory.GetFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories);
+        var configs = Directory.GetFiles(Path.Combine(root, "mutation"), "stryker-*.json");
+
+        Assert.NotEmpty(testFiles);
+        Assert.NotEmpty(configs);
+
+        foreach (var config in configs)
+        {
+            var project = Path.GetFileNameWithoutExtension(config)["stryker-".Length..];
+            var filter = JsonDocument.Parse(File.ReadAllText(config)).RootElement
+                .GetProperty("stryker-config").GetProperty("test-case-filter").GetString()!;
+
+            var entries = filter.Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(entry => entry.Contains('~', StringComparison.Ordinal)
+                    ? entry[(entry.LastIndexOf('~') + 1)..]
+                    : entry)
+                .ToList();
+
+            Assert.NotEmpty(entries);
+
+            foreach (var entry in entries)
+            {
+                var file = testFiles.FirstOrDefault(candidate =>
+                    Path.GetFileNameWithoutExtension(candidate).Contains(entry, StringComparison.OrdinalIgnoreCase)
+                    || File.ReadAllText(candidate).Contains(entry, StringComparison.OrdinalIgnoreCase));
+
+                Assert.True(
+                    file is not null,
+                    $"{project}'s filter names {entry}, and no test file's class name contains it");
+
+                var changed = Path.GetRelativePath(root, file!).Replace('\\', '/');
+                var (exit, output, error) = RunWithInput(
+                    changed + "\n", "bash", "scripts/mutation-touched.sh", project);
+
+                Assert.True(exit == 0, $"{project} does not run on {changed}, which its filter names: {output}{error}");
+                Assert.Contains(changed, output, StringComparison.Ordinal);
+            }
+        }
+
+        // And the other direction: a test file no filter names in either way is no shard's business. A
+        // selector that ran every shard on every test change would be the nightly in review's time, not
+        // a gate. `ArticleSanitizerTests` mentions none of the tokens; this class does - it names the
+        // projects in its own assertions - so it is selected by privacy and is not the sample.
+        var unrelated = "tests/AIEnabledRma.Tests/ArticleSanitizerTests.cs";
+
+        foreach (var config in configs)
+        {
+            var project = Path.GetFileNameWithoutExtension(config)["stryker-".Length..];
+
+            var (exit, _, _) = RunWithInput(unrelated + "\n", "bash", "scripts/mutation-touched.sh", project);
+
+            Assert.Equal(1, exit);
+        }
+    }
+
+    /// <summary>
     /// Reports under a tree of their own, one per project, as a run's copies are laid out.
     /// </summary>
     private static string TreeWith(params (string Project, string Report)[] reports)

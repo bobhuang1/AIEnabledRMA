@@ -6,10 +6,12 @@ name: mutation
 # exactly the step that disappears under time pressure, so the count of survivors is committed in
 # mutation/baseline.json and scripts/mutation.sh fails the run when it rises.
 #
-# A pull request runs it too, but only for the shards whose `mutate` globs its change touches: a
-# survivor regression then fails review instead of waiting for the nightly, and a review that cannot
-# reach a shard does not spend hours pretending to check it. Which shards those are is read from the
-# configs by scripts/mutation-touched.sh, so the matrix below stays the only list of shards.
+# A pull request runs it too, but only for the shards its change reaches - a file a shard's `mutate`
+# globs name, or a test file the filter it runs names, because weakening a killing test creates a
+# survivor as surely as editing the code does: a survivor regression then fails review instead of
+# waiting for the nightly, and a review that cannot reach a shard does not spend hours pretending to
+# check it. Which shards those are is read from the configs by scripts/mutation-touched.sh, so the
+# matrix below stays the only list of shards.
 on:
   schedule:
     # 03:17 UTC. Off the hour on purpose: GitHub's scheduled runs are busiest at :00, and a delayed
@@ -153,9 +155,11 @@ jobs:
 
       # Which shards a pull request can reach is a question about that shard's own config, so each job
       # asks it rather than a list in the workflow answering it: a shard added to the matrix, or one
-      # whose globs gain a file, is selectable the moment its config says so. The script prints the
-      # path and the glob when the change matches, and says nothing matched when it does not - both
-      # are in the job's log, so a review can see why its shard ran or did not.
+      # whose globs gain a file, is selectable the moment its config says so - and so is a change to a
+      # test file its filter runs, which is the change that turns a killed mutant into a survivor. The
+      # script prints the path and the glob or the test class when the change matches, and says nothing
+      # matched when it does not - both are in the job's log, so a review can see why its shard ran or
+      # did not.
       - name: Decide whether this pull request touches ${{ matrix.project }}
         id: touched
         if: ${{ github.event_name == 'pull_request' }}
@@ -182,7 +186,7 @@ jobs:
       - name: Not touched by this pull request - Mutation-test ${{ matrix.project }} against its committed budget
         if: ${{ github.event_name == 'pull_request' && steps.touched.outputs.run != '1' }}
         run: |
-          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name."
+          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name and no test class its filter runs."
           echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
 
       # A skipped step leaves no trace in a run's check list: the job is green, and the only evidence it

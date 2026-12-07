@@ -691,10 +691,15 @@ of one project listed six green jobs and read as a night that gated six.
 
 A pull request runs the shards its change can reach. Every pull request starts the same matrix, and each
 job asks its own question: does the diff against the base commit match a glob in
-`mutation/stryker-<shard>.json`? `scripts/mutation-touched.sh` answers it per shard by reading that
-file, so the matrix stays the only list of shards — there is no `paths:` filter on the trigger and no
-second copy of the mapping to keep in step, and a shard that starts mutating a new file is selectable
-the moment its config says so. The shards it reaches run the gate, comparing survivors with the budget,
+`mutation/stryker-<shard>.json`, or live in a test file that config's `test-case-filter` runs?
+`scripts/mutation-touched.sh` answers it per shard by reading that file — the globs, and each filter
+entry as the test class it names, matched against a test file's name and its text, because one file can
+hold several classes — so the matrix stays the only list of shards: there is no `paths:` filter on the
+trigger and no second copy of the mapping to keep in step. The tests are
+half of the mapping because deleting one, or weakening it until it stops asserting, is how a survivor
+is created without touching a file the shard mutates; a selector that read only the globs would run
+nothing for exactly that change. A shard that starts mutating a new file, or running a new test class,
+is selectable the moment its config says so. The shards it reaches run the gate, comparing survivors with the budget,
 and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours
