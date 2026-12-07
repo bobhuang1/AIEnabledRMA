@@ -4199,3 +4199,36 @@ the path that fails the least often and is therefore easiest to leave.
   control green (exit 0), so the removal costs a rebuild and nothing else.
 - **Gate:** `MutationTrialTests` 17 passed and `PlanDocumentTests` passed (18 together); `dotnet build
   -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.
+
+## 2026-12-07 — A trial killed from outside puts the tree back instead of leaving a mutant in it
+
+The harness says the file is restored after every mutant and by an EXIT trap, and that held for the exits it
+takes itself: a normal end, a survivor, a build that failed. It did not hold for a kill. Bash runs an EXIT trap
+on a signal only when it has a handler for that signal, and this script had none, so a signal killed the shell
+outright - the trap never ran.
+- **Measured before.** `TRIAL_TIMEOUT=180 timeout 90 scripts/mutation-trial.sh` over a one-row list whose row
+  hangs left `ScopeGuardVocabulary.cs` carrying the row's `for (;;) { }` mutation, both assemblies built from
+  it (`1130328970 326144` against the pristine `2835658288 326144`) and the row's container still running
+  (`rma-trial-19785`, up 59 s). A trial killed that way does not only lose its own verdicts: the next run
+  starts from a mutated file and a mutated test host, which is the state the EXIT trap exists to prevent.
+- **The signals now exit through the trap.** `trap 'exit 130' INT` and `trap 'exit 143' TERM HUP` turn a kill
+  into an ordinary exit, and one `cleanup` is the EXIT trap: it stops both containers by name, then runs
+  `settle` - the same `cmp`-verified restore the row timeout uses, printing its failure if the bytes cannot be
+  put back - then removes the two temporary files. `cleanup` is installed before the build and both container
+  names exist from the start, so a kill during the build stops its container too; `SNAPSHOTS` is set only once
+  the snapshots exist, so an early kill never tries to restore files the run had not taken.
+- **One limit, measured.** A signal delivered while the shell is waiting on a container is handled when that
+  client returns, so a run killed inside a row exits within that row's own bound rather than instantly
+  (measured on a probe: TERM during a 10 s foreground child ran the trap at 11 s, where `timeout` - which
+  signals the group - ran it at 2 s).
+- **Measured after.** The same command: exit 124, `ScopeGuardVocabulary.cs` clean, both assemblies back at
+  `2835658288 326144`, no `rma-trial-*` container left, and `dotnet test --no-build` on
+  `ScopeGuardVocabularyTests` green (6 passed) against the tree the kill left behind.
+- **Pinned red first.** `A_trial_stopped_from_outside_puts_the_tree_back_and_stops_its_containers` requires
+  the two signal traps, `trap cleanup EXIT`, the by-name removal of both containers and the settled restore;
+  the older trap assertion in `A_partial_run_is_a_failure_and_the_file_is_always_restored` moved to the same
+  invariant. Against the script as it stood: 2 failed, 16 passed.
+- **Nothing else moved.** `scripts/mutation-trials.sh --check` still resolves 10 lists and 159 rows (exit 0),
+  and `scope-vocabulary.txt` still runs 3 rows killed with the control green (exit 0) under the new trap.
+- **Gate:** `MutationTrialTests` 18 passed and `PlanDocumentTests` passed (19 together); `dotnet build
+  -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.

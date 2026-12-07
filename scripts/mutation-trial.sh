@@ -29,6 +29,11 @@
 # put back with the source file. A build that times out has no pristine copy to restore and removes its
 # output instead.
 #
+# Stopped from outside - a cancelled job, a Ctrl-C, a `timeout` around this script - the run exits through
+# the same cleanup: both containers are removed and the source file and assemblies are settled back to the
+# bytes the run started with. Bash runs an EXIT trap on a signal only when it has a handler for that signal,
+# so INT, TERM and HUP are trapped into an exit rather than left to kill the shell.
+#
 # A list can name the three things it needs, so the command that runs it is not a second copy of them
 # that goes stale beside it:
 #   # trial: file src/AIEnabledRma.Domain/Triage/ScopeGuard.cs
@@ -192,11 +197,36 @@ winpath() {
 : > "$LOG"
 printf 'file %s\nproject %s\ncontrol %s\nlist %s\n\n' "$FILE" "$PROJECT" "$CONTROL" "$LIST" >> "$LOG"
 
-# The one build every row's test host starts from, bounded like a row: a restore or a compiler that never
-# answers is the whole job too, and a bound the rows alone carry never gets to fire in front of them. It is
-# named for the same reason a row's container is - `timeout` kills the client, not what the client started.
+# Every container this run starts is named, because `timeout` kills the client and not the container the
+# client started: the daemon keeps it alive, and it can still write the file a row mutated after the file has
+# been put back. Measured 2026-12-07: a row killed after one second left `ScopeGuardVocabulary.cs` with its
+# null guard deleted, and the next run could not resolve a row against it.
 BUILD_CONTAINER="rma-trial-build-$$"
+CONTAINER="rma-trial-$$"
 
+# Nothing to put back until the build has produced the files the snapshots copy; until then a kill has only
+# containers to stop.
+SNAPSHOTS=""
+
+cleanup() {
+    docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true
+
+    if [ -n "$SNAPSHOTS" ]; then
+        # The verified restore, not one `cp`: the container can still be writing when the signal arrives.
+        if ! settle; then
+            printf 'FAIL  trial\n        killed before the tree could be put back: %s or its assemblies may still hold a mutant\n' "$FILE" >&2
+        fi
+
+        rm -rf "$PRISTINE" "$BUILD_PRISTINE"
+    fi
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# The one build every row's test host starts from, bounded like a row: a restore or a compiler that never
+# answers is the whole job too, and a bound the rows alone carry never gets to fire in front of them.
 printf '== building %s once, so a mutated assembly has a test host to run in\n' "$TESTS_PROJECT"
 
 build_status=0
@@ -250,13 +280,6 @@ restore() {
     cp "$BUILD_PRISTINE/tests.dll" "$TESTS_BIN/$ASSEMBLY"
 }
 
-# Named, because `timeout` kills the client and not the container the client started: the daemon keeps
-# it alive, and it can still write the file this row mutated after `restore` has put the file back.
-# Measured 2026-12-07: a row killed after one second left `ScopeGuardVocabulary.cs` with its null guard
-# deleted, and the next run could not resolve a row against it. So the timeout path stops the container
-# by name and restores until the bytes are the ones the run started with.
-CONTAINER="rma-trial-$$"
-
 settle() {
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
@@ -274,7 +297,8 @@ settle() {
     return 1
 }
 
-trap 'docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true; restore; rm -rf "$PRISTINE" "$BUILD_PRISTINE"' EXIT
+# From here a kill has something to put back; before it, the cleanup only had containers to stop.
+SNAPSHOTS=1
 
 # One container per mutant: apply, rebuild the mutated project only, put that assembly where the test
 # host reads it, and run the one test. The verdict is the single RESULT= line.

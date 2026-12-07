@@ -221,6 +221,44 @@ public sealed class MutationTrialTests
         Assert.Contains("the test project did not build within", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A trial killed from outside - a cancelled job, an operator's Ctrl-C, or a `timeout` around the
+    /// script - has to leave the tree the way it found it, the way its own help says it does.
+    /// </summary>
+    /// <remarks>
+    /// Bash runs an EXIT trap on a signal only when it has a handler for that signal. Measured
+    /// 2026-12-07, before this: `timeout 90` over a row that hangs left the mutation in
+    /// `ScopeGuardVocabulary.cs`, both assemblies built from it (`1130328970` against the pristine
+    /// `2835658288`) and the row's container still running (`rma-trial-19785`, up 59 s). The signals are
+    /// trapped into an exit so that kill reaches the same cleanup a normal exit does.
+    /// </remarks>
+    [Fact]
+    public void A_trial_stopped_from_outside_puts_the_tree_back_and_stops_its_containers()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        // The three ways it is stopped: Ctrl-C, a cancellation, a hangup. Each exits rather than letting
+        // the signal kill the shell, which is what makes the EXIT trap run at all.
+        Assert.Contains("trap 'exit 130' INT", script, StringComparison.Ordinal);
+        Assert.Contains("trap 'exit 143' TERM HUP", script, StringComparison.Ordinal);
+
+        // One cleanup, installed before the first container is started, so a kill during the build is
+        // covered as well as one during a row.
+        Assert.Contains("trap cleanup EXIT", script, StringComparison.Ordinal);
+        Assert.Contains("docker rm -f \"$CONTAINER\" \"$BUILD_CONTAINER\"", script, StringComparison.Ordinal);
+
+        // Put back the verified way, not with one `cp`: the container can still be writing when the
+        // signal arrives, so the exit path settles the source file and both assemblies to the bytes the
+        // run started with, exactly as the row timeout does.
+        Assert.Contains("if [ -n \"$SNAPSHOTS\" ]; then", script, StringComparison.Ordinal);
+        Assert.Contains("if ! settle; then", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "killed before the tree could be put back",
+            script,
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_partial_run_is_a_failure_and_the_file_is_always_restored()
     {
@@ -240,8 +278,8 @@ public sealed class MutationTrialTests
         // file mutated is worse than no trial, because the next build compiles it.
         Assert.Contains("cp \"$PRISTINE\" \"$FILE\"", script, StringComparison.Ordinal);
         // The exit path still puts the file back, whatever runs before it.
-        Assert.Contains(
-            "restore; rm -rf \"$PRISTINE\" \"$BUILD_PRISTINE\"' EXIT", script, StringComparison.Ordinal);
+        Assert.Contains("trap cleanup EXIT", script, StringComparison.Ordinal);
+        Assert.Contains("rm -rf \"$PRISTINE\" \"$BUILD_PRISTINE\"", script, StringComparison.Ordinal);
 
         // The unmutated file has to pass the same test class, or the pass measured a broken tree.
         Assert.Contains("the unmutated $FILE does not pass $CONTROL", script, StringComparison.Ordinal);
