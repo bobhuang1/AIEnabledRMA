@@ -19,6 +19,10 @@
 #   --control <name> the test class run once on the unmutated file at the end
 #   --log <path>     where the per-mutant log goes      (default: a temporary file)
 #
+# TRIAL_TIMEOUT=<seconds> bounds each docker run, the mutant's and the control's (default 600). A row
+# whose test host never answers is reported TIMEOUT and fails the run, rather than holding the job 
+# until its ceiling with every later list unrun.
+#
 # A list can name the three things it needs, so the command that runs it is not a second copy of them
 # that goes stale beside it:
 #   # trial: file src/AIEnabledRma.Domain/Triage/ScopeGuard.cs
@@ -51,6 +55,12 @@ cd "$REPO_ROOT"
 SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 NUGET_VOLUME=${NUGET_VOLUME:-rma-verify-all-nuget}
 TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
+
+# A row builds, applies, rebuilds and runs one filtered test, which takes about half a minute here;
+# ten minutes is twenty times the slowest row measured, so the bound only fires on a test host that
+# never answers. Without it a hanging row holds the job until its ceiling and every list after it never
+# runs, which is the loss the driver's "keep going" exists to prevent, arriving through the row.
+TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}
 
 FILE=""
 PROJECT=""
@@ -155,6 +165,11 @@ if [ "$MODE" = check ]; then
 fi
 
 command -v docker >/dev/null 2>&1 || fail "trial" "docker is required to run the mutants"
+
+# Refused rather than run unbounded: a machine without `timeout` answers every row eventually, and the
+# row it cannot answer is the one that takes the job with it.
+command -v timeout >/dev/null 2>&1 || fail "trial" "timeout is required: a row whose test host hangs has to fail in bounded time"
+
 resolve_rows || fail "trial" "run with --check to see which row does not match $FILE"
 
 winpath() {
@@ -187,12 +202,35 @@ cp "$FILE" "$PRISTINE"
 restore() {
     cp "$PRISTINE" "$FILE"
 }
-trap 'restore; rm -f "$PRISTINE"' EXIT
+
+# Named, because `timeout` kills the client and not the container the client started: the daemon keeps
+# it alive, and it can still write the file this row mutated after `restore` has put the file back.
+# Measured 2026-12-07: a row killed after one second left `ScopeGuardVocabulary.cs` with its null guard
+# deleted, and the next run could not resolve a row against it. So the timeout path stops the container
+# by name and restores until the bytes are the ones the run started with.
+CONTAINER="rma-trial-$$"
+
+settle() {
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+
+    for _ in $(seq 1 10); do
+        if cmp -s "$PRISTINE" "$FILE"; then
+            return 0
+        fi
+
+        restore
+        sleep 1
+    done
+
+    return 1
+}
+
+trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; restore; rm -f "$PRISTINE"' EXIT
 
 # One container per mutant: apply, rebuild the mutated project only, put that assembly where the test
 # host reads it, and run the one test. The verdict is the single RESULT= line.
 run_mutant() {
-    MSYS_NO_PATHCONV=1 docker run --rm -i \
+    MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$CONTAINER" \
         -v "$(winpath "$PWD"):/build" \
         -v "$NUGET_VOLUME:/root/.nuget/packages" \
         -w /build -e DOTNET_gcServer=0 \
@@ -240,7 +278,7 @@ INNER
 
 # The unmutated file has to pass the same test class, or the trial measured a broken tree.
 run_control() {
-    MSYS_NO_PATHCONV=1 docker run --rm -i \
+    MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$CONTAINER" \
         -v "$(winpath "$PWD"):/build" \
         -v "$NUGET_VOLUME:/root/.nuget/packages" \
         -w /build -e DOTNET_gcServer=0 \
@@ -279,8 +317,17 @@ while IFS='@' read -r line old new test; do
     number=$((number + 1))
     restore
 
-    result=$(run_mutant "$line" "$old" "$new" "$test" 2>&1 | tr -d '\r' || true)
-    verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
+    # `timeout` inside the function reports 124 when it kills the container, and that is a verdict of
+    # its own rather than an empty result: the row has no answer because its test host has none.
+    if result=$(run_mutant "$line" "$old" "$new" "$test" 2>&1 | tr -d '\r'); then
+        verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
+    elif [ "${PIPESTATUS[0]}" = 124 ]; then
+        verdict=TIMEOUT
+        result="no verdict: killed after ${TRIAL_TIMEOUT}s"
+        settle || fail "trial" "the row timed out and $FILE could not be put back afterwards"
+    else
+        verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
+    fi
 
     printf '%2s/%-2s line %-4s %-46s %s\n' \
         "$number" "$ROW_COUNT" "$line" "$test" "${verdict:-NO-RESULT}"
@@ -295,10 +342,19 @@ while IFS='@' read -r line old new test; do
     esac
 done < "$LIST"
 
-restore
+# Not a plain restore: the row that timed out is the one whose container can still be writing, so the
+# file is checked against the bytes the run started with before the control run reads it.
+settle || fail "trial" "$FILE could not be put back after the last row"
 
 printf '\n== control: %s on the unmutated %s\n' "$CONTROL" "$FILE"
-control_out=$(run_control 2>&1 | tr -d '\r' || true)
+
+if control_out=$(run_control 2>&1 | tr -d '\r'); then
+    :
+elif [ "${PIPESTATUS[0]}" = 124 ]; then
+    control_out="RESULT=TIMEOUT after ${TRIAL_TIMEOUT}s"
+    settle || fail "trial" "the control run timed out and $FILE could not be put back afterwards"
+fi
+
 printf '%s\n' "$control_out" >> "$LOG"
 printf '%s\n' "$control_out"
 
@@ -315,6 +371,10 @@ if [ "$survived" -ne 0 ] || [ "$other" -ne 0 ]; then
 fi
 
 if ! printf '%s' "$control_out" | grep -q '^Passed!'; then
+    if printf '%s' "$control_out" | grep -q 'RESULT=TIMEOUT'; then
+        fail "trial" "the control run for $CONTROL did not finish within ${TRIAL_TIMEOUT}s"
+    fi
+
     fail "trial" "the unmutated $FILE does not pass $CONTROL"
 fi
 

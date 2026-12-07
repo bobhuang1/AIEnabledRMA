@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace AIEnabledRma.Tests;
 
@@ -126,6 +127,49 @@ public sealed class MutationTrialTests
         }
     }
 
+    /// <summary>
+    /// A row whose mutant hangs its test host has to fail that row in bounded time. Unbounded, one
+    /// hanging row holds the job until the 300-minute ceiling and every list after it never runs - the
+    /// loss the driver's "keep going" exists to prevent, arriving through the row instead of the list.
+    /// </summary>
+    /// <remarks>
+    /// Both runs are bounded, the mutated class and the unmutated control, and the bound is the same
+    /// for each: a test host that never answers is a fault of that host, not of how long the rest of
+    /// the list takes. Ten minutes is twenty times the slowest row measured here (about 29 s on this
+    /// machine), so the bound only fires on a hang.
+    /// </remarks>
+    [Fact]
+    public void A_row_that_hangs_fails_in_bounded_time_instead_of_taking_the_job()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        // The budget, and it can be overridden - which is how the bound itself is proved with a
+        // second rather than ten minutes.
+        Assert.Contains("TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}", script, StringComparison.Ordinal);
+
+        // One mutant's host, and the control class once at the end: both are wrapped, or the last
+        // thing a run does is the one thing that can hang it.
+        Assert.Equal(2, Regex.Matches(script, "timeout \"\\$TRIAL_TIMEOUT\" docker run").Count);
+
+        // A killed run is a verdict of its own rather than an empty result that reads like a build
+        // that printed nothing: 124 is what `timeout` returns, and both call sites have to read it.
+        Assert.Equal(2, Regex.Matches(script, "\\$\\{PIPESTATUS\\[0\\]\\}\" = 124 \\]").Count);
+        Assert.Contains("verdict=TIMEOUT", script, StringComparison.Ordinal);
+
+        // And a machine without `timeout` refuses the run instead of quietly going unbounded.
+        Assert.Contains("timeout is required", script, StringComparison.Ordinal);
+
+        // A timeout kills the client, not the container, and the container can still write the file
+        // the row mutated after a restore: measured 2026-12-07, one row killed after a second left
+        // `ScopeGuardVocabulary.cs` with its null guard deleted and the next run could not resolve a
+        // row against it. So the timeout path stops the container by name and restores until the bytes
+        // match what the run started with.
+        Assert.Contains("docker rm -f \"$CONTAINER\"", script, StringComparison.Ordinal);
+        Assert.Contains("cmp -s \"$PRISTINE\" \"$FILE\"", script, StringComparison.Ordinal);
+        Assert.Contains("--name \"$CONTAINER\"", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_partial_run_is_a_failure_and_the_file_is_always_restored()
     {
@@ -144,7 +188,8 @@ public sealed class MutationTrialTests
         // The evaluator is restored after every mutant and by an EXIT trap: a trial that leaves the
         // file mutated is worse than no trial, because the next build compiles it.
         Assert.Contains("cp \"$PRISTINE\" \"$FILE\"", script, StringComparison.Ordinal);
-        Assert.Contains("trap 'restore; rm -f \"$PRISTINE\"' EXIT", script, StringComparison.Ordinal);
+        // The exit path still puts the file back, whatever runs before it.
+        Assert.Contains("restore; rm -f \"$PRISTINE\"' EXIT", script, StringComparison.Ordinal);
 
         // The unmutated file has to pass the same test class, or the pass measured a broken tree.
         Assert.Contains("the unmutated $FILE does not pass $CONTROL", script, StringComparison.Ordinal);

@@ -728,13 +728,16 @@ run that has started is never killed.
 The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
 once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs
 `scripts/mutation-trials.sh` nightly at 03:47 UTC and on demand: every list in the directory, one mutant
-at a time, each against the file, project and control its own header names, and a row that survives — or
-a control class that stops passing — fails the run. The list of lists is the directory, so a new list is
-run by being committed. It is also the only check that can kill what the shard runner cannot see: a
-function-word list's literals are static-initializer mutants, initialised once by the runner's in-process
-execution, so a shard reports all 59 as surviving however good the tests are, while a trial builds every
-row fresh. The cheap half of the job runs first — `scripts/mutation-trials.sh --check` resolves every row
-against the file it names in about a second, without docker.
+at a time, each against the file, project and control its own header names. A row that survives — or a
+control class that stops passing — fails the run, and each row is bounded: ten minutes, `TRIAL_TIMEOUT`, so
+a test host that never answers reports `TIMEOUT` and fails its row instead of holding the job until its
+ceiling. The list of lists is the directory, so a new list is run by being committed. It is also the only
+check that can kill what a shard could not: a shard over the vocabulary file reported all 59 of its literal
+mutants surviving, and three of them — `not`, `please` and the null guard — die at once against a trial that
+rebuilds the file, so on that shard they were never activated; the other 57 are words the tokeniser drops
+before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —
+`scripts/mutation-trials.sh --check` resolves every row against the file it names in about a second, without
+docker.
 
 ```bash
 scripts/mutation-trials.sh            # every list, one mutant at a time

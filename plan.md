@@ -1034,14 +1034,19 @@ must be the same set, each reason has to be a sentence, and the three that had o
 rule id the false path discards. The selector's test rule reads declarations rather than mentions, which takes
 privacy's selection for one changed path from seven files to one.
 
-**One audit answered by reading rather than by a run.** The shard runner's blind spot is narrower than "static
-initializers": what it cannot activate is a static initializer whose value is consumed only by another static
-initializer — `ScopeGuardVocabulary.FunctionWords`, read only by `FunctionWordStems`, which is the file that
-keeps no shard. Every other static field in a mutated file is read at run time
-(`PiiRedactor.NotAName` at 295 and 351, `MatchTimeout` at 323, and `PaymentReconciler.DefaultStaleAfter`, which
-a test harness passes into the run), so its mutants are activated per call like any other. Nothing pins that
-distinction, because it describes Stryker's runner rather than this tree; what guards it is the budget's
-`reasons` map, which forces a sentence when a survivor appears on a shard's runner and is not a hole.
+**One audit answered by reading rather than by a run.** The vocabulary row above says a shard over the file
+"would report all 59 literals as surviving on its runner". That is measured, and it is narrower than the wording
+suggests. What the record shows: a shard over `ScopeGuardVocabulary.cs` reported all 59 literal mutants
+surviving, and three of them — `not`, `please` and the null guard — are killed by trials that rebuild the file,
+so on that shard those three were not activated at all; the other 57 are words the tokeniser drops before the
+vocabulary is consulted, and no test distinguishes them however they are activated. Stryker.NET does run static
+mutants in a fresh environment (its `perTest` coverage passes them to every test, because a static initializer's
+coverage cannot be attributed), so nothing here rests on an assumption about the runner. Nothing else in the
+tree depends on the question either: none of the fourteen survivors in the eight budgets is a static
+initializer — `PiiRedactor.cs:295`'s `start < words.Length - 1`, `:412`'s digit bound and `:423`'s `digit >= 9`
+are inside methods, and `domain-operations`' 130 mutants leave no survivor in
+`PaymentReconciler.DefaultStaleAfter` — so no reason in the map has to explain one. What guards the question
+in future is that map: a static-initializer survivor would need a sentence.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval

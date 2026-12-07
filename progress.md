@@ -4088,3 +4088,41 @@ carries its reason beside the allowance.
   than this tree; the reasons map is what forces a sentence when a survivor appears.
 - **Gate:** `PlanDocumentTests` passed, the table holds the six rows it had plus row 7, and `git diff` is
   plan.md only - no code changed, so no build or suite re-run was owed. Nothing pushed.
+
+## 2026-12-07 — A trial row that hangs fails in ten minutes instead of taking the job
+
+Nothing bounded a trial row. `run_mutant` ran one container per mutant with no timeout, so a mutant whose
+test host never answered held the trials job until its 300-minute ceiling and every list after it never ran -
+the loss the driver's "keep going" exists to prevent, arriving through the row instead of the list.
+
+- **The bound.** Both runs, the mutant's and the unmutated control's, are wrapped in
+  `timeout "$TRIAL_TIMEOUT"` with a 600 s default: twenty times the slowest row measured here (about 29 s on
+  this machine), so it only fires on a hang. A killed run is its own verdict (`TIMEOUT`, from `timeout`'s
+  124) and fails the run like a row that produced no verdict. A machine without `timeout` refuses the run
+  rather than quietly going unbounded.
+- **The bound exposed a hole in the harness.** With `TRIAL_TIMEOUT=1` the three scope-vocabulary rows
+  reported `TIMEOUT` and the run exited 1 in 39 s (the unbounded test-project build) - and it left
+  `ScopeGuardVocabulary.cs` with its null guard deleted. `timeout` kills the docker client, not the container
+  it started; the container kept running and wrote the mutated file back *after* `restore`, and the next run
+  then could not resolve a row against its own file. That is the harness's one invariant ("the file is put
+  back after every mutant and by an EXIT trap") broken by the new bound, so the timeout path stops the
+  container by name (`rma-trial-$$`) and restores until `cmp` matches the bytes the run started with, ten
+  tries, failing loudly if it cannot; the same settle runs before the control class, and the EXIT trap
+  removes the container first.
+- **Pinned red first.** `MutationTrialTests.A_row_that_hangs_fails_in_bounded_time_instead_of_taking_the_job`
+  requires `TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}`, both docker runs wrapped, both 124 branches, the
+  `timeout is required` refusal, and the named-container settle (`docker rm -f "$CONTAINER"`,
+  `cmp -s "$PRISTINE" "$FILE"`, `--name`). It failed on its first assertion against the unbounded harness.
+  The trap assertion in `A_partial_run_is_a_failure_and_the_file_is_always_restored` moved from the old trap
+  to its invariant, so the new trap does not break it.
+- **Correction to the previous entry.** This cycle's plan paragraph claimed the shard runner's blind spot was
+  "a static initializer consumed only by another static initializer". Stryker.NET runs static mutants in a
+  fresh environment (`perTest` passes them to every test, since their coverage cannot be attributed), so that
+  mechanism was an assumption, not the record. What the record shows: a shard over the vocabulary file
+  reported all 59 literals surviving while trials that rebuild the file kill three of them, so those three
+  were never activated on that shard, and the other 57 are words the tokeniser drops. None of the fourteen
+  survivors in the eight budgets is a static initializer, so no allowed survivor depends on the question;
+  plan.md and README.md now say that instead.
+- **Gate:** probe re-run with the fix - 3 rows `TIMEOUT`, exit 1, `git status` clean for the mutated file;
+  default run - 3 rows killed, control 6 passed, exit 0; `MutationTrialTests` 16 passed; `dotnet build
+  -warnaserror` 0 errors. Nothing pushed.
