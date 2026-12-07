@@ -4061,3 +4061,30 @@ ran privacy's 192 mutants: hours of a shard whose survivors such a change cannot
   quietly never running.
 - **Gate:** red first as above; then 59 tests passed across `MutationGateTests` and `PlanDocumentTests`,
   and the `-warnaserror` build was clean. Nothing pushed.
+
+## 2026-12-07 — plan §9 records the pull-request gate, the trial lists and the audit that answered itself
+
+§9 closed with "nothing else in this plan can be advanced from this machine" and described the gate as
+nightly and dispatch only, which stopped being true when the pull-request path, the trial schedule and the
+budget's reasons went in. The plan is the document that says what is left, so a reader of it did not know
+that a review runs the shards it can reach, that the trial lists run nightly, or that an allowed survivor
+carries its reason beside the allowance.
+
+- **A seventh row, and what actually closes it.** Row 7 records the pull-request path - the three rules the
+  selector applies, exit 2 failing the `Decide` step, the concurrency group keyed on the pull request - and
+  says the remaining work is a push, one real pull request to watch and the job marked required, owned by us
+  on the owner's go. Rows 2-5 stay as they were: they need the four owner inputs.
+- **A dated paragraph after the 2026-12-06 one.** It records the trials job (ten lists, 159 rows, 03:47 UTC
+  and dispatch, resolve first then run, each list naming its own file, project and control), the `reasons`
+  map (same set as `survivingMutants`, one sentence each, and the three that had only README or plan prose),
+  and the selector's declarations rule with its measurement - privacy's selection for one changed path from
+  seven files to one.
+- **The static-initializer audit, answered by reading.** The runner's blind spot is narrower than "static
+  initializers": what it cannot activate is a static initializer whose value is consumed only by another
+  static initializer, which is `ScopeGuardVocabulary.FunctionWords` read only by `FunctionWordStems` - the
+  file that keeps no shard. Every other static field in a mutated file is read at run time (`NotAName` at
+  295 and 351, `MatchTimeout` at 323, `DefaultStaleAfter` passed into the run by a test harness), so those
+  mutants are activated per call. No test pins that distinction because it describes Stryker's runner rather
+  than this tree; the reasons map is what forces a sentence when a survivor appears.
+- **Gate:** `PlanDocumentTests` passed, the table holds the six rows it had plus row 7, and `git diff` is
+  plan.md only - no code changed, so no build or suite re-run was owed. Nothing pushed.

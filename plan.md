@@ -996,6 +996,7 @@ What remains is either a measurement or something only the owner can supply.
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
+| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: push `main`, watch one real pull request, and mark the job required. | us, on the owner's go |
 
 **Order.** The mutation budget first: every shard now passes its budget, so the dispatch on a pushed commit that the row names is done: `main` went up at `5c288c0` and two dispatches at that commit agree on all 192 mutants. Then the two
 owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
@@ -1019,6 +1020,28 @@ engineering: row 1's pair has since run at `5c288c0` — two dispatches, `477075
 inputs they name — a person's re-read of the nineteen articles with a regenerated `REVIEWED.sha256`, a real
 provider key for one eval run, the Dataverse tenant and app registration, and the Stripe account with the card
 form. Nothing else in this plan can be advanced from this machine.
+
+**Where this stands at 2026-12-07: the gate runs on reviews, and the trial lists have an owner.** Two gaps
+closed since that paragraph. Nothing ran the committed trial lists once they were written: `mutation/trials/`
+— ten lists, 159 rows — now runs as `.github/workflows/mutation-trials-scheduled.yml` at 03:47 UTC and on
+demand, through `scripts/mutation-trials.sh`, which globs the directory and reads each list's own three header
+lines for its file, project and control. Every row is rebuilt and must fail the test it names, every control
+class must stay green, and the resolution half (`--check`, about a second) runs first so a moved line fails
+before a build. And the budget's equivalent survivors were arguments in README and plan prose, not records:
+`mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
+must be the same set, each reason has to be a sentence, and the three that had only prose are
+`ModelNameRecognizer.cs:104`'s `end < start`, the explicit `RollbackAsync` under `await using`, and the `out`
+rule id the false path discards. The selector's test rule reads declarations rather than mentions, which takes
+privacy's selection for one changed path from seven files to one.
+
+**One audit answered by reading rather than by a run.** The shard runner's blind spot is narrower than "static
+initializers": what it cannot activate is a static initializer whose value is consumed only by another static
+initializer — `ScopeGuardVocabulary.FunctionWords`, read only by `FunctionWordStems`, which is the file that
+keeps no shard. Every other static field in a mutated file is read at run time
+(`PiiRedactor.NotAName` at 295 and 351, `MatchTimeout` at 323, and `PaymentReconciler.DefaultStaleAfter`, which
+a test harness passes into the run), so its mutants are activated per call like any other. Nothing pins that
+distinction, because it describes Stryker's runner rather than this tree; what guards it is the budget's
+`reasons` map, which forces a sentence when a survivor appears on a shard's runner and is not a hole.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval
