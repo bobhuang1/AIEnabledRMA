@@ -797,6 +797,57 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The ceiling the driver applies to a list and the job's own timeout are one arithmetic, stated in four
+    /// files: the driver's header, README, plan and the workflow.
+    /// </summary>
+    /// <remarks>
+    /// "A night in which every list reaches its cap still ends with a report" is true of 159 rows and false of
+    /// 166, and nothing recomputes it when a list is added - which is how a sentence stays true in the review
+    /// that wrote it and stops being true a month later. This recomputes it from the committed lists and fails
+    /// with the figure the documents now need, rather than with a diff nobody can act on.
+    /// </remarks>
+    [Fact]
+    public void The_list_ceilings_fit_under_the_job_timeout_and_the_documents_state_the_same_total()
+    {
+        var driver = RepositoryText("scripts", "mutation-trials.sh");
+        var workflow = RepositoryText(".github", "workflows", "mutation-trials-scheduled.yml");
+
+        // Read from the one place the ceiling is applied, so this cannot agree with a copy of the numbers.
+        var ceiling = Regex.Match(driver, @"count \* (\d+) \+ (\d+)");
+        Assert.True(ceiling.Success, "mutation-trials.sh no longer states a list ceiling as count * <per row> + <per list>");
+        var perRow = int.Parse(ceiling.Groups[1].Value, CultureInfo.InvariantCulture);
+        var perList = int.Parse(ceiling.Groups[2].Value, CultureInfo.InvariantCulture);
+
+        var jobMinutes = int.Parse(
+            Regex.Match(workflow, @"timeout-minutes: (\d+)").Groups[1].Value,
+            CultureInfo.InvariantCulture);
+
+        var lists = Directory.GetFiles(
+            Path.Combine(RepositoryRoot().FullName, "mutation", "trials"), "*.txt");
+        var rows = lists.Sum(list => File.ReadAllLines(list)
+            .Count(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@')));
+
+        var seconds = (rows * perRow) + (lists.Length * perList);
+        var minutes = seconds / 60;
+
+        Assert.True(
+            seconds < jobMinutes * 60,
+            $"{lists.Length} lists and {rows} rows at {perRow} s a row plus {perList} s a list add up to {seconds} s ({minutes} minutes) against the job's {jobMinutes}: raise timeout-minutes, or lower the ceiling");
+
+        // The same total in the files a reader meets first, so nobody decides whether the night fits from the
+        // arithmetic of a run that had fewer rows.
+        Assert.Contains(
+            $"{seconds.ToString("N0", CultureInfo.InvariantCulture)} s",
+            driver,
+            StringComparison.Ordinal);
+
+        foreach (var text in new[] { driver, RepositoryText("README.md"), RepositoryText("plan.md") })
+        {
+            Assert.Contains($"{minutes} minutes", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// A run is checkable only through its report. A budget is written from two runs whose reports
     /// agree mutant for mutant, and Stryker writes into a temporary copy of the tree that the script
     /// deletes on the way out — so the script copies the JSON out and the job uploads it.

@@ -4268,3 +4268,26 @@ arriving from the shape of the night instead of from one broken list.
   build (30-80 s) before stopping. Inside a row the same deferral is bounded by the row's own ten minutes.
 - **Gate:** `MutationTrialTests` 19 passed and `PlanDocumentTests` passed (20 together); `MutationGateTests`
   58 passed; `dotnet build -warnaserror` 0 errors; `bash -n` clean on both scripts. Nothing pushed.
+
+## 2026-12-07 — The list ceilings stay under the job's timeout because a test recomputes them
+
+The entry above claims that a night in which every list reaches its cap still reports. That is arithmetic on
+today's lists - 159 rows at 90 s plus 10 lists at 300 s is 17,310 s, 288 minutes, against the job's 300 - and
+it is false at 166 rows. Nothing recomputed it, so the next list committed would have left a sentence in
+README, plan and the driver's header quietly wrong, which is the shape of every figure this repository has had
+to go back and correct.
+- **The test recomputes it.** `The_list_ceilings_fit_under_the_job_timeout_and_the_documents_state_the_same_total`
+  parses `count * 90 + 300` out of the driver - so it cannot agree with a second copy of the numbers - reads
+  `timeout-minutes` from the scheduled workflow, counts the rows in `mutation/trials/` and fails when the total
+  no longer fits. It also requires the computed figures in the files that state the claim: `17,310 s` in the
+  driver, `288 minutes` in the driver, README and plan. A failure names the figure to write, not a diff.
+- **Proved both ways.** Raising the ceiling to 120 s a row fails with `10 lists and 159 rows at 120 s a row
+  plus 300 s a list add up to 22080 s (368 minutes) against the job's 300: raise timeout-minutes, or lower the
+  ceiling`; changing README's 288 to 287 fails on `Not found: "288 minutes"`; the committed tree passes.
+- **A format question answered by reading.** The row format cannot carry a mutant whose text contains `@`,
+  which looked like the next item. No mutant in the eight committed Stryker reports has an `@` in its original
+  or its replacement (grep over the reports: 0 and 0), and `@@` already means "an empty replacement" - the
+  scope-vocabulary deletes are written that way - so the escape an extension would have used is taken. Nothing
+  measured needs the change, so the format stays as it is.
+- **Gate:** `MutationGateTests` 59 passed; `MutationTrialTests` 19 and `PlanDocumentTests` 1 (20 together);
+  `dotnet build -warnaserror` 0 errors. Nothing pushed.
