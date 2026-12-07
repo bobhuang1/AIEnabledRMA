@@ -3955,3 +3955,31 @@ the two live words among them were only ever killed by a fresh build per row.
   SURVIVED and exited 1, with the source restored; `MutationGateTests` fails with the workflow absent
   and passes with it, `MutationTrialTests` runs the driver over the directory; the `-warnaserror`
   build. Nothing pushed.
+
+## 2026-12-07 — A shard whose config cannot be read fails the pull request instead of skipping it
+
+`scripts/mutation-touched.sh` answers three things: 0, the change reaches this shard; 1, it does not; and
+2, the shard has no config or its config names no `mutate` globs. The `Decide` step tested the selector
+inside an `if`, so every answer that was not 0 became `run=0` — the shard skipped, the job green, and the
+step beside it saying the change matched no glob, no test class and no gate file. That sentence was
+false: the config had not been read. It is the silent skip the workflow's own comments exist to prevent,
+and Stryker would not have caught it either: with no globs it mutates the whole project and still reports
+a number, about a population nobody chose.
+
+- **The step reads the status, not an `if`.** `status=0`, then `git diff … | bash
+  ./scripts/mutation-touched.sh … || status=$?`, then a `case`: 0 writes `run=1`, 1 writes `run=0`, and
+  anything else writes an `::error::` annotation naming the shard's config and exits on that status, so
+  the job is red and the check list names the shard whose config is broken. The comment above the step
+  says why 2 is not "untouched".
+- **Pinned by the step's own text.** `MutationGateTests` extracts the `Decide` run block from the
+  workflow and requires the `0)` and `1)` branches, `|| status=$?`, a `*)` branch that `exit`s on the
+  status, and `run=0` written before that branch — a two-way fold cannot come back without failing it.
+  It also runs the selector with a shard that has no config and asserts 2 and `no config for`, the
+  status the branch exists for.
+- **The step run outside Actions.** The extracted body with the two `${{ }}` expressions substituted,
+  in the repository: a shard with no config exits 2, writes no `run=0`, and prints the `::error::`;
+  `privacy` over the last three commits writes `run=1`; `namepass` over the same change writes `run=0`
+  with the selector's own "no changed file matches" line on stderr.
+- **Gate:** red first — the new test failed on the two-way step, `Assert.Contains` for `exit "$status"`;
+  then 57 tests passed across `MutationGateTests` and `PlanDocumentTests`, and the `-warnaserror` build
+  was clean. Nothing pushed.

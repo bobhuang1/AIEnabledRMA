@@ -703,7 +703,10 @@ nothing for exactly that change. The gate's own files are the third: `scripts/mu
 and `mutation/stryker-<project>.json` selects its own shard alone, because it decides what that shard
 mutates and can change its population and its survivors without touching a line the shard runs on. A
 shard that starts mutating a new file, or running a new test class, is selectable the moment its config
-says so. The shards it reaches run the gate, comparing survivors with the budget,
+says so. A config the selector cannot read — no file, or no `mutate` globs in it — is not "untouched":
+that shard's `Decide` step fails and the review names it, because Stryker with no globs mutates the whole
+project and a shard that reported a number about a population nobody chose is worse than one that went
+red. The shards a change does reach run the gate, comparing survivors with the budget,
 and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours

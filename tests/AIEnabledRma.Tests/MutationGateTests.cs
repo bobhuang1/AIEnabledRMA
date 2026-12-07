@@ -1435,6 +1435,61 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The selector answers a third thing: 2, when the shard has no config, when the config names no
+    /// `mutate` globs, or when no shard was named. Read as a two-way answer, that is a shard skipped
+    /// with a green tick and a step claiming the change matches nothing - a claim the run never
+    /// checked, about a config it could not read. It fails the step instead.
+    /// </summary>
+    /// <remarks>
+    /// The three statuses are distinct for a reason: 0 is "this shard is in the change", 1 is "it is
+    /// not", and only a run that can read the config can tell those apart. A shard whose globs have
+    /// gone missing measures the whole project instead of a file, so the shard reporting green on a
+    /// review would be a gate that measured something else.
+    /// </remarks>
+    [Fact]
+    public void A_config_the_selector_cannot_read_fails_the_decision_rather_than_reading_as_untouched()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        var decide = Regex.Match(
+            workflow,
+            @"(?ms)^      - name: Decide .*?^        run: \|\r?\n(?<body>(?:^          .*\r?\n|^\r?\n)+)");
+
+        Assert.True(decide.Success, "the Decide step is gone, so nothing selects a shard on a pull request");
+
+        var body = decide.Groups["body"].Value;
+
+        // The two answers the step can act on, and the read that gives it the selector's own status: a
+        // pipeline tested by `if` answers for the pipeline, and a status taken after it that way is
+        // the `if`'s, which is always 0.
+        Assert.Contains("0) echo \"run=1\"", body, StringComparison.Ordinal);
+        Assert.Contains("1) echo \"run=0\"", body, StringComparison.Ordinal);
+        Assert.Contains("| bash ./scripts/mutation-touched.sh", body, StringComparison.Ordinal);
+        Assert.Contains("|| status=$?", body, StringComparison.Ordinal);
+
+        // And the third status fails the step. Without this branch 2 falls through to `run=0`, which is
+        // the silent skip: the shard is not run, the job is green, and the step beside it says the
+        // change matches no glob or test or gate file when what happened is that the config could not
+        // be read.
+        Assert.Contains("*)", body, StringComparison.Ordinal);
+        Assert.Contains("exit \"$status\"", body, StringComparison.Ordinal);
+        Assert.Contains("::error::", body, StringComparison.Ordinal);
+
+        // The branch runs on the status, not on a message: the selector's own refusal is on stderr and
+        // is what the annotation points at.
+        var unknown = body.IndexOf("*)", StringComparison.Ordinal);
+        var writesRunZero = body.IndexOf("run=0", StringComparison.Ordinal);
+
+        Assert.True(writesRunZero < unknown, "a status the step has not classified writes run=0, which is the fold this test exists for");
+
+        // And the status exists: a shard with no config is 2, with the line that names the file.
+        var (exit, _, error) = RunWithInput("README.md\n", "bash", "scripts/mutation-touched.sh", "no-such-shard");
+
+        Assert.Equal(2, exit);
+        Assert.Contains("no config for no-such-shard", error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A survivor regression fails the pull request that caused it rather than the next nightly: a pull
     /// request runs the shards whose `mutate` globs its change can reach, and nothing else.
     /// </summary>

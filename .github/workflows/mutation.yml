@@ -161,16 +161,32 @@ jobs:
       # script prints the path and the glob or the test class when the change matches, and says nothing
       # matched when it does not - both are in the job's log, so a review can see why its shard ran or
       # did not.
+      #
+      # The script has a third answer, and it is not "untouched": exit 2, when this shard has no config
+      # or the config names no `mutate` globs. A two-way branch read that as run=0 - a shard skipped
+      # under a step saying the change matches nothing, about a config the run never managed to read.
+      # It is the skip these comments exist to prevent, and Stryker would not have caught it either:
+      # with no globs it mutates the whole project, so the shard still reports a number, about a
+      # population nobody chose. So that status fails this step and the review names the shard whose
+      # config is broken.
       - name: Decide whether this pull request touches ${{ matrix.project }}
         id: touched
         if: ${{ github.event_name == 'pull_request' }}
         run: |
-          if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" \
-            | bash ./scripts/mutation-touched.sh "${{ matrix.project }}"; then
-            echo "run=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=0" >> "$GITHUB_OUTPUT"
-          fi
+          # The selector's own status, not the `if`'s: a pipeline tested directly answers for the last
+          # command, and `$?` read after the `if` is the `if`'s own 0.
+          status=0
+          git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" \
+            | bash ./scripts/mutation-touched.sh "${{ matrix.project }}" || status=$?
+
+          case "$status" in
+            0) echo "run=1" >> "$GITHUB_OUTPUT" ;;
+            1) echo "run=0" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::scripts/mutation-touched.sh exited $status for ${{ matrix.project }}, so this run cannot say whether the pull request reaches it. The selector's message above names what is wrong with mutation/stryker-${{ matrix.project }}.json, or that it is missing; a shard skipped here would be a gate nobody can read."
+              exit "$status"
+              ;;
+          esac
 
       # Run through bash rather than by path. A checkout does not carry the file mode onto every
       # machine, and on 2026-12-03 this step failed with "Permission denied" (exit 126) before a
