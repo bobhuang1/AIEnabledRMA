@@ -14,10 +14,19 @@
 #   scripts/mutation-trial.sh --check mutation/trials/policy-strings-and-statements.txt
 #
 #   --check          resolve every row against the file and report, without docker or a rebuild
-#   --file <path>    the source file being mutated      (default: the policy evaluator)
-#   --project <path> the project that file belongs to   (default: AIEnabledRma.Domain)
+#   --file <path>    the source file being mutated      (default: the list's own header)
+#   --project <path> the project that file belongs to   (default: the list's own header)
 #   --control <name> the test class run once on the unmutated file at the end
 #   --log <path>     where the per-mutant log goes      (default: a temporary file)
+#
+# A list can name the three things it needs, so the command that runs it is not a second copy of them
+# that goes stale beside it:
+#   # trial: file src/AIEnabledRma.Domain/Triage/ScopeGuard.cs
+#   # trial: project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+#   # trial: control ScopeGuardTests
+# What that list is mutated against is then read from the list, and `scripts/mutation-trials.sh` - the
+# driver that runs every list - refuses one that names nothing rather than running it against the
+# defaults below, which are the policy evaluator this harness was first written for.
 #
 # Row format, one mutant per line, fields separated by @:
 #   <line>@<text in that line>@<replacement>@<test name>
@@ -43,9 +52,9 @@ SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 NUGET_VOLUME=${NUGET_VOLUME:-rma-verify-all-nuget}
 TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
 
-FILE=src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs
-PROJECT=src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
-CONTROL=RmaPolicyEvaluatorTests
+FILE=""
+PROJECT=""
+CONTROL=""
 MODE=run
 LIST=""
 LOG=""
@@ -83,6 +92,22 @@ done
 
 [ -n "$LIST" ] || { usage >&2; exit 1; }
 [ -f "$LIST" ] || fail "trial" "$LIST does not exist"
+
+# What the list is mutated against: its own header first, the option over it, and the policy evaluator
+# for a list that names neither - the temporary lists the suite writes for a single check rely on that
+# last fallback, and the driver refuses a committed list that leaves it to the default.
+header_value() {
+    sed -n "s/^# trial: $1 //p" "$LIST" | head -n 1
+}
+
+FILE=${FILE:-$(header_value file)}
+PROJECT=${PROJECT:-$(header_value project)}
+CONTROL=${CONTROL:-$(header_value control)}
+
+FILE=${FILE:-src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs}
+PROJECT=${PROJECT:-src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj}
+CONTROL=${CONTROL:-RmaPolicyEvaluatorTests}
+
 [ -f "$FILE" ] || fail "trial" "$FILE does not exist"
 [ -f "$PROJECT" ] || fail "trial" "$PROJECT does not exist"
 

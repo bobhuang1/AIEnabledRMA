@@ -10,11 +10,14 @@
 #
 #   <line>@<text in that line>@<replacement>@<test that must fail>
 #
-# Run, one pass over the whole list:
+# trial: file src/AIEnabledRma.Privacy/PiiRedactor.cs
+# trial: project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj
+# trial: control PiiRedactorTests
+#
+# Run, one pass over the whole list - the three lines above are the parameters, so the command is
+# the list and its log:
 #   scripts/mutation-trial.sh mutation/trials/name-pass.txt \
-#     --file src/AIEnabledRma.Privacy/PiiRedactor.cs \
-#     --project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj \
-#     --control PiiRedactorTests --log mutation/trials/name-pass.log
+#     --log mutation/trials/name-pass.log
 #
 # Verdict: the list was run end to end on 2026-12-06 with the command above — 7 rows, 7 killed, 0
 # survived, and the unmutated file green under `PiiRedactorTests` (23 passed, 0 failed, 0 skipped).

@@ -11,11 +11,14 @@
 # A blank replacement deletes the text, which is how the three statement mutations are written. The
 # fourth is Stryker's `Logical mutation` of the `||` that requires a `names` array.
 #
-# Run, one pass over the whole list:
+# trial: file src/AIEnabledRma.Ai/ModelNameRecognizer.cs
+# trial: project src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj
+# trial: control ModelNameRecognizerTests
+#
+# Run, one pass over the whole list - the three lines above are the parameters, so the command is
+# the list and its log:
 #   scripts/mutation-trial.sh mutation/trials/name-pass-model.txt \
-#     --file src/AIEnabledRma.Ai/ModelNameRecognizer.cs \
-#     --project src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj \
-#     --control ModelNameRecognizerTests --log mutation/trials/name-pass-model.log
+#     --log mutation/trials/name-pass-model.log
 #
 # Verdict: the list was run end to end on 2026-12-07 with the command above - 4 rows, 4 killed,
 # 0 survived, 0 without a verdict, and the unmutated file green under `ModelNameRecognizerTests`.

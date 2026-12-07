@@ -15,11 +15,14 @@
 # harness cannot replace. The row empties the sequence instead (`Take(0)`), which is the observable
 # effect of removing the statement - the conversation contributes nothing to the question.
 #
-# Run, one pass over the whole list:
+# trial: file src/AIEnabledRma.Domain/Triage/ScopeGuard.cs
+# trial: project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+# trial: control ScopeGuardTests
+#
+# Run, one pass over the whole list - the three lines above are the parameters, so the command is
+# the list and its log:
 #   scripts/mutation-trial.sh mutation/trials/scope-guard.txt \
-#     --file src/AIEnabledRma.Domain/Triage/ScopeGuard.cs \
-#     --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
-#     --control ScopeGuardTests --log mutation/trials/scope-guard.log
+#     --log mutation/trials/scope-guard.log
 #
 # Verdict: see the log beside this file.
 

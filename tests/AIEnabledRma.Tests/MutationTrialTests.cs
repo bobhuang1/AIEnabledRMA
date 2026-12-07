@@ -67,6 +67,43 @@ public sealed class MutationTrialTests
         Assert.DoesNotContain("has no line", error, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Every list is run, not only the six with an expectation written beside them here: the driver
+    /// reads the directory, and each list names the file it mutates, the project that file builds in
+    /// and the class that controls it, so a list is run by being committed.
+    /// </summary>
+    /// <remarks>
+    /// The header is what the schedule runs a list with, so a list that names nothing would be run
+    /// against the policy evaluator's defaults - an hour of moulding a file it does not mention, with
+    /// rows that do not resolve as the only sign. The driver refuses that list; this asserts no
+    /// committed one is in that state.
+    /// </remarks>
+    [Fact]
+    public void Every_committed_list_is_run_by_the_driver_from_its_own_header()
+    {
+        var (exit, output, error) = Bash("scripts/mutation-trials.sh", "--check");
+
+        Assert.Equal(0, exit);
+        Assert.Equal(string.Empty, error);
+
+        // Every list in the directory, not a list of them: a new one is covered the day it is added.
+        var lists = Directory.GetFiles(Path.Combine(RepositoryRoot(), "mutation", "trials"), "*.txt");
+
+        Assert.Contains($"{lists.Length} list(s)", output, StringComparison.Ordinal);
+
+        foreach (var list in lists)
+        {
+            var lines = File.ReadAllLines(list);
+
+            foreach (var field in new[] { "file", "project", "control" })
+            {
+                Assert.Single(
+                    lines,
+                    line => line.StartsWith($"# trial: {field} ", StringComparison.Ordinal));
+            }
+        }
+    }
+
     [Fact]
     public void A_row_that_no_longer_matches_its_line_fails_the_check()
     {

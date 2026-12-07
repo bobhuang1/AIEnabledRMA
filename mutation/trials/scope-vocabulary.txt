@@ -20,11 +20,13 @@
 # because the function-word set is a static initializer that the runner's in-process execution
 # initialises once - the same two rows die here, where every row is a fresh build.
 #
-# Run:
+# trial: file src/AIEnabledRma.Domain/Triage/ScopeGuardVocabulary.cs
+# trial: project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+# trial: control ScopeGuardVocabularyTests
+#
+# Run - the three lines above are the parameters, so the command is the list and its log:
 #   scripts/mutation-trial.sh mutation/trials/scope-vocabulary.txt \
-#     --file src/AIEnabledRma.Domain/Triage/ScopeGuardVocabulary.cs \
-#     --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
-#     --control ScopeGuardVocabularyTests --log mutation/trials/scope-vocabulary.log
+#     --log mutation/trials/scope-vocabulary.log
 #
 # Verdict, 2026-12-07: 3 rows, 3 killed, 0 survived, 0 without a verdict; control
 # `ScopeGuardVocabularyTests` 6 passed, 0 failed.

@@ -1,0 +1,89 @@
+name: mutation-trials-scheduled
+
+# The nightly mutation gate counts survivors; it cannot say that the test named beside a survivor
+# actually fails on it. That proof lives in mutation/trials/, one row per mutant with the test that
+# must go red, and until this workflow nothing ran it: evidence nothing re-checks is evidence that
+# rots quietly - a moved line, a renamed test, an assertion weakened until the row stops failing.
+#
+# It is also the only thing that can kill one population: a list's literals are static-initializer
+# mutants, initialised once by the shard runner's in-process execution, so the two live function words
+# of `ScopeGuardVocabulary` are reported as surviving by a shard however good the tests are. A trial
+# builds every row fresh, which is why those rows die here or nowhere.
+#
+# One job, not a matrix: the whole set is 159 rows over ten lists, less than half the smallest shard's
+# mutants, so the shards' reason for splitting - one job's 360-minute ceiling - does not apply. The list
+# of lists is the directory: scripts/mutation-trials.sh globs mutation/trials/*.txt, and each list names
+# its own file, project and control, so a new list is run by being committed rather than by being added
+# to a second copy of the set in this file.
+on:
+  schedule:
+    # 03:47 UTC. Off the hour, and off the two 03:17 schedules: GitHub queues the top of the hour first,
+    # and three jobs starting together would wait on each other for a runner.
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Queued, never cancelled. A trial stopped halfway answers nothing about the rows it had not reached,
+  # and the next night is not a reason to throw away a run that is proving them.
+  group: mutation-trials-scheduled
+  cancel-in-progress: false
+
+jobs:
+  trials:
+    runs-on: ubuntu-latest
+
+    # 159 rows, each a rebuild of its project and one filtered test run. Measured on 2026-12-07: three
+    # rows of scope-vocabulary took 140 s including a 52 s build of the test project, so about 29 s a
+    # row after the build - 159 rows are about 80 minutes plus a build per list, and 300 is room for a
+    # slow runner rather than a limit the work needs; GitHub's ceiling is 360.
+    timeout-minutes: 300
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The cheap half first: a list whose rows no longer match its file fails here in a second, where
+      # the run would otherwise wait for a build to say the same thing.
+      - name: Every row still resolves against the file its list names
+        run: bash ./scripts/mutation-trials.sh --check
+
+      # A survivor, a mutant that no longer builds, or a control class that stops passing fails the
+      # run: that is the whole check. Through bash rather than by path for the reason the shard gate
+      # gives - a checkout does not guarantee the committed file mode.
+      - name: Kill every row of every list one mutant at a time, and keep each control green
+        env:
+          MUTATION_TRIALS_LOGS: mutation-trials-out
+        run: bash ./scripts/mutation-trials.sh
+
+      # One log per list, kept when the run failed too: the row that survived and the row that never
+      # built read the same in the step output, and the log is what says which test saw what.
+      - name: Keep every list's log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-trials-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: mutation-trials-out
+          if-no-files-found: warn
+          retention-days: 30
+
+      # A scheduled run has no reviewer, so the run page carries the verdict: green says every pin
+      # still holds, red says a claim in the journal is not one.
+      - name: Record the outcome on the run page
+        if: always()
+        run: |
+          {
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "## Mutation trials passed"
+              echo
+              echo "Every row of every list in mutation/trials/ killed its mutant with the test it names,"
+              echo "and every unmutated file passed its control class."
+            else
+              echo "## Mutation trials failed"
+              echo
+              echo "A committed row no longer fails its test, a mutant no longer builds, or a control"
+              echo "class stopped passing. The list that failed is named in the step above, and the pin"
+              echo "it claims is not pinned until this is green."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

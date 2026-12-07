@@ -661,6 +661,61 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The trial lists are the red-first evidence behind every pinned claim in the mutation journal,
+    /// and nothing ran them once they were written. A schedule is what keeps a pin from rotting
+    /// quietly: a moved line, a renamed test and an assertion weakened until the row stops failing
+    /// all leave a green suite and a survivor list nobody re-proved.
+    /// </summary>
+    /// <remarks>
+    /// It is also the only check that can kill the shard runner's blind spot. The function-word list's
+    /// literals are static-initializer mutants, initialised once by the runner's in-process execution,
+    /// so a shard reports all 59 as surviving however good the tests are; a trial builds every row
+    /// fresh, which is why the two live words are rows there.
+    /// </remarks>
+    [Fact]
+    public void The_trial_lists_run_on_a_schedule_and_each_names_the_control_that_has_to_stay_green()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation-trials-scheduled.yml");
+        var driver = RepositoryText("scripts", "mutation-trials.sh");
+
+        Assert.Contains("schedule:", workflow, StringComparison.Ordinal);
+        Assert.Contains("cron:", workflow, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
+
+        // Through bash, for the reason the shard gate gives: the committed file mode is not something
+        // a checkout guarantees.
+        Assert.Contains("run: bash ./scripts/mutation-trials.sh", workflow, StringComparison.Ordinal);
+
+        // The list of lists is the directory. A second copy in the workflow is the copy somebody
+        // forgets, and the list that is in mutation/trials/ and not in it never runs while the job
+        // still reports green - the silent skip this repository already paid for with the shard
+        // matrix.
+        Assert.Contains("mutation/trials/*.txt", driver, StringComparison.Ordinal);
+
+        var code = string.Join(
+            "\n",
+            workflow.Split('\n').Where(line => !line.TrimStart().StartsWith("#", StringComparison.Ordinal)));
+
+        Assert.DoesNotContain(".txt", code, StringComparison.Ordinal);
+
+        // A survivor has to fail the run, and the driver has to keep going through the lists after
+        // one: a broken list must not hide the verdict of the ones after it.
+        Assert.Contains("failed=$((failed + 1))", driver, StringComparison.Ordinal);
+        Assert.Contains("\"$failed\" -ne 0", driver, StringComparison.Ordinal);
+
+        // Queued, never cancelled: a trial stopped halfway proves nothing about the rows it had not
+        // reached, and it leaves a source file mutated in its container.
+        Assert.Contains("cancel-in-progress: false", workflow, StringComparison.Ordinal);
+
+        // Per-push CI stays a build and a test run: a row-by-row rebuild is minutes per list, and its
+        // answer changes over days.
+        Assert.DoesNotContain(
+            "mutation-trials.sh",
+            RepositoryText(".github", "workflows", "ci.yml"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// One cost model, in every file that states one: a mutant pays the filter its shard runs.
     /// </summary>
     /// <remarks>

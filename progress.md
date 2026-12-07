@@ -3918,3 +3918,40 @@ with no shard having looked at it.
   was not run now lists all three questions.
 - **Gate:** the selector run against every shard for the three paths (above), `MutationGateTests`,
   `MutationTrialTests` and `PlanDocumentTests` below, and the `-warnaserror` build. Nothing pushed.
+
+## 2026-12-07 — The trial lists run on a schedule, so a dead pin is seen
+
+The lists in `mutation/trials/` are the red-first evidence behind every "pinned" claim in the mutation
+journal, and nothing executed them once they were committed: the command that produced each verdict
+lived in the list's own prose, for a person to type again. A moved line, a renamed test or an assertion
+weakened until a row stops failing left a green suite and a survivor list nobody had re-proved. The one
+population the shard runner cannot kill at all was in the same position: the function-word list's 59
+literals are static-initializer mutants that the runner initialises once and reports as surviving, and
+the two live words among them were only ever killed by a fresh build per row.
+
+- **The marks run nightly and on demand.** `.github/workflows/mutation-trials-scheduled.yml` runs at
+  03:47 UTC — off the hour, and off the two 03:17 schedules — and by dispatch. One job, because 159 rows
+  are less than half the smallest shard's mutants and the shards split for a 360-minute ceiling this
+  work does not reach; queued rather than cancelled, because a trial stopped halfway proves nothing
+  about the rows after it; 300 minutes, against a measured 29 s a row after a 52 s build.
+- **Each list says what it is mutated against.** Three header lines — `# trial: file`, `# trial: project`,
+  `# trial: control` — replace the `--file/--project/--control` half of each "Run:" block, so one file
+  states the parameters instead of a command beside it that can drift from its rows. `mutation-trial.sh`
+  reads them for any option not given; the policy evaluator stays the fallback for the temporary lists
+  the suite writes, and `scripts/mutation-trials.sh` refuses a committed list that names nothing rather
+  than mutating a file it does not mention.
+- **One driver runs the directory.** `scripts/mutation-trials.sh` globs `mutation/trials/*.txt`, runs
+  each list, keeps going after a failure so one broken list cannot hide the ones after it, and exits
+  non-zero if any row survived or any control stopped passing. `--check` resolves every row without
+  docker. The workflow names no list, so a new list is run by being committed.
+- **Pinned by a test on each side.** `MutationGateTests` holds the workflow to a schedule, a dispatch,
+  the driver by `bash`, queue-not-cancel, no `.txt` in its code and absence from per-push CI;
+  `MutationTrialTests` runs the driver's `--check` over whatever is in the directory and requires each
+  list's three header lines exactly once.
+- **Gate:** `scripts/mutation-trials.sh --check` — 10 lists, 159 rows, every row resolved, exit 0; a full
+  run of `mutation/trials/scope-vocabulary.txt` through its header alone (no `--file`, `--project` or
+  `--control` on the command line) — 3 rows, 3 killed, control 6 passed, 140 s including its 52 s build;
+  a planted survivor — one row on `ScopeGuard.cs:99` named against a class that cannot see it — reported
+  SURVIVED and exited 1, with the source restored; `MutationGateTests` fails with the workflow absent
+  and passes with it, `MutationTrialTests` runs the driver over the directory; the `-warnaserror`
+  build. Nothing pushed.

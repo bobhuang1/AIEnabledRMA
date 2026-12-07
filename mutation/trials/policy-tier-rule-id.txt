@@ -8,6 +8,14 @@
 #
 #   <line>@<text in that line>@<replacement>@<test that must fail>
 #
+# trial: file src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs
+# trial: project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+# trial: control RmaPolicyEvaluatorTests
+#
+# Run, one pass over the list - the three lines above are the parameters:
+#   scripts/mutation-trial.sh mutation/trials/policy-tier-rule-id.txt \
+#     --log mutation/trials/policy-tier-rule-id.log
+#
 # The second row is Stryker's string mutation of the interpolated id to the empty string; the first is
 # the statement's removal, which takes the id out of the trace the same way. A blank replacement deletes
 # the text.

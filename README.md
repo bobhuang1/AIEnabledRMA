@@ -709,6 +709,22 @@ review that changed a paragraph would read as eight shards gated. A pull request
 concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours
 behind — the nightly measurement of the same shard.
 
+The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
+once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs
+`scripts/mutation-trials.sh` nightly at 03:47 UTC and on demand: every list in the directory, one mutant
+at a time, each against the file, project and control its own header names, and a row that survives — or
+a control class that stops passing — fails the run. The list of lists is the directory, so a new list is
+run by being committed. It is also the only check that can kill what the shard runner cannot see: a
+function-word list's literals are static-initializer mutants, initialised once by the runner's in-process
+execution, so a shard reports all 59 as surviving however good the tests are, while a trial builds every
+row fresh. The cheap half of the job runs first — `scripts/mutation-trials.sh --check` resolves every row
+against the file it names in about a second, without docker.
+
+```bash
+scripts/mutation-trials.sh            # every list, one mutant at a time
+scripts/mutation-trials.sh --check    # every row still resolves; no docker
+```
+
 ## Run the web wizard
 
 ```bash

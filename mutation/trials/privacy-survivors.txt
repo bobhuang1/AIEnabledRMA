@@ -38,11 +38,14 @@
 #
 #   <line>@<text in that line>@<replacement>@<test that must fail>
 #
-# Run, one pass over the whole list:
+# trial: file src/AIEnabledRma.Privacy/PiiRedactor.cs
+# trial: project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj
+# trial: control PiiRedactorTests
+#
+# Run, one pass over the whole list - the three lines above are the parameters, so the command is
+# the list and its log:
 #   scripts/mutation-trial.sh mutation/trials/privacy-survivors.txt \
-#     --file src/AIEnabledRma.Privacy/PiiRedactor.cs \
-#     --project src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj \
-#     --control PiiRedactorTests --log mutation/trials/privacy-survivors.log
+#     --log mutation/trials/privacy-survivors.log
 #
 # Verdict: the list was run end to end on 2026-12-06 with the command above — 14 rows, 14 killed, 0
 # survived, and the unmutated file green under `PiiRedactorTests` (39 passed, 0 failed, 0 skipped).

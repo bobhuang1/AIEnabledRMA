@@ -2,11 +2,12 @@
 # restructure of 2026-12-05 left in the file, one row each with the one test that owns it, plus the
 # four mutants of the one expression that replaced three duplicated ones. One mutant per line:
 #   <line>@<text in that line>@<replacement>@<test that must fail>
-# Run, one pass over this whole list:
+# trial: file src/AIEnabledRma.Domain/Operations/Operations.cs
+# trial: project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+# trial: control OperatorServiceTests
+# Run, one pass over this whole list - the three lines above are the parameters:
 #   scripts/mutation-trial.sh mutation/trials/operations-service.txt \
-#     --file src/AIEnabledRma.Domain/Operations/Operations.cs \
-#     --project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj \
-#     --control OperatorServiceTests --log mutation/trials/operations-service.log
+#     --log mutation/trials/operations-service.log
 # Verdict: the list was run end to end once on 2026-12-05 with the command above - 69 rows, 69 killed,
 # 0 survived, 0 without a verdict, and the unmutated file green under OperatorServiceTests (55 passed,
 # 0 failed, 0 skipped). `mutation/trials/operations-service.log` is that run's complete log, one line
