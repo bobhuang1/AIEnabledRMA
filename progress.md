@@ -3693,3 +3693,37 @@ beside it. Both hold, and neither can be pinned.
 - **Gate:** `PlanDocumentTests` and `MutationGateTests` — **48 passed, 0 failed, 0 skipped** — after
   `bash -n scripts/mutation.sh`.
 
+
+## 2026-12-06 — The model half of the name pass gets tests and a mutation budget
+
+- **What had no test at all.** `ModelNameRecognizer` — the prompt, the one-completion rule, the parsing
+  and the three refusals of the model half of the name pass — was constructed by nothing in the suite:
+  the pipeline tests hand the seam a `StubNameRecognizer`, so the only code that turns a provider's
+  prose into that contract had no test in front of it. Section 9 row 6 names the class beside
+  `PiiRedactorTests` and `TriagePipelineTests`, which is true of the session half and was not true of
+  this class.
+- **Sixteen cases now.** `tests/AIEnabledRma.Tests/ModelNameRecognizerTests.cs` pins one completion
+  carrying the statement and every turn joined by `---`, temperature 0 and 200 output tokens against the
+  agreed schema, blank texts spending no call, a JSON object read out of prose, the three failure
+  messages by exact text, the trimming and the 64-character rule, the 32-candidate bound, a provider
+  failure propagating rather than becoming an empty answer, a log line carrying the count and no name,
+  and the guard naming `redactedTexts` rather than the `source` LINQ reports.
+- **Four holes, applied alone and failing the test that owns each.** The null guard removed: 1 failed.
+  The empty-answer refusal removed: 2 failed. The `||` that requires a `names` array turned into `&&`:
+  1 failed. The wrong-shape refusal removed: 3 failed. The unmutated file is 16 passed, 0 skipped.
+- **Measured, and it is a seventh shard.** `mutation/stryker-namepass.json` mutates
+  `**/ModelNameRecognizer.cs` against that class: **45 mutants, 44 killed, 1 surviving, 0 never
+  executed**, from two consecutive runs whose reports agree on all 45 (`compare` prints "say the same
+  about all 45 mutants" and exits 0), and the gate run with the budget in place prints
+  `mutation survivors within budget: namepass`. The one survivor is the `Equality mutation` of
+  `start < 0 || end <= start` to `end < start`: `start` is the index of a `{` and `end` of a `}`, so the
+  two can never be equal and no text tells those comparisons apart.
+- **The first name was refused by a test, and that is the point.** `privacy-namepass` made the
+  matrix-only test fail because it contains `privacy` — a shard name that is a prefix of another is a
+  second mention of it in every check that looks for one — so the shard is `namepass`. The matrix, the
+  script's default list, `mutation/baseline.json`, the two config theories and the reachability list
+  carry it, and `MUTATION_SELECT=1` prints seven gated with `not gated (no budget): none`.
+- **Gate:** `PlanDocumentTests` and `MutationGateTests` — **50 passed, 0 failed, 0 skipped** — the new
+  class **16 passed**, the full suite **886 passed, 0 failed, 0 skipped (4 m 2 s)** against a live
+  PostgreSQL, and the shard's own gate run **`mutation survivors within budget: namepass`**.
+

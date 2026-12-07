@@ -507,7 +507,8 @@ A green suite says the tests pass; it does not say they would notice a wrong bra
 this repository used to be mutation-checked by hand — break the code, watch a test go red, put it back
 — which is exactly the step that disappears when a change is rushed. `scripts/mutation.sh` does it
 mechanically over the types where a wrong branch is a wrong decision: the policy evaluator,
-`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, and `PiiRedactor`.
+`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, `PiiRedactor` and
+the model half of the name pass, `ModelNameRecognizer`.
 
 ```bash
 scripts/mutation.sh                      # every shard, one after another
@@ -622,7 +623,17 @@ killed, none that no test executed**, and **one survivor**: the `String` mutatio
 there. Its budget is therefore 95 mutants with one survivor allowed, and a second survivor takes it
 over budget.
 
-With that, every shard in the matrix has a budget: a run gates `privacy`, `domain-retention`,
+`namepass` is measured on 2026-12-06 from two consecutive runs of its own: **45 mutants tested, 44 killed,
+one surviving and none that no test executed**, from two consecutive runs whose reports agree on all 45.
+Its four holes were pinned first, each applied alone and failing its own test: the guard's own
+`ArgumentNullException` naming `redactedTexts` rather than the one LINQ raises further down, the refusal of
+an answer that is empty, the `||` that makes a `names` value of the wrong kind a failure instead of an
+empty list, and the refusal of an answer with no names array. The survivor is the `Equality mutation` of
+`start < 0 || end <= start` to `end < start` in `Parse`: `start` is the index of a `{` and `end` the index
+of a `}`, so the two can never be equal, no text exists that tells the two comparisons apart, and the
+budget allows the one.
+
+With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-retention`,
 `domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any
 shard that has no entry and fails a run in which nothing could be gated rather than passing with no
 number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
@@ -644,13 +655,13 @@ part of per-push CI: it mutates hundreds of code paths, and the answer changes o
 
 It runs **one job per shard**, each with all six hours GitHub allows and its own artifact. The shards
 together are more than one job may take — the five domain shards were costed at about 5 h 06 when they
-were split, and the privacy shard is hours of its own — and a single job that runs all six is cancelled
+were split, and the privacy shard is hours of its own — and a single job that runs all seven is cancelled
 inside the last one. A cancelled Stryker writes no JSON and the report lives in a tree the script
 deletes, so that night would leave nothing to compare and no shard would have had the ceiling it could
 have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
 rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
 the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
-six. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
+seven. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
 job the dispatch did not name says so in its name and runs a step named after the `Mutation-test` one
 it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
 of one project listed six green jobs and read as a night that gated six.

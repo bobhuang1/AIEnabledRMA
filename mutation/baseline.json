@@ -15,6 +15,15 @@
         "src/AIEnabledRma.Privacy/PiiRedactor.cs:429:17:AddAssignmentExpression to SubtractAssignmentExpression mutation:sum -= digit"
       ]
     },
+    "namepass": {
+      "measured": "2026-12-06",
+      "mutants": 45,
+      "survivors": 1,
+      "noCoverage": 0,
+      "survivingMutants": [
+        "src/AIEnabledRma.Ai/ModelNameRecognizer.cs:104:26:Equality mutation:end < start"
+      ]
+    },
     "domain-retention": {
       "measured": "2026-12-03",
       "mutants": 23,

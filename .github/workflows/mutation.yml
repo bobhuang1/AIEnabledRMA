@@ -98,10 +98,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [privacy, domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks]
+        project: [privacy, namepass, domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks]
 
     # Which shards this run is: a dispatch names them, so a measurement is still one shard at a
-    # time; the nightly passes no inputs and gets all six, and so does a dispatch that leaves the
+    # time; the nightly passes no inputs and gets all seven, and so does a dispatch that leaves the
     # input at its default. That decision is on the steps below and not here, because
     # `jobs.<job_id>.if` is evaluated before the matrix expands: `matrix` is not available in it, and
     # naming it there does not skip a shard, it makes the whole workflow invalid ("Unrecognized
