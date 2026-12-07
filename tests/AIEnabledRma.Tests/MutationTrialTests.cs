@@ -135,8 +135,8 @@ public sealed class MutationTrialTests
     /// <remarks>
     /// Both runs are bounded, the mutated class and the unmutated control, and the bound is the same
     /// for each: a test host that never answers is a fault of that host, not of how long the rest of
-    /// the list takes. Ten minutes is twenty times the slowest row measured here (about 29 s on this
-    /// machine), so the bound only fires on a hang.
+    /// the list takes. Ten minutes is ten times the slowest row measured here - 60 s, the first row of a
+    /// list, against 23-26 s for the rows after it - so the bound only fires on a hang.
     /// </remarks>
     [Fact]
     public void A_row_that_hangs_fails_in_bounded_time_instead_of_taking_the_job()

@@ -35,10 +35,12 @@ jobs:
   trials:
     runs-on: ubuntu-latest
 
-    # 159 rows, each a rebuild of its project and one filtered test run. Measured on 2026-12-07: three
-    # rows of scope-vocabulary took 140 s including a 52 s build of the test project, so about 29 s a
-    # row after the build - 159 rows are about 80 minutes plus a build per list, and 300 is room for a
-    # slow runner rather than a limit the work needs; GitHub's ceiling is 360.
+    # 159 rows, each a rebuild of its project and one filtered test run. A run reports its own cost since
+    # 2026-12-07: scope-vocabulary was a 72 s build and rows of 60, 26 and 23 s, so the first row of a list
+    # is the expensive one. The ten list ceilings - 90 s a row plus five minutes for the build and the
+    # control, in scripts/mutation-trials.sh - add up to 288 minutes, so 300 is a bound the ceilings are
+    # fitted to rather than headroom over the work; a test recomputes that from the committed rows, and
+    # GitHub's own ceiling is 360.
     timeout-minutes: 300
 
     steps:

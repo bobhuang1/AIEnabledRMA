@@ -69,9 +69,9 @@ SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 NUGET_VOLUME=${NUGET_VOLUME:-rma-verify-all-nuget}
 TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
 
-# A row builds, applies, rebuilds and runs one filtered test, which takes about half a minute here;
-# ten minutes is twenty times the slowest row measured, so the bound only fires on a test host that
-# never answers. Without it a hanging row holds the job until its ceiling and every list after it never
+# A row builds, applies, rebuilds and runs one filtered test, which takes about half a minute here and about
+# a minute for the first row of a list; ten minutes is ten times the slowest row measured (60 s, 2026-12-07),
+# so the bound only fires on a test host that never answers. Without it a hanging row holds the job until its ceiling and every list after it never
 # runs, which is the loss the driver's "keep going" exists to prevent, arriving through the row. The
 # one-time build in front of the rows is under the same bound, because it is the one step that runs
 # before any row can time out.

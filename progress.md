@@ -4316,3 +4316,28 @@ and in the log, the build's seconds after it, and the total and the slowest row 
   the figures in the driver's header are what any later change to it has to keep true.
 - **Gate:** `MutationTrialTests` 20 passed with the ceiling test and `PlanDocumentTests` (22 together);
   `dotnet build -warnaserror` 0 errors; `bash -n` clean. Nothing pushed.
+
+## 2026-12-07 — The plan, the workflow and the scripts now state one cost model
+
+The harness work since the first bound is recorded cycle by cycle in this file, which is the right place for
+what was measured and the wrong place for a reader deciding what the nightly costs. plan.md had one paragraph
+on the trial lists, written before the row bound, the build bound, the restores, the signal cleanup, the list
+ceilings and the per-row durations; and three files still priced a row at 29 s - the trials workflow, the row
+bound's own justification, and the hang test's remarks - a figure the first run to report its own cost had
+already contradicted, because a list's first row is 60 s.
+- **plan.md gains "The trial harness, bounded at 2026-12-07".** Every bound and every restore in one place, the
+  288-against-300 arithmetic with the test that recomputes it from the committed rows, the run's own
+  measurement as its basis (a 72 s build, rows of 60, 26 and 23 s), and the limit that arithmetic exposed: a
+  three-row list's ceiling is 570 s against a row that may take 600, so a hang there is reported as a stopped
+  list rather than by the row that hung, and raising the floor would take the ten caps past the job's 300.
+- **The workflow's timeout comment stops calling 300 headroom.** It said 159 rows were about 80 minutes and
+  that 300 was "room for a slow runner rather than a limit the work needs"; the ten ceilings are fitted to 300,
+  so the comment now says which number is a bound and which is headroom, names the measured run, and keeps
+  GitHub's 360 as the outer limit.
+- **The row bound's basis is corrected where it was written.** Ten minutes is ten times the slowest row
+  measured (60 s), not twenty times a 29 s row, in `scripts/mutation-trial.sh` and in the hang test's remarks,
+  with the first-row effect named so the next reading does not take 29 s for the worst case.
+- **Checked.** The workflow still parses (`yaml.safe_load` reads `timeout-minutes: 300`), `PlanDocumentTests`
+  and `The_list_ceilings_fit_under_the_job_timeout...` pass, and the three suites ran green together.
+- **Gate:** `MutationGateTests` 59, `MutationTrialTests` 20 and `PlanDocumentTests` 1 - 80 passed;
+  `dotnet build -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.

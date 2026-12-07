@@ -1042,6 +1042,23 @@ must be the same set, each reason has to be a sentence, and the three that had o
 rule id the false path discards. The selector's test rule reads declarations rather than mentions, which takes
 privacy's selection for one changed path from seven files to one.
 
+**The trial harness, bounded at 2026-12-07.** Ten lists, 159 rows, one nightly job, and every step that
+could take that job now has a bound and a restore behind it. A row is bounded at ten minutes
+(`TRIAL_TIMEOUT`) and reports `TIMEOUT`; the build in front of the rows carries the same bound, and when it
+fires it removes the Debug output of every project in the tree, because an incremental build reads a
+truncated assembly as up to date and copies it into the test host; a timed-out row puts back the mutated
+project's assembly and the copy in the test host's bin as well as the source file, verified with `cmp`
+rather than asserted with a `cp`; a run stopped by a signal - a cancelled job, a `timeout`, a Ctrl-C - exits
+through the same cleanup, so it leaves neither a mutated file nor a running container; and each list is
+stopped at its own ceiling of ninety seconds a row plus five minutes, so one hanging list costs that list
+instead of the night. The ten ceilings add up to 288 minutes against the job's 300, and a test recomputes
+that from the committed rows and the workflow's own timeout, so adding rows cannot leave the sentence true
+only on the day it was written. Each run also prints what its build and rows cost, which is what makes the
+figure above a measurement rather than a memory: `scope-vocabulary.txt` on 2026-12-07 was a 72 s build and
+rows of 60, 26 and 23 s. What that arithmetic exposed and left standing: a three-row list's ceiling is
+570 s against a row that may take 600, so a hanging row there is reported as a stopped list rather than by
+the row that hung, and raising the floor would take the ten caps past the job's 300.
+
 **One audit answered by reading rather than by a run.** The vocabulary row above says a shard over the file
 "would report all 59 literals as surviving on its runner". That is measured, and it is narrower than the wording
 suggests. What the record shows: a shard over `ScopeGuardVocabulary.cs` reported all 59 literal mutants
