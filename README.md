@@ -668,6 +668,17 @@ job the dispatch did not name says so in its name and runs a step named after th
 it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
 of one project listed six green jobs and read as a night that gated six.
 
+A pull request runs the shards its change can reach. Every pull request starts the same matrix, and each
+job asks its own question: does the diff against the base commit match a glob in
+`mutation/stryker-<shard>.json`? `scripts/mutation-touched.sh` answers it per shard by reading that
+file, so the matrix stays the only list of shards — there is no `paths:` filter on the trigger and no
+second copy of the mapping to keep in step, and a shard that starts mutating a new file is selectable
+the moment its config says so. The shards it reaches run the gate, comparing survivors with the budget,
+and a shard it cannot reach says so in a step of its own and measures nothing: seven green jobs on a
+review that changed a paragraph would read as seven shards gated. A pull request also gets a
+concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours
+behind — the nightly measurement of the same shard.
+
 ## Run the web wizard
 
 ```bash

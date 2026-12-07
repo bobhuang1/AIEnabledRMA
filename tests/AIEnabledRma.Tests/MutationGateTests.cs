@@ -490,8 +490,12 @@ public sealed class MutationGateTests
         Assert.DoesNotMatch(
             new Regex(@"(?m)^    if:.*\bmatrix\b", RegexOptions.CultureInvariant),
             workflow);
+                // The whole condition is asserted by A_job_is_named_after_its_shard..., which builds it from the
+        // membership expression rather than restating it; the question here is only whether the pull
+        // request's answer is part of the condition at all.
         Assert.Contains(
-            "if: ${{ !github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}",
+            "if: ${{ (github.event_name != 'pull_request' || steps.touched.outputs.run == '1')"
+            + " && (!github.event.inputs.projects || contains(format(",
             workflow,
             StringComparison.Ordinal);
 
@@ -599,13 +603,24 @@ public sealed class MutationGateTests
         // A shard this dispatch did not name has to land somewhere else.
         Assert.Contains("not-named", group, StringComparison.Ordinal);
 
+                // A pull request is not a measurement and has no business in the group a nightly or a dispatch
+        // is waiting in: as a pending run it could be cancelled by the next nightly - the loss this
+        // group exists to prevent - and as a running one it would hold a review for hours behind a
+        // measurement nobody asked it to wait for. So the run id separates it, and only a pull request
+        // gets that suffix: a dispatch and the nightly still share one group per shard.
+        Assert.Contains("github.event_name == 'pull_request'", group, StringComparison.Ordinal);
+        Assert.Contains("github.run_id", group, StringComparison.Ordinal);
+
         // The whole expression, not its pieces: a fallback that returned the shard's own group, or a
         // branch that put `not-named-` where it does not name the stub's group, would still contain
         // every substring above. Written out, the failing shape is one edit away and this fails on it.
+        const string membership =
+            "contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))";
+
         Assert.Equal(
-            "mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || "
-            + "contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) "
-            + "&& matrix.project || format('not-named-{0}', matrix.project) }}",
+            "mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || " + membership
+            + ") && matrix.project || format('not-named-{0}', matrix.project) }}"
+            + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.run_id) || 'shared' }}",
             group);
     }
 
@@ -1338,12 +1353,86 @@ public sealed class MutationGateTests
             .Select(match => match.Groups["condition"].Value)
             .ToList();
 
-        Assert.True(conditions.Count == 2, $"the run and the skip are not the pair this reads: {conditions.Count} conditioned steps found");
-        Assert.Contains(conditions, condition => condition == "!github.event.inputs.projects || " + membership);
+        Assert.True(conditions.Count == 4, $"the four conditions this reads are not the four it found: {conditions.Count} conditioned steps");
+
+        // The run is the dispatch's membership test and, on a pull request, the shard's own answer to
+        // whether the change can reach it.
+        Assert.Contains(
+            conditions,
+            condition => condition == "(github.event_name != 'pull_request' || steps.touched.outputs.run == '1') "
+                + "&& (!github.event.inputs.projects || " + membership + ")");
 
         // The announcement is the negation of the run rather than a second decision: a shard that ran
         // and a shard announced as skipped have to be the same question asked twice.
         Assert.Contains(conditions, condition => condition == "github.event.inputs.projects && !" + membership);
+
+        // A pull request decides per shard from that shard's own config, and a shard whose files it
+        // does not touch says so in a step of its own - the same reason a dispatch's stub has one.
+        Assert.Contains(conditions, condition => condition == "github.event_name == 'pull_request'");
+        Assert.Contains(
+            conditions,
+            condition => condition == "github.event_name == 'pull_request' && steps.touched.outputs.run != '1'");
+    }
+
+    /// <summary>
+    /// A survivor regression fails the pull request that caused it rather than the next nightly: a pull
+    /// request runs the shards whose `mutate` globs its change can reach, and nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Which shards those are is read from each shard's own config, so the matrix stays the single list:
+    /// the workflow names no shard, and a shard added to the matrix is a shard the selection knows about
+    /// without a second copy to update. This runs the selector against every committed config with one
+    /// path its globs do name and one they do not, rather than asserting that the globs look right - a
+    /// selector that matched nothing would still pass a check on the config's text.
+    /// </remarks>
+    [Fact]
+    public void A_pull_request_runs_the_shards_its_change_can_reach()
+    {
+        var workflow = RepositoryText(".github", "workflows", "mutation.yml");
+
+        // The base commit, not a branch name: a pull request checks out the merge commit, and the diff
+        // has to be against the branch it is being merged into.
+        Assert.Contains("pull_request:", workflow, StringComparison.Ordinal);
+        Assert.Contains("scripts/mutation-touched.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("github.event.pull_request.base.sha", workflow, StringComparison.Ordinal);
+
+        var configs = Directory.GetFiles(Path.Combine(RepositoryRoot().FullName, "mutation"), "stryker-*.json");
+
+        Assert.NotEmpty(configs);
+
+        foreach (var config in configs)
+        {
+            var project = Path.GetFileNameWithoutExtension(config)["stryker-".Length..];
+            var globs = JsonDocument.Parse(File.ReadAllText(config)).RootElement
+                .GetProperty("stryker-config").GetProperty("mutate").EnumerateArray()
+                .Select(entry => entry.GetString()!)
+                .ToList();
+
+            foreach (var glob in globs)
+            {
+                var file = SourceFilesFor(glob).First();
+                var changed = Path.GetRelativePath(RepositoryRoot().FullName, file).Replace('\\', '/');
+
+                var (exit, output, error) = RunWithInput(changed + "\n", "bash", "scripts/mutation-touched.sh", project);
+
+                Assert.True(exit == 0, $"{project} does not run on {changed}, which {glob} names: {output}{error}");
+                Assert.Contains(glob, output, StringComparison.Ordinal);
+                Assert.Empty(error);
+            }
+
+            // A document no shard mutates is not this shard's business, and a selector that ran every
+            // shard on every pull request would be the nightly in review's time rather than a gate.
+            var (untouched, _, _) = RunWithInput("README.md\n", "bash", "scripts/mutation-touched.sh", project);
+
+            Assert.Equal(1, untouched);
+        }
+
+        // A path nothing in the change list provides is a selector with nothing to say, and silence
+        // must not read as a shard that was gated.
+        var (empty, _, emptyError) = RunWithInput(string.Empty, "bash", "scripts/mutation-touched.sh", "privacy");
+
+        Assert.NotEqual(0, empty);
+        Assert.Contains("no changed", emptyError, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1404,6 +1493,35 @@ public sealed class MutationGateTests
             "{\"schemaVersion\":\"1\",\"files\":{\"src/A.cs\":{\"mutants\":[" + string.Join(",", mutants) + "]}}}");
 
         return tree;
+    }
+
+    private static (int ExitCode, string Output, string Error) RunWithInput(
+        string input, string file, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(file)
+        {
+            WorkingDirectory = RepositoryRoot().FullName,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"{file} could not be started.");
+
+        process.StandardInput.Write(input);
+        process.StandardInput.Close();
+
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, error);
     }
 
     private static (int ExitCode, string Output, string Error) Run(string file, params string[] arguments)

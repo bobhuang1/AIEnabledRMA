@@ -5,6 +5,11 @@ name: mutation
 # branch were wrong". Every batch in this repository has been mutation-checked by hand, which is
 # exactly the step that disappears under time pressure, so the count of survivors is committed in
 # mutation/baseline.json and scripts/mutation.sh fails the run when it rises.
+#
+# A pull request runs it too, but only for the shards whose `mutate` globs its change touches: a
+# survivor regression then fails review instead of waiting for the nightly, and a review that cannot
+# reach a shard does not spend hours pretending to check it. Which shards those are is read from the
+# configs by scripts/mutation-touched.sh, so the matrix below stays the only list of shards.
 on:
   schedule:
     # 03:17 UTC. Off the hour on purpose: GitHub's scheduled runs are busiest at :00, and a delayed
@@ -26,6 +31,12 @@ on:
         description: "Measure and report; do not compare with mutation/baseline.json. A budget is written from two such runs that mutation-report.pl compare accepts"
         type: boolean
         default: false
+
+  # No `paths:` filter, deliberately. A path list here would be a second copy of what can be mutated,
+  # and a shard whose globs point outside it would be skipped on every pull request while its job
+  # still reported green - the silent skip the matrix exists to prevent. The change is diffed per
+  # shard, against that shard's own config, in the `Decide` step below.
+  pull_request:
 
 permissions:
   contents: read
@@ -75,8 +86,13 @@ jobs:
     # serialises against another dispatch for the same shard, and a stub gets a group only other stubs
     # can join. The membership test is the one the job's name uses, so the two cannot disagree about
     # which shard a job is.
+    #
+    # A pull request gets a group of its own, keyed on the run id, and the suffix is `shared` on every
+    # other event. A review is not a measurement: as a pending run in the shard's group it could be
+    # cancelled by the next nightly - the loss above, with a red check on a pull request instead of a
+    # lost report - and as a running one it would hold a review behind a measurement for hours.
     concurrency:
-      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}
+      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.run_id) || 'shared' }}
       cancel-in-progress: false
 
     # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
@@ -112,6 +128,10 @@ jobs:
     # matrix is a shard every night runs, with no second copy of the list to add it to. A fallback
     # list here is exactly the kind of copy that goes stale silently: the shard that is in the matrix
     # and not in the copy is skipped every night and reports nothing, which reads as a quiet night.
+    #
+    # A pull request is the third case: it names no projects, and a shard runs only when the change
+    # matches a glob in that shard's own config. The answer comes from the `Decide` step below, which is
+    # why the run condition is two questions rather than one.
 
     # The shard this job is, rather than the list: one job holding one project is what keeps the
     # report attributable to it. Read from github.event.inputs rather than the inputs context: the
@@ -125,6 +145,27 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A pull request is diffed against the commit it would be merged into, and a one-commit
+          # clone does not carry that commit. The repository is small enough that every event can pay
+          # for the history rather than carrying a condition on a `with:` block.
+          fetch-depth: 0
+
+      # Which shards a pull request can reach is a question about that shard's own config, so each job
+      # asks it rather than a list in the workflow answering it: a shard added to the matrix, or one
+      # whose globs gain a file, is selectable the moment its config says so. The script prints the
+      # path and the glob when the change matches, and says nothing matched when it does not - both
+      # are in the job's log, so a review can see why its shard ran or did not.
+      - name: Decide whether this pull request touches ${{ matrix.project }}
+        id: touched
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" \
+            | bash ./scripts/mutation-touched.sh "${{ matrix.project }}"; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=0" >> "$GITHUB_OUTPUT"
+          fi
 
       # Run through bash rather than by path. A checkout does not carry the file mode onto every
       # machine, and on 2026-12-03 this step failed with "Permission denied" (exit 126) before a
@@ -132,8 +173,17 @@ jobs:
       # 100755. The mode is fixed, and this form means a mode that drifts again cannot stop the
       # measurement from starting.
       - name: Mutation-test ${{ matrix.project }} against its committed budget
-        if: ${{ !github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}
+        if: ${{ (github.event_name != 'pull_request' || steps.touched.outputs.run == '1') && (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) }}
         run: bash ./scripts/mutation.sh
+
+      # The pull request's version of the stub below: a shard the change cannot reach says in a step of
+      # its own that it was not run. Seven green jobs on a review that changed a paragraph would read as
+      # seven shards gated, and a skipped step is not in a run's check list at all.
+      - name: Not touched by this pull request - Mutation-test ${{ matrix.project }} against its committed budget
+        if: ${{ github.event_name == 'pull_request' && steps.touched.outputs.run != '1' }}
+        run: |
+          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name."
+          echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
 
       # A skipped step leaves no trace in a run's check list: the job is green, and the only evidence it
       # did nothing is a log nobody opened. So a job this dispatch did not name says so in a step of its

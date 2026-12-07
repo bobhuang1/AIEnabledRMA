@@ -3759,3 +3759,40 @@ with the counts 1, 2, 1 and 3 — a claim with no committed list behind it, beca
   `README.md`'s `namepass` paragraph names the file and its result.
 - **Gate:** `MutationTrialTests` **10 passed, 0 failed, 0 skipped (4 s)**, the trial above exit 0 with
   all four rows killed and the control green. No budget moved; nothing pushed.
+## 2026-12-07 — A pull request gates the shards its change can reach
+
+`mutation.yml` ran nightly and by dispatch, so a survivor regression was found by whoever read the
+night's report, a day after the change merged. A pull request had no answer at all.
+
+- **The trigger and the question.** `pull_request` is a third event beside `schedule` and
+  `workflow_dispatch`, and it carries no `paths:` filter: a path list there is a second copy of what can
+  be mutated, and a shard whose globs point outside it would be skipped on every review while its job
+  still showed green. Each matrix job asks its own question instead - does the diff against
+  `github.event.pull_request.base.sha` match a glob in `mutation/stryker-<shard>.json`? - so the matrix
+  stays the only list of shards, and a shard that starts mutating a new file is selectable the moment
+  its config says so. The diff needs the base commit, so the checkout fetches full history rather than
+  one commit.
+- **The selector, run against every committed config.** `scripts/mutation-touched.sh <project>` reads
+  changed paths on stdin, takes the `mutate` entries from that shard's config and matches a
+  `**/<tail>` glob at any depth. By hand over all seven configs with a file each one mutates, every
+  shard matched and exited 0; every shard exited 1 for `README.md`, and an empty change list exits 1
+  with `no changed file matches` on stderr. The first runs found two ways it failed silently: an
+  expanded word is one `case` pattern, so `$tail|*/$tail` in a variable matches a literal `|` and
+  nothing else (the alternatives are written in the source now), and a config read on a
+  `core.autocrlf` checkout carries a CRLF into the glob, which then matches no path at all (the reader
+  strips it).
+- **What a job does with the answer.** A `Decide` step writes `run=1` or `run=0`. The gate step runs
+  only when the answer is 1 or the event is not a pull request; `MUTATION_MEASURE` stays `0` on a
+  review, so the run compares survivors with the committed budget; and a shard the change cannot reach
+  has a step of its own, named after the one it stood in for, saying nothing was measured or gated.
+  The concurrency group gains a `pr-<run_id>` suffix on pull requests only: a review is not a
+  measurement, and as a pending run in the shard's group it could be cancelled by the next nightly -
+  the loss the per-shard group exists to prevent - or hold a review for hours behind one.
+- **Red first, then green.** `MutationGateTests` failed before the change with **4 of 50 red**: the new
+  selector test on the missing script, and the three workflow tests on the old condition, the old group
+  and the two-conditioned-steps count. `py -3 -c "import yaml; yaml.safe_load(open('.github/workflows/mutation.yml'))"`
+  parses the file and names six steps and the seven-shard matrix. With the selector, the workflow and
+  the test's own expected expressions in place, `MutationGateTests|MutationTrialTests` is **60 passed,
+  0 failed, 0 skipped (17 s)**.
+- **Gate:** that test run, `bash -n scripts/mutation-touched.sh` clean, and the seven hand runs above.
+  No budget moved; nothing pushed.
