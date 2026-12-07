@@ -3890,3 +3890,31 @@ asserting — ran nothing at all.
   a green list sees which question was asked.
 - **Gate:** the selector run against every config's own test files (above), `MutationGateTests`,
   `MutationTrialTests` and `PlanDocumentTests` below, and the `-warnaserror` build. Nothing pushed.
+## 2026-12-07 — The gate's own files select the shards they can change
+
+The pull-request selection read a shard's `mutate` globs and the tests its filter runs, so three paths
+that change what the gate measures selected nothing: the script that runs every shard, the budget every
+shard is compared with, and each shard's own config. A pull request could edit the gate itself and merge
+with no shard having looked at it.
+
+- **Every shard for the gate, one shard for its config.** `scripts/mutation.sh` and
+  `mutation/baseline.json` select all eight: the first is how every shard is run, the second is the
+  number each is compared with, so a change to either can move any shard's survivors. A
+  `mutation/stryker-<project>.json` selects that shard alone — it decides what that shard mutates, so it
+  can change the population and the survivors without touching a line the shard runs on, and running
+  seven other shards for one glob edit would be the nightly in review's time.
+- **Derived from the selector's own location, not listed in the workflow.** The gate script is
+  `$(dirname script)/mutation.sh` and the budget `mutation/baseline.json` beside the configs, so the
+  matrix stays the only list of shards and a moved file is one edit in the selector rather than a list to
+  keep in step.
+- **Pinned by a test that runs the selector.** `MutationGateTests` gained
+  `A_pull_request_that_changes_the_gate_runs_the_shards_it_affects`: for each committed config,
+  `scripts/mutation.sh` and `mutation/baseline.json` must exit 0 and name the path, the shard's own config
+  must exit 0, and the next shard's config must exit 1 — so a selector that ran every shard on every
+  config edit fails too. Red first: it failed on `domain-operations does not run on scripts/mutation.sh`
+  before the script changed.
+- **The workflow and README say so.** The trigger comment, the not-touched step's message and the README
+  paragraph name the gate's files beside the globs and the tests; the message a review reads when a shard
+  was not run now lists all three questions.
+- **Gate:** the selector run against every shard for the three paths (above), `MutationGateTests`,
+  `MutationTrialTests` and `PlanDocumentTests` below, and the `-warnaserror` build. Nothing pushed.

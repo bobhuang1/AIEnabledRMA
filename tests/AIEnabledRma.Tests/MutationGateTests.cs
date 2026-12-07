@@ -1512,6 +1512,62 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The gate's own machinery is a change no shard's `mutate` globs and no test file cover: the script
+    /// that runs every shard, the budget every shard is compared with, and one shard's config. A pull
+    /// request that changes them has to run what it changes, or the gate itself merges unchecked.
+    /// </summary>
+    /// <remarks>
+    /// Every shard for the script and the budget, and the one shard whose config it is. A config edit is
+    /// not every shard's business: seven other shards running for one glob edit would be the nightly in
+    /// review's time, and the shard whose population the edit changes is the one that has to say whether
+    /// the budget still holds.
+    /// </remarks>
+    [Fact]
+    public void A_pull_request_that_changes_the_gate_runs_the_shards_it_affects()
+    {
+        var root = RepositoryRoot().FullName;
+        var configs = Directory.GetFiles(Path.Combine(root, "mutation"), "stryker-*.json");
+
+        Assert.NotEmpty(configs);
+
+        var projects = configs
+            .Select(config => Path.GetFileNameWithoutExtension(config)["stryker-".Length..])
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(projects.Count > 1, $"a one-shard matrix cannot tell a config's shard from the others: {projects.Count}");
+
+        for (var index = 0; index < projects.Count; index++)
+        {
+            var project = projects[index];
+
+            // The script that runs a shard, and the budget it is compared with, are every shard's
+            // business: a change to either can move any shard's survivors.
+            foreach (var shared in new[] { "scripts/mutation.sh", "mutation/baseline.json" })
+            {
+                var (exit, output, error) = RunWithInput(
+                    shared + "\n", "bash", "scripts/mutation-touched.sh", project);
+
+                Assert.True(exit == 0, $"{project} does not run on {shared}: {output}{error}");
+                Assert.Contains(shared, output, StringComparison.Ordinal);
+            }
+
+            // Its own config runs it, and the next shard's config does not.
+            var (ownExit, ownOutput, _) = RunWithInput(
+                $"mutation/stryker-{project}.json\n", "bash", "scripts/mutation-touched.sh", project);
+
+            Assert.True(ownExit == 0, $"{project} does not run on its own config: {ownOutput}");
+            Assert.Contains($"mutation/stryker-{project}.json", ownOutput, StringComparison.Ordinal);
+
+            var foreign = projects[(index + 1) % projects.Count];
+            var (foreignExit, _, _) = RunWithInput(
+                $"mutation/stryker-{foreign}.json\n", "bash", "scripts/mutation-touched.sh", project);
+
+            Assert.Equal(1, foreignExit);
+        }
+    }
+
+    /// <summary>
     /// Reports under a tree of their own, one per project, as a run's copies are laid out.
     /// </summary>
     private static string TreeWith(params (string Project, string Report)[] reports)

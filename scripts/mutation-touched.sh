@@ -18,12 +18,20 @@
 # `dotnet test --filter FullyQualifiedName~X` reads it; the file-level form is that the test class's
 # name contains the entry.
 #
+# The third case is the gate's own files, which no glob and no test names. `scripts/mutation.sh` is
+# every shard's business and `mutation/baseline.json` is every shard's budget, so a change to either
+# selects all of them. A `mutation/stryker-<project>.json` selects that one shard: it decides what that
+# shard mutates, so it can change its population and its survivors without touching a line the shard
+# runs on. Without these three, the one change nobody can gate - the gate - is the one a pull request
+# could merge unchecked.
+#
 # Usage:
 #   git diff --name-only "$BASE...HEAD" | scripts/mutation-touched.sh privacy
 #
 # Exit status:
-#   0  a changed path matches one of the shard's globs, or is a test file its filter runs; the line
-#      printed names the path and the glob, or the path and the filter entry that selected it
+#   0  a changed path matches one of the shard's globs, is a test file its filter runs, or is the gate
+#      itself (the script or the budget, which select every shard, or this shard's own config); the line
+#      printed names the path and what selected it
 #   1  none matches; the line printed says so, on stderr, so a caller piping stdout still sees it
 #   2  the shard has no config, the config names no globs, or no shard was named
 #
@@ -36,6 +44,12 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CONFIG_DIR="$REPO_ROOT/mutation"
+
+# The gate's own machinery, beside the selector rather than named in the workflow: the script every
+# shard runs, and the budget every shard is compared with.
+SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+GATE_SCRIPT="$SELF_DIR/mutation.sh"
+BASELINE="$CONFIG_DIR/baseline.json"
 
 PROJECT=${1:-}
 
@@ -156,6 +170,24 @@ matches_any() {
     return 1
 }
 
+matches_gate() {
+    local path=$1
+
+    # This shard's own config, and only its own: a glob edit changes that shard's population, and seven
+    # other shards running for it would be the nightly in review's time.
+    if [ "$REPO_ROOT/$path" = "$CONFIG" ]; then
+        printf '%s: %s is its own config\n' "$PROJECT" "$path"
+        return 0
+    fi
+
+    if [ "$REPO_ROOT/$path" = "$GATE_SCRIPT" ] || [ "$REPO_ROOT/$path" = "$BASELINE" ]; then
+        printf '%s: %s is the gate itself, so every shard runs\n' "$PROJECT" "$path"
+        return 0
+    fi
+
+    return 1
+}
+
 matches_test_file() {
     local path=$1 candidate token
 
@@ -174,11 +206,11 @@ matches_test_file() {
 while IFS= read -r path; do
     [ -n "$path" ] || continue
 
-    if matches_any "$path" || matches_test_file "$path"; then
+    if matches_gate "$path" || matches_any "$path" || matches_test_file "$path"; then
         exit 0
     fi
 done
 
-printf '%s: no changed file matches %s or the test classes its filter runs\n' \
+printf '%s: no changed file matches %s, or the test classes its filter runs, or the gate itself\n' \
     "$PROJECT" "$(printf '%s' "$GLOBS" | tr '\n' ' ')" >&2
 exit 1

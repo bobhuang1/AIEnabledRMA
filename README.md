@@ -698,8 +698,12 @@ hold several classes — so the matrix stays the only list of shards: there is n
 trigger and no second copy of the mapping to keep in step. The tests are
 half of the mapping because deleting one, or weakening it until it stops asserting, is how a survivor
 is created without touching a file the shard mutates; a selector that read only the globs would run
-nothing for exactly that change. A shard that starts mutating a new file, or running a new test class,
-is selectable the moment its config says so. The shards it reaches run the gate, comparing survivors with the budget,
+nothing for exactly that change. The gate's own files are the third: `scripts/mutation.sh` and
+`mutation/baseline.json` select every shard, because a change to either can move any shard's survivors,
+and `mutation/stryker-<project>.json` selects its own shard alone, because it decides what that shard
+mutates and can change its population and its survivors without touching a line the shard runs on. A
+shard that starts mutating a new file, or running a new test class, is selectable the moment its config
+says so. The shards it reaches run the gate, comparing survivors with the budget,
 and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on its run id, so a review cannot be cancelled by — or wait hours

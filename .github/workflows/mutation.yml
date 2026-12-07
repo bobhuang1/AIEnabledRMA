@@ -7,9 +7,10 @@ name: mutation
 # mutation/baseline.json and scripts/mutation.sh fails the run when it rises.
 #
 # A pull request runs it too, but only for the shards its change reaches - a file a shard's `mutate`
-# globs name, or a test file the filter it runs names, because weakening a killing test creates a
-# survivor as surely as editing the code does: a survivor regression then fails review instead of
-# waiting for the nightly, and a review that cannot reach a shard does not spend hours pretending to
+# globs name, a test file the filter it runs names (weakening a killing test creates a survivor as
+# surely as editing the code does), the gate itself (scripts/mutation.sh and mutation/baseline.json,
+# which every shard runs), or that shard's own config: a survivor regression then fails review instead
+# of waiting for the nightly, and a review that cannot reach a shard does not spend hours pretending to
 # check it. Which shards those are is read from the configs by scripts/mutation-touched.sh, so the
 # matrix below stays the only list of shards.
 on:
@@ -186,7 +187,7 @@ jobs:
       - name: Not touched by this pull request - Mutation-test ${{ matrix.project }} against its committed budget
         if: ${{ github.event_name == 'pull_request' && steps.touched.outputs.run != '1' }}
         run: |
-          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name and no test class its filter runs."
+          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name, no test class its filter runs, and neither the gate nor this shard's own config."
           echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
 
       # A skipped step leaves no trace in a run's check list: the job is green, and the only evidence it
