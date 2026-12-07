@@ -4033,3 +4033,31 @@ allowance whose argument lives somewhere else is the hole this gate exists to ke
   entries unchanged (192/5, 45/1, 18/1, 95/1), and `MUTATION_SELECT=1` still gates all eight shards.
 - **Gate:** red first as above; then 58 tests passed across `MutationGateTests` and `PlanDocumentTests`,
   and the `-warnaserror` build was clean. Nothing pushed.
+
+## 2026-12-07 — The shard selector reads test-file declarations, not mentions of a name
+
+`scripts/mutation-touched.sh` selected a shard for any test file whose text contained one of its
+`test-case-filter` entries. Privacy's filter is `PiiRedactor|Redact`, and seven files mention that type:
+`PiiRedactorTests.cs`, which declares the class, and six that only construct it or write about it —
+`MutationGateTests.cs` among them, which names it twice in prose. A pull request editing any of those six
+ran privacy's 192 mutants: hours of a shard whose survivors such a change cannot move.
+
+- **A declaration is what the filter runs.** The content rule now matches `class`, `record`, `struct` or
+  `interface` followed by a name containing the entry, which is the class `dotnet test --filter
+  FullyQualifiedName~X` would run, and it keeps the case the rule was written for: `McpPolicyToolTests`
+  is declared in `McpToolTests.cs`, and that file still selects `domain-policy`.
+- **Measured on the selector itself.** Privacy's set for one changed path falls from seven files to one:
+  `MutationGateTests.cs` and `TriagePipelineTests.cs` now answer exit 1, `PiiRedactorTests.cs` still exit
+  0, and every committed filter entry still resolves to a declaring file
+  (`A_pull_request_that_changes_a_shards_tests_runs_that_shard`). The regex costs nothing measurable: ten
+  invocations took 12.9 s before the change and 12.9 s after, on this machine.
+- **Pinned.** `MutationGateTests.A_test_file_that_only_names_a_class_in_a_comment_does_not_select_its_shard`
+  runs the selector on `MutationGateTests.cs` (exit 1, the "no changed file matches" line) and on
+  `PiiRedactorTests.cs` (exit 0, naming the file and the entry). Red first: it failed with `Assert.Equal`
+  1 against 0 while the text rule was in place.
+- **The narrowing has an edge, and it is visible.** An entry that named a test method rather than a class
+  would now select nothing, because no type is declared with that name; the per-entry resolution in
+  `A_pull_request_that_changes_a_shards_tests_runs_that_shard` fails on that entry instead of the shard
+  quietly never running.
+- **Gate:** red first as above; then 59 tests passed across `MutationGateTests` and `PlanDocumentTests`,
+  and the `-warnaserror` build was clean. Nothing pushed.

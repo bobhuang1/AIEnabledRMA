@@ -15,8 +15,9 @@
 # selection that read only `mutate` would run nothing for exactly the change that causes the survivor.
 # So a path in a file whose test class the shard's `test-case-filter` runs selects the shard too, read
 # from the same config. An entry there is a substring of a fully qualified test name, the way
-# `dotnet test --filter FullyQualifiedName~X` reads it; the file-level form is that the test class's
-# name contains the entry.
+# `dotnet test --filter FullyQualifiedName~X` reads it; the file-level form is that the file declares a
+# type whose name contains the entry - not that the entry appears somewhere in the file's text, which
+# would select the shard for a comment that mentions the class.
 #
 # The third case is the gate's own files, which no glob and no test names. `scripts/mutation.sh` is
 # every shard's business and `mutation/baseline.json` is every shard's budget, so a change to either
@@ -124,15 +125,29 @@ if [ -n "$FILTER" ]; then
 
         # Then the files that hold the class rather than being named after it: `McpPolicyToolTests` is
         # declared in `McpToolTests.cs`, and a rule that read only the file name would run nothing for a
-        # change to the class the filter names. Content is read with one grep over the list already
-        # resolved, never by walking the tree: `bin` and `obj` on a bind-mounted checkout cost tens of
-        # seconds per invocation, which is how this rule first went in and had to come out again.
+        # change to the class the filter names.
+        #
+        # What counts is a declaration - `class`, `record`, `struct` or `interface`, then a name
+        # containing the entry - and not the entry anywhere in the file's text. Text was the first form,
+        # and it selects a shard for a comment: privacy's filter is `PiiRedactor|Redact`, and six files
+        # that only mention the type - the mutation gate's own tests among them, which name it twice in
+        # prose - were read as files its filter runs, so a change to any of them scheduled 192 mutants
+        # for code it cannot move. A declaration is what `dotnet test --filter FullyQualifiedName~X`
+        # actually runs.
+        #
+        # One grep over the list already resolved, never a walk of the tree: `bin` and `obj` on a
+        # bind-mounted checkout cost tens of seconds per invocation, which is how the first form of this
+        # rule went in and had to come out again. The entry is a class name or its prefix, which is how
+        # every committed filter is written; an entry that named a method instead would select nothing,
+        # and `MutationGateTests` fails when an entry stops resolving to a declaring file, so that would
+        # be visible rather than silent.
         if [ -n "$TEST_SOURCES" ]; then
             while IFS= read -r hit; do
                 [ -n "$hit" ] || continue
 
                 TEST_FILES+="${hit#"$REPO_ROOT"/}|$token"$'\n'
-            done < <(printf '%s\n' "$TEST_SOURCES" | xargs -r -d '\n' grep -liF -- "$token" 2>/dev/null || true)
+            done < <(printf '%s\n' "$TEST_SOURCES" \
+                | xargs -r -d '\n' grep -liE -- "(class|record|struct|interface)[[:space:]]+[A-Za-z0-9_]*$token" 2>/dev/null || true)
         fi
     done < <(printf '%s\n' "$FILTER" | tr '|' '\n')
 fi

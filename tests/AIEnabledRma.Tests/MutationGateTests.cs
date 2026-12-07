@@ -1493,6 +1493,46 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// A test file that names a shard's class in a comment is not a file the shard's filter runs, and
+    /// selecting it spends the shard's hours on a change that cannot move its survivors.
+    /// </summary>
+    /// <remarks>
+    /// The content rule exists because one file can hold several classes - `McpPolicyToolTests` is
+    /// declared in `McpToolTests.cs` - and matching the file name alone misses it. It was written as
+    /// "the file's text contains the entry", which also matches every comment and every use of the
+    /// class: this class names `PiiRedactor` twice in prose and declares only `MutationGateTests`, so a
+    /// pull request that edits this file ran privacy's 192 mutants, and six other files mentioning it
+    /// did the same. What does select a shard is a declaration - a type whose name contains the entry -
+    /// because that is the class `dotnet test --filter FullyQualifiedName~X` would run.
+    /// </remarks>
+    [Fact]
+    public void A_test_file_that_only_names_a_class_in_a_comment_does_not_select_its_shard()
+    {
+        // Comments only: the declarations in this file are MutationGateTests and its own helpers.
+        var (comment, _, error) = RunWithInput(
+            "tests/AIEnabledRma.Tests/MutationGateTests.cs\n", "bash", "scripts/mutation-touched.sh", "privacy");
+
+        Assert.Equal(1, comment);
+        Assert.Contains("no changed file matches", error, StringComparison.Ordinal);
+
+        // And the file that declares the class still selects the shard it is a filter entry of.
+        var (declares, output, _) = RunWithInput(
+            "tests/AIEnabledRma.Tests/PiiRedactorTests.cs\n", "bash", "scripts/mutation-touched.sh", "privacy");
+
+        Assert.Equal(0, declares);
+        Assert.Contains("PiiRedactorTests.cs is a test class its filter runs", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A type declared with the entry in its name, which is what a `FullyQualifiedName~` filter runs.
+    /// </summary>
+    private static bool Declares(string path, string entry) =>
+        Regex.IsMatch(
+            File.ReadAllText(path),
+            $@"\b(class|record|struct|interface)\s+[A-Za-z0-9_]*{Regex.Escape(entry)}",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
     /// The selector answers a third thing: 2, when the shard has no config, when the config names no
     /// `mutate` globs, or when no shard was named. Read as a two-way answer, that is a shard skipped
     /// with a green tick and a step claiming the change matches nothing - a claim the run never
@@ -1648,7 +1688,7 @@ public sealed class MutationGateTests
             {
                 var file = testFiles.FirstOrDefault(candidate =>
                     Path.GetFileNameWithoutExtension(candidate).Contains(entry, StringComparison.OrdinalIgnoreCase)
-                    || File.ReadAllText(candidate).Contains(entry, StringComparison.OrdinalIgnoreCase));
+                    || Declares(candidate, entry));
 
                 Assert.True(
                     file is not null,
@@ -1665,8 +1705,7 @@ public sealed class MutationGateTests
 
         // And the other direction: a test file no filter names in either way is no shard's business. A
         // selector that ran every shard on every test change would be the nightly in review's time, not
-        // a gate. `ArticleSanitizerTests` mentions none of the tokens; this class does - it names the
-        // projects in its own assertions - so it is selected by privacy and is not the sample.
+        // a gate.
         var unrelated = "tests/AIEnabledRma.Tests/ArticleSanitizerTests.cs";
 
         foreach (var config in configs)

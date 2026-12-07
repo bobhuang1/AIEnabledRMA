@@ -702,8 +702,10 @@ A pull request runs the shards its change can reach. Every pull request starts t
 job asks its own question: does the diff against the base commit match a glob in
 `mutation/stryker-<shard>.json`, or live in a test file that config's `test-case-filter` runs?
 `scripts/mutation-touched.sh` answers it per shard by reading that file — the globs, and each filter
-entry as the test class it names, matched against a test file's name and its text, because one file can
-hold several classes — so the matrix stays the only list of shards: there is no `paths:` filter on the
+entry as the test class it names, matched against a test file's name and the types it declares — not
+against any mention of the name, so a comment about `PiiRedactor` in the mutation gate's own tests no
+longer schedules privacy's shard — because one file can hold several classes. So the matrix stays the
+only list of shards: there is no `paths:` filter on the
 trigger and no second copy of the mapping to keep in step. The tests are
 half of the mapping because deleting one, or weakening it until it stops asserting, is how a survivor
 is created without touching a file the shard mutates; a selector that read only the globs would run
