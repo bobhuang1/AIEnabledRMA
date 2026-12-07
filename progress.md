@@ -4126,3 +4126,51 @@ the loss the driver's "keep going" exists to prevent, arriving through the row i
 - **Gate:** probe re-run with the fix - 3 rows `TIMEOUT`, exit 1, `git status` clean for the mutated file;
   default run - 3 rows killed, control 6 passed, exit 0; `MutationTrialTests` 16 passed; `dotnet build
   -warnaserror` 0 errors. Nothing pushed.
+
+## 2026-12-07 — The build in front of the rows is bounded, and a killed row puts its assemblies back
+
+The bound above covered the rows and left one docker run in front of them: the one-time `dotnet build` of
+the test project that every row's host starts from. A restore or a compiler that never answers there takes
+the whole job before any row's bound can fire, so the bound was protecting the half of the run that could
+not be the problem - and it measured 30 to 48 s here, which is 60% of a row before a row exists. The
+restore had the same shape of gap on the other side: it put the source file back, while the row also writes
+build output - the mutated project's own assembly, and the copy of it the row leaves in the test host's bin,
+which is the file a `--no-build` run loads - and a container killed mid-build or mid-copy can leave either
+one half-written. The next row then runs a test against bytes no test built, and a green verdict from that
+is not evidence of anything.
+- **The build carries the same bound.** `dotnet build $TESTS_PROJECT` runs as
+  `timeout "$TRIAL_TIMEOUT" docker run … --name "rma-trial-build-$$"`, and 124 is read the way a row reads it:
+  `the test project did not build within …s`, not a build error. The container is named and removed for the
+  reason measured last cycle - the bound kills the client, not what the client started - and the EXIT trap
+  removes it beside the row's.
+- **A timed-out build removes its output instead of restoring it.** There is no pristine assembly to put
+  back to at that point, and an incremental build reads a truncated one as up to date, so the test
+  project's `bin` and `obj` are removed and the next run builds them again. It is the one place where
+  "put it back" cannot mean "the bytes the run started with", and the message says which happened.
+- **A timed-out row puts both assemblies back.** Once the build has produced the test host, both files a
+  verdict passes through are copied beside the source file, and `restore` writes all three back. `settle`
+  now requires all three to match the bytes the run started with before it believes the tree is back, so a
+  container still writing after the kill is caught inside the same ten tries; the EXIT trap restores all
+  three and removes both temporary files.
+- **Pinned red first.** `MutationTrialTests` gained
+  `A_timed_out_row_puts_back_the_build_output_it_may_have_half_written` (both snapshots, both restores, both
+  `cmp`s, the timed-out build's `bin`/`obj` removal and its message), the hang test's count of bounded
+  docker runs went from two to three with the build's `--name`, and the trap assertion moved to the new
+  trap. Against the script as it stood: 3 failed, 14 passed.
+- **Measured, build bound.** `TRIAL_TIMEOUT=15 scripts/mutation-trial.sh mutation/trials/scope-vocabulary.txt`
+  - the build alone takes about 30 s here, so that run is the build's path: `the test project did not build
+  within 15s; its output was removed rather than left half-written`, exit 1, and the test host's
+  `AIEnabledRma.Domain.dll` was afterwards absent (`cksum` reported no such file), which is the removal the
+  message claims.
+- **Measured, row bound and the restore.** A one-row list whose row replaces the derivation's null guard with
+  `for (;;) { }` hangs the test that calls it. At `TRIAL_TIMEOUT=90` the build passed and row 1 reported
+  `TIMEOUT`, with no `could not be put back` failure - so `settle` found all three files at the run's own
+  bytes - then the control passed 6 in 524 ms and the run exited 1. Afterwards both assemblies read
+  `2050418392 326144`, the checksums they had before the run, with the source file clean; the same mutation
+  built on its own checksums to `1683945868 326144`, so the file left in the test host's bin is not the one
+  the killed row had put there.
+- **Measured, the ordinary path.** `scope-vocabulary.txt` under the default bound: 3 rows killed, control 6
+  passed, exit 0, source clean - the per-row restore now also rewrites the assemblies, and the rows still
+  rebuild the mutant and still fail on it.
+- **Gate:** `MutationTrialTests` 17 passed (3 of them red before the script changed) and `PlanDocumentTests`
+  passed; `dotnet build -warnaserror` 0 errors; `bash -n scripts/mutation-trial.sh` clean. Nothing pushed.

@@ -19,9 +19,15 @@
 #   --control <name> the test class run once on the unmutated file at the end
 #   --log <path>     where the per-mutant log goes      (default: a temporary file)
 #
-# TRIAL_TIMEOUT=<seconds> bounds each docker run, the mutant's and the control's (default 600). A row
-# whose test host never answers is reported TIMEOUT and fails the run, rather than holding the job 
-# until its ceiling with every later list unrun.
+# TRIAL_TIMEOUT=<seconds> bounds each docker run - the one-time build, each mutant's, and the control's
+# (default 600). A row whose test host never answers is reported TIMEOUT and fails the run, rather than
+# holding the job until its ceiling with every later list unrun.
+#
+# A row writes build output as well as the source: the mutated project's assembly, and the copy of it the
+# row puts in the test host's bin. A container killed by the bound can leave either half-written, and the
+# next row's `--no-build` host would load it and report a verdict about bytes no test built, so both are
+# put back with the source file. A build that times out has no pristine copy to restore and removes its
+# output instead.
 #
 # A list can name the three things it needs, so the command that runs it is not a second copy of them
 # that goes stale beside it:
@@ -59,7 +65,9 @@ TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
 # A row builds, applies, rebuilds and runs one filtered test, which takes about half a minute here;
 # ten minutes is twenty times the slowest row measured, so the bound only fires on a test host that
 # never answers. Without it a hanging row holds the job until its ceiling and every list after it never
-# runs, which is the loss the driver's "keep going" exists to prevent, arriving through the row.
+# runs, which is the loss the driver's "keep going" exists to prevent, arriving through the row. The
+# one-time build in front of the rows is under the same bound, because it is the one step that runs
+# before any row can time out.
 TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}
 
 FILE=""
@@ -184,23 +192,55 @@ winpath() {
 : > "$LOG"
 printf 'file %s\nproject %s\ncontrol %s\nlist %s\n\n' "$FILE" "$PROJECT" "$CONTROL" "$LIST" >> "$LOG"
 
+# The one build every row's test host starts from, bounded like a row: a restore or a compiler that never
+# answers is the whole job too, and a bound the rows alone carry never gets to fire in front of them. It is
+# named for the same reason a row's container is - `timeout` kills the client, not what the client started.
+BUILD_CONTAINER="rma-trial-build-$$"
+
 printf '== building %s once, so a mutated assembly has a test host to run in\n' "$TESTS_PROJECT"
 
-MSYS_NO_PATHCONV=1 docker run --rm -i \
+build_status=0
+MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$BUILD_CONTAINER" \
     -v "$(winpath "$PWD"):/build" \
     -v "$NUGET_VOLUME:/root/.nuget/packages" \
     -w /build -e DOTNET_gcServer=0 \
     "$SDK_IMAGE" bash -lc "dotnet build $TESTS_PROJECT -warnaserror -m:1 -v q" \
-    || fail "trial" "the test project does not build"
+    || build_status=$?
+
+if [ "$build_status" = 124 ]; then
+    docker rm -f "$BUILD_CONTAINER" >/dev/null 2>&1 || true
+
+    # No pristine output to put back to yet, and an incremental build reads a truncated assembly as up to
+    # date, so the output is removed and the next run builds it again.
+    rm -rf "$(dirname "$TESTS_PROJECT")/bin" "$(dirname "$TESTS_PROJECT")/obj"
+    fail "trial" "the test project did not build within ${TRIAL_TIMEOUT}s; its output was removed rather than left half-written"
+fi
+
+[ "$build_status" = 0 ] || fail "trial" "the test project does not build"
 
 TEST_ASSEMBLY=$(ls -d "$(dirname "$TESTS_PROJECT")"/bin/Debug/*/AIEnabledRma.Tests.dll 2>/dev/null | head -1 || true)
 [ -n "$TEST_ASSEMBLY" ] || fail "trial" "no built test assembly under $(dirname "$TESTS_PROJECT")/bin/Debug"
 TESTS_BIN=$(dirname "$TEST_ASSEMBLY")
 
+# The two build outputs a row writes: the mutated project's own assembly, which its build replaces, and the
+# copy of it the row puts in the test host's bin, which is the file a `--no-build` run loads. Both are kept
+# beside the source file, because a container killed by the bound can leave either half-written.
+ASSEMBLY=$(basename "$PROJECT" .csproj).dll
+PROJECT_ASSEMBLY=$(ls "$(dirname "$PROJECT")"/bin/Debug/*/"$ASSEMBLY" 2>/dev/null | head -1 || true)
+[ -n "$PROJECT_ASSEMBLY" ] || fail "trial" "no $ASSEMBLY under $(dirname "$PROJECT")/bin/Debug to put back after a row"
+
 PRISTINE=$(mktemp)
 cp "$FILE" "$PRISTINE"
+
+BUILD_PRISTINE=$(mktemp -d)
+cp "$PROJECT_ASSEMBLY" "$BUILD_PRISTINE/project.dll"
+cp "$TESTS_BIN/$ASSEMBLY" "$BUILD_PRISTINE/tests.dll" \
+    || fail "trial" "no $ASSEMBLY in $TESTS_BIN to put back after a row"
+
 restore() {
     cp "$PRISTINE" "$FILE"
+    cp "$BUILD_PRISTINE/project.dll" "$PROJECT_ASSEMBLY"
+    cp "$BUILD_PRISTINE/tests.dll" "$TESTS_BIN/$ASSEMBLY"
 }
 
 # Named, because `timeout` kills the client and not the container the client started: the daemon keeps
@@ -214,7 +254,9 @@ settle() {
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
     for _ in $(seq 1 10); do
-        if cmp -s "$PRISTINE" "$FILE"; then
+        if cmp -s "$PRISTINE" "$FILE" \
+            && cmp -s "$BUILD_PRISTINE/project.dll" "$PROJECT_ASSEMBLY" \
+            && cmp -s "$BUILD_PRISTINE/tests.dll" "$TESTS_BIN/$ASSEMBLY"; then
             return 0
         fi
 
@@ -225,7 +267,7 @@ settle() {
     return 1
 }
 
-trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; restore; rm -f "$PRISTINE"' EXIT
+trap 'docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true; restore; rm -rf "$PRISTINE" "$BUILD_PRISTINE"' EXIT
 
 # One container per mutant: apply, rebuild the mutated project only, put that assembly where the test
 # host reads it, and run the one test. The verdict is the single RESULT= line.
@@ -324,7 +366,7 @@ while IFS='@' read -r line old new test; do
     elif [ "${PIPESTATUS[0]}" = 124 ]; then
         verdict=TIMEOUT
         result="no verdict: killed after ${TRIAL_TIMEOUT}s"
-        settle || fail "trial" "the row timed out and $FILE could not be put back afterwards"
+        settle || fail "trial" "the row timed out and the tree could not be put back afterwards"
     else
         verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
     fi
@@ -344,7 +386,7 @@ done < "$LIST"
 
 # Not a plain restore: the row that timed out is the one whose container can still be writing, so the
 # file is checked against the bytes the run started with before the control run reads it.
-settle || fail "trial" "$FILE could not be put back after the last row"
+settle || fail "trial" "the tree could not be put back after the last row"
 
 printf '\n== control: %s on the unmutated %s\n' "$CONTROL" "$FILE"
 
@@ -352,7 +394,7 @@ if control_out=$(run_control 2>&1 | tr -d '\r'); then
     :
 elif [ "${PIPESTATUS[0]}" = 124 ]; then
     control_out="RESULT=TIMEOUT after ${TRIAL_TIMEOUT}s"
-    settle || fail "trial" "the control run timed out and $FILE could not be put back afterwards"
+    settle || fail "trial" "the control run timed out and the tree could not be put back afterwards"
 fi
 
 printf '%s\n' "$control_out" >> "$LOG"

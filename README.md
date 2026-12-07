@@ -731,8 +731,13 @@ once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs
 at a time, each against the file, project and control its own header names. A row that survives — or a
 control class that stops passing — fails the run, and each row is bounded: ten minutes, `TRIAL_TIMEOUT`, so
 a test host that never answers reports `TIMEOUT` and fails its row instead of holding the job until its
-ceiling. The list of lists is the directory, so a new list is run by being committed. It is also the only
-check that can kill what a shard could not: a shard over the vocabulary file reported all 59 of its literal
+ceiling. The one-time build in front of the rows is under the same bound — it is the one step that runs
+before any row's bound can fire — and a timed-out row puts back the assemblies it was writing, the mutated
+project's and the copy in the test host's bin, as well as the source file, so the next row's `--no-build`
+host cannot load a half-written one; a build that times out removes its output instead, because a truncated
+assembly reads as up to date to the next incremental build. The list of lists is the directory, so a new
+list is run by being committed. It is also the only check that can kill what a shard could not: a shard over
+the vocabulary file reported all 59 of its literal
 mutants surviving, and three of them — `not`, `please` and the null guard — die at once against a trial that
 rebuilds the file, so on that shard they were never activated; the other 57 are words the tokeniser drops
 before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —

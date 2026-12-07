@@ -1027,7 +1027,10 @@ closed since that paragraph. Nothing ran the committed trial lists once they wer
 demand, through `scripts/mutation-trials.sh`, which globs the directory and reads each list's own three header
 lines for its file, project and control. Every row is rebuilt and must fail the test it names, every control
 class must stay green, and the resolution half (`--check`, about a second) runs first so a moved line fails
-before a build. And the budget's equivalent survivors were arguments in README and plan prose, not records:
+before a build. The build in front of the rows carries the same bound, because it is the one step that runs
+before any row can time out, and a row that times out puts back the assemblies it was writing as well as the
+source file, so the next row's `--no-build` host cannot load a half-written one. And the budget's
+equivalent survivors were arguments in README and plan prose, not records:
 `mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
 must be the same set, each reason has to be a sentence, and the three that had only prose are
 `ModelNameRecognizer.cs:104`'s `end < start`, the explicit `RollbackAsync` under `await using`, and the `out`
