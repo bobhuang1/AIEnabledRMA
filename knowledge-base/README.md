@@ -49,7 +49,9 @@ sha256sum power/kb-0001-charge-indicator.md
 ```
 
 Add that line in the same commit as the article, and replace it whenever the text changes after a
-re-review. `.gitattributes` pins these files to LF, so the bytes — and therefore the hashes — are
+re-review. `scripts/corpus-review.sh` prints what no longer matches — changed, new, missing and stale lines —
+and exits non-zero; after the re-read, `scripts/corpus-review.sh --write` rewrites the manifest in the
+format above. It records what is on disk now; it does not replace reading the articles. `.gitattributes` pins these files to LF, so the bytes — and therefore the hashes — are
 identical on a Windows checkout and on the Linux host that serves them.
 
 ## Scoping

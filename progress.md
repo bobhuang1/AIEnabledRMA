@@ -4645,3 +4645,17 @@ the tree the project finishes on is checked once, whole:
   `images` ends with `down -v` on the production pack; `auth` needs port 8080 held by the production
   Keycloak. Rows 2–5 need owner inputs, row 6 is optional, and row 7 needs a push and the repository setting.
 - **Gate:** 928/928, compose exit 0. Nothing pushed.
+## 2026-12-08 — A review sheet for the corpus manifest
+
+Row 2's mechanical half is a command now. `scripts/corpus-review.sh` walks the articles the loader serves,
+hashes each one and compares it with `REVIEWED.sha256`: `OK`, `CHANGED` (bytes moved after review), `NEW` (no
+line), `MISSING` (line with no file), `STALE` (line for a file that is not an article) and `MALFORMED` (a line
+the loader would refuse); it exits 1 on any of them. After the re-read, `--write` rewrites the manifest in the
+loader's format — 64 hex, two spaces, sorted path — and prints what it added, rewrote and removed. It records
+what is on disk now; it does not replace reading the articles.
+- **On the committed corpus:** `19 article(s): 19 ok, 0 changed, 0 new, 0 missing, 0 stale, 0 malformed`,
+  exit 0.
+- **Tests:** `CorpusReviewTests` **2 passed** — drift is marked for a changed, a new and a missing article,
+  `README.md` stays out of the manifest, `--write` regenerates a manifest the next report accepts, and a
+  malformed line is reported rather than silently dropped.
+- **Gate:** 2 passed; report exit 0 on the tree. Not pushed.
