@@ -1055,12 +1055,16 @@ truncated assembly as up to date and copies it into the test host; a timed-out r
 project's assembly and the copy in the test host's bin as well as the source file, verified with `cmp`
 rather than asserted with a `cp`; a run stopped by a signal - a cancelled job, a `timeout`, a Ctrl-C - exits
 through the same cleanup, so it leaves neither a mutated file nor a running container; and each list is
-stopped at its own ceiling of 240 seconds a row plus five minutes - twice the slowest row measured (224 s)
-and twice name-pass's 124 s a row - so one hanging list costs that list instead of the night. The ceilings
+stopped at its own ceiling of three times what its committed log measured plus ten minutes, or 240 seconds a
+row plus five for a list that has never run - so one hanging list costs that list instead of the night, and a
+slower runner stretches each list's own history instead of tripping a hand-set rate. Each ceiling is also
+bounded by what the job has left after reserving every later list's measured time, five minutes and a
+ten-minute deferral for the row still in flight, so the night fits its 290-minute allowance. The ceilings
 are allowances rather than a budget the job is fitted to: the full pass measured on 2026-12-07 took 5,322 s
 across the ten lists, 89 minutes end to end, and a test reads each list's own total from the log committed
-beside it, requires it under that list's ceiling, and requires the pass under the job's 300 minutes, so a
-slower run or a new list fails a sentence instead of a review. Each run also prints what its build and rows
+beside it, requires it under that list's ceiling, and walks the lists in the driver's order to require the
+ceilings and their deferrals under the job's 290 minutes, so a slower run or a new list fails a sentence
+instead of a review. Each run also prints what its build and rows
 cost, which is what made that pass readable at all. The first shape of the ceiling is on the record too: at
 ninety seconds a row, fitted so the ten caps added up to 288 minutes, name-pass's two 220 s rows took it to
 867 s of a 930 s cap, a healthy list within one row of being reported as hanging, and a three-row list's

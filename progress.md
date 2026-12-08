@@ -4498,3 +4498,18 @@ list that has never run falls back to the row-count default.
 - **Gate:** 83 passed, 0 failed under the final tree; `bash -n` clean; `--check` 10 lists / 159 rows. The
   first attempt's test host stalled after the build with no child process and was killed without a result;
   the rerun with hang diagnostics finished in 2 m 26 s and passed. Nothing pushed.
+## 2026-12-08 — The plan's harness summary reads the ceiling the tree applies
+
+§9's "bounded at 2026-12-07" paragraph still called the list ceiling "240 seconds a row plus five minutes",
+which the tree stopped applying when the ceiling began reading each list's committed log. A reader pricing
+the night from that paragraph would have read a rate no test applies, in a document whose figures the gate
+tests.
+- **The paragraph now states the measured rule**: three times the log's total plus ten minutes, 240 s a row
+  plus five only for a list that has never run, each ceiling bounded by the job share, and the ten-minute
+  deferral for the row still in flight. It also says the test walks the lists in the driver's order under the
+  290-minute allowance instead of only summing the pass under 300.
+- **Nothing else in §9 is engineering.** Rows 2–5 need the owner's corpus re-read, provider key, Dataverse
+  tenant and Stripe account; row 6 is optional and owner-run; row 7 is the pull-request gate, tested on this
+  machine and waiting on a push the owner has not authorised.
+- **Gate:** `MutationGateTests` and `PlanDocumentTests` **60 passed, 0 failed**; documentation only, no code
+  changed. Nothing pushed.
