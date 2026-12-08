@@ -37,7 +37,8 @@
 # assemblies are settled back to the bytes the run started with. Stopped before the build has finished, there
 # is nothing to settle back to and the Debug output it had begun writing is removed instead. Bash runs an
 # EXIT trap on a signal only when it has a handler for that signal, so INT, TERM and HUP are trapped into an
-# exit rather than left to kill the shell.
+# exit rather than left to kill the shell. A cleanup that cannot put the tree back prints FAIL and exits
+# non-zero, because a green run over a mutated assembly is the outcome that trap exists to prevent.
 #
 # A list can name the three things it needs, so the command that runs it is not a second copy of them
 # that goes stale beside it:
@@ -235,18 +236,25 @@ drop_debug_output() {
 }
 
 cleanup() {
+    # The status that triggered this exit is the one the run reports, unless the restore below fails: a trap
+    # that prints FAIL and leaves the status at 0 reports a green run over a mutated assembly.
+    local status=$?
+
     docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true
 
     if [ -n "$SNAPSHOTS" ]; then
         # The verified restore, not one `cp`: the container can still be writing when the signal arrives.
         if ! settle; then
             printf 'FAIL  trial\n        killed before the tree could be put back: %s or its assemblies may still hold a mutant\n' "$FILE" >&2
+            status=1
         fi
 
         rm -rf "$PRISTINE" "$BUILD_PRISTINE"
     elif [ -n "$STOPPED" ]; then
         drop_debug_output
     fi
+
+    exit "$status"
 }
 
 trap cleanup EXIT

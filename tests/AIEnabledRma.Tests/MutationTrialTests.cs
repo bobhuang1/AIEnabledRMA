@@ -128,6 +128,33 @@ public sealed class MutationTrialTests
     }
 
     /// <summary>
+    /// The EXIT trap is the last chance to put the tree back, and a trap that prints FAIL does not by
+    /// itself change the status the run ends with. A list whose rows all passed could then report green
+    /// over a mutated assembly, with the sentence beside it the only sign.
+    /// </summary>
+    [Fact]
+    public void A_cleanup_that_cannot_put_the_tree_back_fails_the_run()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        // The status that triggered the exit is kept, turned into 1 when the settle fails, and used as
+        // the run's own status instead of leaving the caller's last command to say the run passed.
+        Assert.Contains("local status=$?", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "may still hold a mutant\\n' \"$FILE\" >&2\n            status=1",
+            script,
+            StringComparison.Ordinal);
+
+        var failure = script.IndexOf("may still hold a mutant", StringComparison.Ordinal);
+        var exit = script.IndexOf("exit \"$status\"", StringComparison.Ordinal);
+        Assert.True(failure > 0, "the cleanup no longer says the tree may still hold a mutant");
+        Assert.True(
+            exit > failure,
+            "the cleanup's failure has to be the status the run exits with, after the message and the temporary files");
+    }
+
+    /// <summary>
     /// A row whose mutant hangs its test host has to fail that row in bounded time. Unbounded, one
     /// hanging row holds the job until the 300-minute ceiling and every list after it never runs - the
     /// loss the driver's "keep going" exists to prevent, arriving through the row instead of the list.

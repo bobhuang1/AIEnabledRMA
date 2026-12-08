@@ -4414,3 +4414,19 @@ than either verdict.
   **UNCHANGED**, 0 survived, exit 1, control green — the comparison fires and the list fails.
 - **Gate:** `MutationTrialTests` and `MutationGateTests` **80 passed, 0 failed, 0 skipped**; `bash -n
   scripts/mutation-trial.sh` clean; `PlanDocumentTests` green after the document sentences. Nothing pushed.
+## 2026-12-08 — A cleanup that cannot put the tree back fails the run
+
+The EXIT trap restores the source and both assemblies and prints FAIL when `settle` cannot match the bytes the
+run started with. It printed that and returned, so the status stayed whatever the run's last command said — 0
+after a list whose rows all passed — and a nightly could report green over a mutated assembly with the FAIL
+line the only sign.
+- **The trap now owns the status.** `cleanup` keeps the status that triggered the exit, sets it to 1 when
+  `settle` fails, and exits with it: a normal end still reports 0, a signal still reports 130 or 143, and a
+  failed restore reports 1. The temporary files are still removed before the exit.
+- **Red first.** `A_cleanup_that_cannot_put_the_tree_back_fails_the_run` failed on its first assertion
+  (`local status=$?` absent) against the script before the change (1 failed, 0 passed).
+- **Measured.** A copy of the script whose cleanup call is `if ! false` (the settle forced to fail) ran
+  `scope-vocabulary.txt` to completion — 3 killed, control green — then printed the FAIL sentence and exited
+  **1**, where the same shape exited 0 before. The source was restored and no container was left behind.
+- **Gate:** `MutationTrialTests` and `MutationGateTests` passed (`TEST_EXIT=0`, 81 tests); `bash -n
+  scripts/mutation-trial.sh` clean. Nothing pushed.
