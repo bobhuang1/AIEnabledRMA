@@ -4531,3 +4531,14 @@ allowance.
   the committed logs.
 - **Gate:** 10 lists / 159 rows, 159 killed, 0 failed, 0 survivors, 0 unchanged; `git status` clean; no trial
   container running. Nothing pushed.
+## 2026-12-08 — The suite on the final tree passes all four gates
+
+§9 opens with the review that ran every gate, but the suite figure there — 886 passed, 0 skipped — is dated
+2026-12-06, before the trial harness's last nine commits. `scripts/verify-all.sh suite` on the final tree:
+**927 passed, 0 failed, 0 skipped** in 11.6 minutes, with the build, the EF model check, the dependency audit
+and the skip and no-tests guards green — "all requested gates passed", exit 0.
+- **It is a full run, not the subsets each cycle ran.** The harness changes are scripts, tests and prose, so
+  the product suite should be untouched; the run is what confirms that instead of assuming it.
+- **What the figure moves.** The 886 in the plan is a dated observation of 2026-12-06 and stays; the tree's
+  current total is 927, the difference being the tests the budgets, the trial lists and the harness added.
+- **Gate:** exit 0, 927 passed, 0 skipped, 0 failed, no vulnerable packages. Nothing pushed.
