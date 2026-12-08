@@ -4634,3 +4634,14 @@ work against the 290-minute share.
   said so on stderr); only a list with no time left to start is skipped. Both texts now say that.
 - **Gate:** a scratch-copy simulation, not a real night; the scaling is stated above and the committed script's
   logic is unchanged (comment only). `PlanDocumentTests` and `MutationTrialTests` 25 passed. Not pushed.
+## 2026-12-08 — Final gate on the finished tree
+
+The plan's closing status predated the stall guard, the bounded removes and the slow-night measurement, so
+the tree the project finishes on is checked once, whole:
+- `scripts/verify-all.sh suite`: **928 passed, 0 failed, 0 skipped** in 11.96 minutes — restore, build, EF
+  model check, the PostgreSQL suite and the dependency audit all green, "all requested gates passed".
+- `scripts/verify-compose.sh`: exit 0, "the production pack resolves, and every wait it declares can finish."
+- The gates that could not run are unchanged and outside the tree: `restore` needs host `age`/`age-keygen`;
+  `images` ends with `down -v` on the production pack; `auth` needs port 8080 held by the production
+  Keycloak. Rows 2–5 need owner inputs, row 6 is optional, and row 7 needs a push and the repository setting.
+- **Gate:** 928/928, compose exit 0. Nothing pushed.
