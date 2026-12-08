@@ -4376,3 +4376,18 @@ lists' own summaries adding to 5,322 s.
 - **Gate:** `MutationTrialTests` 20, `MutationGateTests` 59 and `PlanDocumentTests` 1 - 80 passed;
   `dotnet build -warnaserror` 0 errors; `bash -n` clean on both scripts; `mutation-trials.sh --check` resolves
   10 lists and 159 rows. Nothing pushed.
+## 2026-12-08 — A hard kill's recovery note names the assemblies it leaves behind
+
+`scripts/mutation-trial.sh` restores three files after every row and through an EXIT trap — the mutated source,
+the project's rebuilt assembly, and the copy the row puts in the test host's bin — and the note at the end of its
+header still described the first alone: "If the machine dies mid-run the file is left mutated: `git checkout --
+<file>` puts it back". A SIGKILL or a dead machine runs no trap, so `git checkout` returns the source and leaves
+both assemblies built from the mutant, and the test host's copy is the file a later `--no-build` run loads.
+- **The note now names the build output.** It says all three are restored, that the assemblies are untracked so
+  git cannot put them back, and that the mutated project's output and the test host's copy have to be removed
+  with the source before anything else is built.
+- **README repeats the restore, not the recovery, and already names both.** Its trial paragraph says a timed-out
+  row puts back the mutated project's assembly and the copy in the test host's bin as well as the source file,
+  which is the build-output sentence the header lacked; no README sentence claims `git checkout` recovers a run.
+- **Gate:** `bash -n scripts/mutation-trial.sh` clean; the change is five comment lines in the header, so no
+  behavior, test or build was touched. Nothing pushed.

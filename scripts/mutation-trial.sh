@@ -57,8 +57,11 @@
 #   1  a mutant survived, a row did not resolve, a build failed, the control run failed, or the run
 #      produced fewer results than rows — a log that looks complete is not a complete run
 #
-# The file is restored after every mutant and by an EXIT trap. If the machine dies mid-run the file is
-# left mutated: `git checkout -- <file>` puts it back before anything else is built.
+# The file and the two assemblies are restored after every mutant and by an EXIT trap. A trap cannot run if
+# the machine dies or the process is killed outright, and then all three still hold the mutant: `git checkout --
+# <file>` puts the source back, but the assemblies are untracked, so remove them too - the mutated project's
+# build output and the copy of it in the test host's bin - before anything else is built, or a later
+# `--no-build` run loads the mutant from the test host's bin.
 
 set -euo pipefail
 
