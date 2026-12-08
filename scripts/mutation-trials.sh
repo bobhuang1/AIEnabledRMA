@@ -25,14 +25,16 @@
 # list that forgot its header would otherwise spend an hour mutating a file it does not mention, and
 # the only sign of it would be rows that do not resolve.
 #
-# Each list is stopped at its own ceiling: 240 seconds for every row it has, plus five minutes for the build
-# and the control. Two hundred and forty is about twice the slowest row measured here (224 s, 2026-12-07) and
-# twice the per-row cost of the slowest list (867 s over name-pass's seven rows, 124 s a row). A bound on a
-# row is not a bound on the list: 159 rows at the ten minutes a hanging row may take is a day, and the job
-# would be killed with the lists after the bad one never run. The ceiling is also capped by what the job has
-# left - 290 minutes, ten inside the workflow's 300 for checkout and the upload - after reserving every later
-# list's measured time and five minutes for its build and control, so a list whose rows each hang cannot take
-# the night the later ones need. The ceilings are still allowances rather than a budget the job is fitted to:
+# Each list is stopped at its own ceiling: three times what it cost in the log committed beside it, plus ten
+# minutes - a slower runner stretches each list's own history with it, rather than tripping a hand-set
+# seconds-per-row. A list that has never run has no log, so its ceiling is the default: 240 seconds a row plus
+# five minutes, about twice the slowest row measured here (224 s, 2026-12-07). A bound on a row is not a
+# bound on the list: 159 rows at the ten minutes a hanging row may take is a day, and the job would be killed
+# with the lists after the bad one never run. The ceiling is also capped by what the job has left - 290
+# minutes, ten inside the workflow's 300 for checkout and the upload - after reserving every later list's
+# measured time, five minutes for its build and control and its own deferral, so a list whose rows each hang
+# cannot take the night the later ones need. The ceilings are still allowances rather than a budget the job
+# is fitted to:
 # the full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89 minutes end to end, what the
 # job's 300 minutes covers - and each list's own figure is in the log committed beside it, which is what the
 # ceilings are checked against. A stopped list fails like a survivor does, and the lists after it are still
@@ -152,11 +154,17 @@ for ((i = 0; i < ${#LISTS[@]}; i++)); do
         arguments+=(--log "$LOGS/$(basename "${list%.txt}").log")
     fi
 
-    # The list's own allowance, from its row count: 240 seconds a row, plus the build and the control.
-    # It is then bounded by what the job has left once every later list is reserved its measured time,
-    # five minutes for its build and control and its own deferral, so one list cannot spend the time the
-    # later ones need. A list with no time left is not started rather than run against a ceiling of zero.
-    allowance=$((count * 240 + 300))
+    # The list's own ceiling: three times what it cost in its committed log plus ten minutes, or the row-count
+    # default for one that has never run. It is then bounded by what the job has left once every later list is
+    # reserved its measured time, five minutes for its build and control and its own deferral, so one list
+    # cannot spend the time the later ones need. A list with no time left is not started rather than run
+    # against a ceiling of zero.
+    measured=$(measured_seconds "$list")
+    if [ "$measured" -gt 0 ]; then
+        allowance=$((measured * 3 + 600))
+    else
+        allowance=$((count * 240 + 300))
+    fi
 
     reserve=0
     for ((j = i + 1; j < ${#LISTS[@]}; j++)); do

@@ -739,8 +739,8 @@ assembly reads as up to date to the next incremental build. A row's verdict is c
 well: the assembly its test host loaded is compared with the unmutated copy, and an identical one is reported
 `UNCHANGED` rather than `SURVIVED`, so a build that skipped the mutated source cannot pass as an unpinned
 mutant. Each list is also stopped at its own ceiling —
-240 seconds for every row it has, plus five minutes for the build and the control, twice the slowest row
-measured — because a bound on a row is not a bound on the list: ten minutes a row for the longest list is
+three times what it cost in the log committed beside it, plus ten minutes, or 240 seconds a row plus five
+for a list that has never run — because a bound on a row is not a bound on the list: ten minutes a row for the longest list is
 eleven hours, and the job would be killed with the lists after that one never run. That ceiling is also
 capped by what the job has left after reserving every later list's measured time and a ten-minute deferral
 — a stop cannot land before the row in flight returns from its own bound — so one list cannot spend the

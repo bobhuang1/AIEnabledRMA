@@ -817,9 +817,17 @@ public sealed class MutationGateTests
     {
         var driver = RepositoryText("scripts", "mutation-trials.sh");
 
-        // Read from the one place the ceiling is applied, so this cannot agree with a copy of the numbers.
+        // Read from the one place each ceiling is applied, so this cannot agree with a copy of the numbers:
+        // three times a listed log's total plus ten minutes, or the row-count default for a list with none.
+        var measuredCeiling = Regex.Match(driver, @"measured \* (\d+) \+ (\d+)");
+        Assert.True(
+            measuredCeiling.Success,
+            "mutation-trials.sh no longer states a measured ceiling as measured * <factor> + <seconds>");
+        var measuredFactor = int.Parse(measuredCeiling.Groups[1].Value, CultureInfo.InvariantCulture);
+        var measuredFloor = int.Parse(measuredCeiling.Groups[2].Value, CultureInfo.InvariantCulture);
+
         var ceiling = Regex.Match(driver, @"count \* (\d+) \+ (\d+)");
-        Assert.True(ceiling.Success, "mutation-trials.sh no longer states a list ceiling as count * <per row> + <per list>");
+        Assert.True(ceiling.Success, "mutation-trials.sh no longer states a fallback ceiling as count * <per row> + <per list>");
         var perRow = int.Parse(ceiling.Groups[1].Value, CultureInfo.InvariantCulture);
         var perList = int.Parse(ceiling.Groups[2].Value, CultureInfo.InvariantCulture);
 
@@ -856,7 +864,9 @@ public sealed class MutationGateTests
                 $"{lists[i].Name}'s log carries no measured total: every run writes its summary into the log");
             measured[i] = int.Parse(total.Groups[1].Value, CultureInfo.InvariantCulture);
 
-            var limit = (lists[i].Rows * perRow) + perList;
+            var limit = measured[i] > 0
+                ? (measured[i] * measuredFactor) + measuredFloor
+                : (lists[i].Rows * perRow) + perList;
             Assert.True(
                 measured[i] < limit,
                 $"{lists[i].Name} took {measured[i]} s against its {limit} s ceiling: the ceiling is no longer an allowance over the pass it last ran");
@@ -880,7 +890,9 @@ public sealed class MutationGateTests
                 reserve += measured[j] + 300 + deferral;
             }
 
-            var allowance = (lists[i].Rows * perRow) + perList;
+            var allowance = measured[i] > 0
+                ? (measured[i] * measuredFactor) + measuredFloor
+                : (lists[i].Rows * perRow) + perList;
             var budget = Math.Min(allowance, available - deferral - reserve);
             Assert.True(
                 budget > 0,

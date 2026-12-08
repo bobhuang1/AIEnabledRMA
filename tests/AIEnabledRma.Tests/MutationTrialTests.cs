@@ -298,11 +298,12 @@ public sealed class MutationTrialTests
     /// more than a day, and the job would be killed with the lists after the bad one never run at all.
     /// </summary>
     /// <remarks>
-    /// The ceiling is 240 seconds a row - about twice the slowest row measured here (224 s), and twice the
-    /// per-row cost of the slowest list (867 s over name-pass's seven rows) - plus five minutes for the build
-    /// and the control. It is an allowance rather than a share of the job: the first shape, ninety seconds a
-    /// row, was fitted so the ten caps added up to 288 minutes, and the full pass took name-pass to 867 s of
-    /// its 930 s cap. A stopped list fails like a survivor does, and the driver goes on to the lists after it;
+    /// The ceiling is three times what the list cost in the log committed beside it, plus ten minutes: a
+    /// slower runner stretches each list's own history with it instead of tripping a hand-set seconds-per-row
+    /// the earlier shapes used. A list that has never run falls back to 240 seconds a row plus five minutes,
+    /// about twice the slowest row measured here (224 s, 2026-12-07). It is an allowance rather than a share
+    /// of the job: the driver caps it by what the night has left after the later lists are reserved. A stopped
+    /// list fails like a survivor does, and the driver goes on to the lists after it;
     /// `The_list_ceiling_leaves_the_later_lists_the_time_their_own_logs_measured` holds the job-wide cap that
     /// keeps one list from spending the night.
     /// </remarks>
@@ -312,8 +313,10 @@ public sealed class MutationTrialTests
         var driver = File.ReadAllText(
             Path.Combine(RepositoryRoot(), "scripts", "mutation-trials.sh"));
 
-        // Per list, from its own row count, with the same override a probe needs. The allowance is then
-        // capped by what the job has left once the lists after it are reserved theirs.
+        // Per list: three times its committed log's total plus ten minutes, or the row-count default for a
+        // list that has never run, with the same override a probe needs. It is then capped by what the job
+        // has left once the lists after it are reserved theirs.
+        Assert.Contains("allowance=$((measured * 3 + 600))", driver, StringComparison.Ordinal);
         Assert.Contains("allowance=$((count * 240 + 300))", driver, StringComparison.Ordinal);
         Assert.Contains("budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$allowance}", driver, StringComparison.Ordinal);
         Assert.Contains("timeout \"$budget\" bash ./scripts/mutation-trial.sh", driver, StringComparison.Ordinal);

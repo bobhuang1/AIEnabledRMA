@@ -4480,3 +4480,21 @@ ceilings alone.
   skipped; with the deferral 0 it got 4 s and was stopped (`DEFERRAL_EXIT=1`, `NODEFERRAL_EXIT=1`).
 - **Gate:** 83 passed, 0 failed under the final tree; the ceiling test red at deferral 0 and green at 660;
   `bash -n` clean; `--check` 10 lists / 159 rows. Nothing pushed.
+## 2026-12-08 — A list's ceiling is three times what it last cost
+
+The 240 seconds a row was a hand-set speed: twice the slowest row measured on one machine, and a slower
+runner would stop a healthy list near it. The logs were added for the next reading of the bounds, so the
+ceiling reads them too: a list with a committed log gets three times its total plus ten minutes, and only a
+list that has never run falls back to the row-count default.
+- **The measured ceiling is 3 x the log's total + 600 s.** The job share, the deferral and the override are
+  unchanged; a list that has never run keeps 240 s a row + 300 s, the only place that constant remains.
+- **The worst case still fits.** Walking the committed logs in driver order: name-pass's ceiling rises from
+  1,980 to 3,201 s (its pass is 867 s), operations' from 16,860 to 7,197 s while its job-share budget is
+  2,499 s in the pathological case where the two lists before it reach their ceilings (2,199 s pass) and
+  6,897 s in a healthy night; the ceilings plus ten deferrals land on the 290-minute allowance exactly
+  (leftover 0). The pass is still 5,322 s.
+- **Pinned.** `The_ceilings_clear...` parses both shapes and computes each list's allowance from its own log;
+  `A_list_that_hangs...` requires the measured expression, the fallback and the override.
+- **Gate:** 83 passed, 0 failed under the final tree; `bash -n` clean; `--check` 10 lists / 159 rows. The
+  first attempt's test host stalled after the build with no child process and was killed without a result;
+  the rerun with hang diagnostics finished in 2 m 26 s and passed. Nothing pushed.
