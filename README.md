@@ -741,8 +741,10 @@ well: the assembly its test host loaded is compared with the unmutated copy, and
 mutant. Each list is also stopped at its own ceiling —
 240 seconds for every row it has, plus five minutes for the build and the control, twice the slowest row
 measured — because a bound on a row is not a bound on the list: ten minutes a row for the longest list is
-eleven hours, and the job would be killed with the lists after that one never run. The ceilings are
-allowances rather than a budget: the full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89
+eleven hours, and the job would be killed with the lists after that one never run. That ceiling is also
+capped by what the job has left after reserving every later list's measured time, so one list cannot spend
+the night the later ones need. The ceilings are allowances rather than a budget: the full pass measured on
+2026-12-07 took 5,322 s across the ten lists, 89
 minutes end to end, which is what the job's 300 covers, and each list's own figure is in the log committed
 beside it. A stopped list fails like a survivor does and the lists after it still run. The list of lists is the directory, so a new
 list is run by being committed. It is also the only check that can kill what a shard could not: a shard over

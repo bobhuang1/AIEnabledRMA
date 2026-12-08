@@ -4430,3 +4430,29 @@ line the only sign.
   **1**, where the same shape exited 0 before. The source was restored and no container was left behind.
 - **Gate:** `MutationTrialTests` and `MutationGateTests` passed (`TEST_EXIT=0`, 81 tests); `bash -n
   scripts/mutation-trial.sh` clean. Nothing pushed.
+## 2026-12-08 — A list's ceiling also leaves the later lists the time their logs measured
+
+The per-list ceiling bounded each list but not the night. Its allowance for the 69-row operations list is 281
+of the job's 300 minutes, so a list whose rows each hang could be stopped with 19 minutes left — and the
+in-flight row defers the stop by up to ten more, as the 5-second probe measured at 1:12–3:36 a list. Later
+lists were still attempted but had no time to finish, which is the starvation the keep-going loop exists to
+prevent.
+- **The job is now a budget for the ceilings.** The driver keeps 290 minutes of the workflow's 300 — ten for
+  checkout and the upload — and before a list runs it reserves every later list's measured total from its
+  committed log plus five minutes for its build and control. The list gets the smaller of its allowance and
+  what is left. A list with no time left is not started, says so, and is not counted among the lists the
+  run worked through; the lists after it still run.
+- **Measured with a stub trial and two one-row lists.** With `MUTATION_TRIALS_JOB_TIMEOUT=310` and the later
+  list's log measuring 5 s, the first list's 540 s allowance was capped to 5 s, its sleep was stopped, and
+  the later list still passed (`CAPPED_EXIT=1`). With the job at 300 s, less than the 305 s reserved for the
+  later list, the first printed `has no time left in the job and was not started` and the later list still
+  passed (`NOTIME_EXIT=1`).
+- **The real lists still resolve.** `scripts/mutation-trials.sh --check` reports 10 lists and 159 rows, exit
+  0, and the allowance expression the ceiling test parses is unchanged, so the committed pass's figures are
+  still checked against the same per-list numbers.
+- **Pinned.** `The_list_ceiling_leaves_the_later_lists_the_time_their_own_logs_measured` reads the 290/300
+  relation from the workflow and requires the measured-time reserve, the remaining-time subtraction, the
+  `$remaining` cap and the no-time sentence; `A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run`
+  now asserts the allowance and the override separately.
+- **Gate:** `MutationTrialTests` and `MutationGateTests` **82 passed, 0 failed, 0 skipped**; `bash -n
+  scripts/mutation-trials.sh` clean; `--check` 10 lists / 159 rows. Nothing pushed.

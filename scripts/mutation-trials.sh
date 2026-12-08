@@ -29,12 +29,15 @@
 # and the control. Two hundred and forty is about twice the slowest row measured here (224 s, 2026-12-07) and
 # twice the per-row cost of the slowest list (867 s over name-pass's seven rows, 124 s a row). A bound on a
 # row is not a bound on the list: 159 rows at the ten minutes a hanging row may take is a day, and the job
-# would be killed with the lists after the bad one never run. The ceilings are allowances rather than a
-# budget the job is fitted to: the full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89
-# minutes end to end, what the job's 300 minutes covers - and each list's own figure is in the log committed
-# beside it, which is what the ceilings are checked against. A stopped list fails like a survivor does, and
-# the lists after it are still attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides the ceiling, which is how
-# the bound is proved with seconds rather than an hour.
+# would be killed with the lists after the bad one never run. The ceiling is also capped by what the job has
+# left - 290 minutes, ten inside the workflow's 300 for checkout and the upload - after reserving every later
+# list's measured time and five minutes for its build and control, so a list whose rows each hang cannot take
+# the night the later ones need. The ceilings are still allowances rather than a budget the job is fitted to:
+# the full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89 minutes end to end, what the
+# job's 300 minutes covers - and each list's own figure is in the log committed beside it, which is what the
+# ceilings are checked against. A stopped list fails like a survivor does, and the lists after it are still
+# attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides both ceilings, which is how a bound is proved with
+# seconds rather than an hour.
 #
 # MUTATION_TRIALS_LOGS=<directory> keeps one log per list there, and the job uploads it. The logs
 # committed beside the lists are the evidence of the pass that produced their verdicts, so this script
@@ -87,11 +90,28 @@ if [ "$MODE" != check ]; then
     }
 fi
 
+# The job's allowance, ten minutes inside the workflow's 300-minute timeout for checkout and the log
+# upload. A list's ceiling is its own allowance or what the job has left after reserving every later
+# list's measured time and a build-and-control margin for it, whichever is smaller: the allowance bounds
+# one list, and this bounds the night, so a list whose rows each hang cannot take the time the later ones
+# need. MUTATION_TRIALS_LIST_TIMEOUT overrides both, which is how a bound is proved with seconds.
+JOB_TIMEOUT=${MUTATION_TRIALS_JOB_TIMEOUT:-$((290 * 60))}
+RUN_START=$SECONDS
+
+# What a list cost the last time it ran, from the summary every run writes into its log; a list with no
+# log is reserved the five minutes its build and control cost and nothing more.
+measured_seconds() {
+    local log="${1%.txt}.log" seconds
+    seconds=$(sed -n 's/.*without a verdict in \([0-9][0-9]*\)s.*/\1/p' "$log" 2>/dev/null | tail -n 1)
+    printf '%s' "${seconds:-0}"
+}
+
 failed=0
 lists=0
 rows=0
 
-for list in "${LISTS[@]}"; do
+for ((i = 0; i < ${#LISTS[@]}; i++)); do
+    list=${LISTS[$i]}
     # Resolved before the run rather than left to the runner's defaults: a list that names no control
     # would pass every row and then run the policy evaluator's test class, which is a green tick about
     # the wrong file.
@@ -104,12 +124,12 @@ for list in "${LISTS[@]}"; do
     done
 
     count=$(grep -cvE '^(#|$)' "$list" || true)
-    lists=$((lists + 1))
-    rows=$((rows + count))
 
     printf '\n-- %s (%s row(s))\n' "$list" "$count"
 
     if [ "$MODE" = check ]; then
+        lists=$((lists + 1))
+        rows=$((rows + count))
         if bash ./scripts/mutation-trial.sh --check "$list"; then
             printf 'PASS  %s resolved against the file it names\n' "$list"
         else
@@ -125,10 +145,35 @@ for list in "${LISTS[@]}"; do
         arguments+=(--log "$LOGS/$(basename "${list%.txt}").log")
     fi
 
-    # The list's own ceiling, from its row count: 240 seconds a row, plus the build and the control. The header
-    # works the allowance out from the pass in the committed logs. Bounding the rows one at a time is not
-    # bounding their sum, and the sum is what takes the job.
-    budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 240 + 300))}
+    # The list's own allowance, from its row count: 240 seconds a row, plus the build and the control.
+    # It is then bounded by what the job has left once every later list is reserved its measured time and
+    # five minutes for its build and control, so one list cannot spend the time the later ones need. A
+    # list with no time left is not started rather than run against a ceiling of zero.
+    allowance=$((count * 240 + 300))
+
+    reserve=0
+    for ((j = i + 1; j < ${#LISTS[@]}; j++)); do
+        reserve=$((reserve + $(measured_seconds "${LISTS[$j]}") + 300))
+    done
+
+    remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - reserve))
+
+    if [ -z "${MUTATION_TRIALS_LIST_TIMEOUT:-}" ] && [ "$remaining" -le 0 ]; then
+        printf 'FAIL  %s has no time left in the job and was not started; the lists after it still run\n' "$list" >&2
+        failed=$((failed + 1))
+        continue
+    fi
+
+    # Counted only once the list starts, so a list the job had no time for is named in the failure and
+    # not also reported as one the run worked through.
+    lists=$((lists + 1))
+    rows=$((rows + count))
+
+    budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$allowance}
+
+    if [ -z "${MUTATION_TRIALS_LIST_TIMEOUT:-}" ] && [ "$remaining" -lt "$budget" ]; then
+        budget=$remaining
+    fi
 
     # 124 is the list stopping, not the list failing a row: the trial that is killed settles its own tree on
     # the way out, so the next list starts from a tree this one put back.

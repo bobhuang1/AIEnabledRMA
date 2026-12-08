@@ -302,7 +302,9 @@ public sealed class MutationTrialTests
     /// per-row cost of the slowest list (867 s over name-pass's seven rows) - plus five minutes for the build
     /// and the control. It is an allowance rather than a share of the job: the first shape, ninety seconds a
     /// row, was fitted so the ten caps added up to 288 minutes, and the full pass took name-pass to 867 s of
-    /// its 930 s cap. A stopped list fails like a survivor does, and the driver goes on to the lists after it.
+    /// its 930 s cap. A stopped list fails like a survivor does, and the driver goes on to the lists after it;
+    /// `The_list_ceiling_leaves_the_later_lists_the_time_their_own_logs_measured` holds the job-wide cap that
+    /// keeps one list from spending the night.
     /// </remarks>
     [Fact]
     public void A_list_that_hangs_is_stopped_so_the_lists_after_it_still_run()
@@ -310,11 +312,10 @@ public sealed class MutationTrialTests
         var driver = File.ReadAllText(
             Path.Combine(RepositoryRoot(), "scripts", "mutation-trials.sh"));
 
-        // Per list, from its own row count, with the same override a probe needs.
-        Assert.Contains(
-            "MUTATION_TRIALS_LIST_TIMEOUT:-$((count * 240 + 300))",
-            driver,
-            StringComparison.Ordinal);
+        // Per list, from its own row count, with the same override a probe needs. The allowance is then
+        // capped by what the job has left once the lists after it are reserved theirs.
+        Assert.Contains("allowance=$((count * 240 + 300))", driver, StringComparison.Ordinal);
+        Assert.Contains("budget=${MUTATION_TRIALS_LIST_TIMEOUT:-$allowance}", driver, StringComparison.Ordinal);
         Assert.Contains("timeout \"$budget\" bash ./scripts/mutation-trial.sh", driver, StringComparison.Ordinal);
 
         // A stopped list is its own sentence in the report: "a survivor" and "never finished" are
@@ -327,6 +328,45 @@ public sealed class MutationTrialTests
 
         // And a machine without `timeout` refuses the run instead of quietly going unbounded.
         Assert.Contains("timeout is required to stop a list", driver, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The allowance bounds one list; the job's clock bounds the night. Before a list gets its allowance,
+    /// every later list's measured time and a build-and-control margin are held back, so a list whose rows
+    /// each hang cannot spend the time the later ones need.
+    /// </summary>
+    [Fact]
+    public void The_list_ceiling_leaves_the_later_lists_the_time_their_own_logs_measured()
+    {
+        var driver = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trials.sh"));
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), ".github", "workflows", "mutation-trials-scheduled.yml"));
+
+        // The driver's own clock is the workflow's job less ten minutes for checkout and the upload.
+        var jobMinutes = Regex.Match(driver, @"MUTATION_TRIALS_JOB_TIMEOUT:-\$\(\((\d+) \* 60\)\)");
+        Assert.True(jobMinutes.Success, "mutation-trials.sh no longer states a job allowance in minutes");
+
+        var workflowMinutes = Regex.Match(workflow, @"timeout-minutes: (\d+)");
+        Assert.True(workflowMinutes.Success, "the trials workflow no longer states its timeout");
+        Assert.True(
+            int.Parse(workflowMinutes.Groups[1].Value) - int.Parse(jobMinutes.Groups[1].Value) >= 10,
+            "the driver's job allowance has to leave the workflow time for checkout and the upload");
+
+        // Measured from each later list's committed log; a list with none is reserved its five minutes,
+        // and a list with no time left is not started at all.
+        Assert.Contains("measured_seconds()", driver, StringComparison.Ordinal);
+        Assert.Contains("without a verdict in", driver, StringComparison.Ordinal);
+        Assert.Contains(
+            "reserve=$((reserve + $(measured_seconds \"${LISTS[$j]}\") + 300))",
+            driver,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - reserve))",
+            driver,
+            StringComparison.Ordinal);
+        Assert.Contains("budget=$remaining", driver, StringComparison.Ordinal);
+        Assert.Contains("has no time left in the job and was not started", driver, StringComparison.Ordinal);
     }
 
     /// <summary>
