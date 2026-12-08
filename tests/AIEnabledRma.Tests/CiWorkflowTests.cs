@@ -15,6 +15,36 @@ namespace AIEnabledRma.Tests;
 public sealed class CiWorkflowTests
 {
     private const string WorkflowPath = ".github/workflows/ci.yml";
+    private const string SecretScanPath = ".github/workflows/secrets.yml";
+
+    [Fact]
+    public void Every_commit_is_scanned_for_credentials()
+    {
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), SecretScanPath));
+
+        // A separate workflow on purpose: ci.yml ignores *.md and docs/**, and a key pasted into a
+        // document is still a key. No paths-ignore may appear in the trigger block.
+        var triggers = Triggers(workflow);
+        Assert.Contains("push:", triggers, StringComparison.Ordinal);
+        Assert.Contains("pull_request:", triggers, StringComparison.Ordinal);
+        Assert.DoesNotContain("paths-ignore", triggers, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", triggers, StringComparison.Ordinal);
+
+        // Inspect the history, not the working tree: a deleted credential is still in the objects.
+        Assert.Contains("fetch-depth: 0", workflow, StringComparison.Ordinal);
+        Assert.Contains("--log-opts=--all", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("--no-git", workflow, StringComparison.Ordinal);
+
+        // The scanner is the pinned digest that was measured, not a moving tag.
+        Assert.Contains(
+            "gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854",
+            workflow,
+            StringComparison.Ordinal);
+        Assert.Contains("--config /repo/.gitleaks.toml", workflow, StringComparison.Ordinal);
+        Assert.Contains("--redact", workflow, StringComparison.Ordinal);
+        Assert.Contains("--exit-code 1", workflow, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void Main_is_checked_on_push()

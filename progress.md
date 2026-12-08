@@ -4659,3 +4659,18 @@ what is on disk now; it does not replace reading the articles.
   `README.md` stays out of the manifest, `--write` regenerates a manifest the next report accepts, and a
   malformed line is reported rather than silently dropped.
 - **Gate:** 2 passed; report exit 0 on the tree. Not pushed.
+## 2026-12-08 — The full history is scanned for credentials
+
+The repository is public and nothing checked it for a committed key. Added `.github/workflows/secrets.yml`, a
+workflow separate from `ci.yml` on purpose: `ci.yml` ignores `*.md`, and a key pasted into a document is still
+a key. It checks out with `fetch-depth: 0` and runs gitleaks over every commit, with the scanner pinned by
+image digest (`sha256:cdbb7c95…`) rather than a moving tag, and fails on a finding.
+- **Measured on the committed history:** 329 commits, one finding — `README.md`'s sentence naming
+  `OperatorAuth:Authority`, which the generic-api-key rule reads as a key/value pair. `.gitleaks.toml` allows
+  that line by regex (`OperatorAuth:(Authority|ClientId|ClientSecret|DevSignIn)`), not by path, so a real
+  secret pasted into README still fails; the scan then reports **no leaks found**, exit 0.
+- **The local `prod.env` is not part of this.** It is untracked and ignored (`.gitignore:25 *.env`), so a
+  working-tree scan sees it but the history scan does not; its values are not in any commit.
+- **Tests:** `CiWorkflowTests` **9 passed**, including the one that pins the separate workflow, the full fetch,
+  `--log-opts=--all`, the digest, the config path and `--redact`, and the absence of a path filter.
+- **Gate:** history scan exit 0; 9 passed. Not pushed.

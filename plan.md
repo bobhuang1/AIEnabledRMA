@@ -172,6 +172,10 @@ bullets stay as requirements.
   `runtime-images`, which builds the three images, boots both corpus hosts, starts the production pack's three
   application services and resolves the pack with `docker compose config`. The suite one job runs is now 470+
   cases; the bullet's "199 run" is the baseline's count and is long stale.
+- Added later: `.github/workflows/secrets.yml` scans every commit for credentials with gitleaks, pinned by
+  image digest and run over the full history; it is a separate workflow because `ci.yml`'s `*.md` path filter
+  would otherwise leave a key pasted into a document unscanned, and `.gitleaks.toml` allows the README line
+  that names `OperatorAuth`'s settings by a line regex rather than by path.
 - Evidence: the workflow has run on a runner, on `main`, and passed (`44932712009` and earlier runs recorded in
   `progress.md`); locally `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
 

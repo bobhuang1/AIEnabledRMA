@@ -1,0 +1,14 @@
+# The default gitleaks rules, plus one allowance: the README names the configuration keys a deployment
+# sets (`OperatorAuth:Authority`, `ClientId`, `ClientSecret`, `DevSignIn`), and the generic-api-key rule
+# reads the key name as a credential. The line says where the value comes from, not what it is.
+#
+# The allowance is a line regex rather than a path: a real secret pasted into README.md still fails,
+# because it will not carry one of these key names on the same line.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "README names the OperatorAuth settings; it does not contain their values."
+regexTarget = "line"
+regexes = ['''OperatorAuth:(Authority|ClientId|ClientSecret|DevSignIn)''']

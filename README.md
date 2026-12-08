@@ -910,6 +910,10 @@ rules hold until someone changes the workflow on purpose:
   both corpus hosts, starts the production pack's three application services and resolves the pack
   with `docker compose config`. No matrix, no second operating system, no fourth job without a
   sentence in the pull request saying what the added minutes buy.
+- **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
+  request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
+  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows the one README line that
+  names `OperatorAuth`'s settings, as a line regex rather than a path.
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 
