@@ -4558,3 +4558,16 @@ minutes, exit 0. `verify-compose.sh`: the production pack resolves with `deploy/
   owner's go, not a quieter command.
 - **Gate:** suite 927/927, compose exit 0, no container left by either; the restore drill exited at its
   requirement check without changing anything. Nothing pushed.
+## 2026-12-08 — The plan closes with what was run and what this machine cannot run
+
+§9's latest dated paragraph said every in-tree item was finished; after the harness's last nine commits and
+the gate runs, the plan now ends with the 2026-12-08 state instead of leaving the reader to infer it from the
+journal.
+- **What it says.** Every in-tree row is finished; the live pass under the measured ceilings took 3,937 s
+  across the ten lists, 159 rows killed and no list stopped; the suite on the same tree is 927 passed, 0
+  skipped. Of the four `verify-all` gates, the suite and the compose check ran beside the production stack
+  and passed; `restore` needs host `age`, and `images` and `auth` need the production stack stopped (the
+  images gate removes its volumes), so they are recorded as blocked rather than quietly skipped. Rows 2–5
+  need the owner inputs they name, row 6 is optional, and row 7 needs a push.
+- **Gate:** `MutationGateTests` and `PlanDocumentTests` **60 passed, 0 failed**; a first attempt whose output
+  was buffered behind a timed-out tool call was stopped without a result and rerun. Nothing pushed.
