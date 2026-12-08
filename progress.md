@@ -4602,3 +4602,15 @@ now keeps a clock reset by every row verdict and stops the list when it runs out
   each row after a second and the control with `Passed!` ran both rows and exited 0 with a 5 s interval, so
   the clock resets on verdicts.
 - **Gate:** `MutationTrialTests` **24 passed**; `PlanDocumentTests` 1 passed; `bash -n` clean. Not pushed.
+## 2026-12-08 — The cleanup under the stall guard is bounded too
+
+The stall clock stops a list that produces no verdict, but its own path runs `settle`, and `settle` began with
+an unbounded `docker rm -f`: a wedged docker client could hold the list — and the job — after the guard had
+already decided to stop it. The three removes (the EXIT cleanup, the build-timeout path and `settle`) are now
+under `timeout 30`, so the one step with no verdict behind it cannot outlast the guard.
+- **Measured.** `bash -n` clean; `MutationTrialTests` **24 passed**. The stall probe still fires with a stub
+  docker that never answers the row: `MUTATION_TRIALS_STALL_TIMEOUT=2` printed `FAIL trial — no row verdict in
+  2s; the list was stopped so the job's remaining time is not spent on it` and exited 1 in 5 s.
+- **What it does not cover.** The control run keeps `TRIAL_TIMEOUT` (600 s), already shorter than the stall
+  interval, so the stall clock adds nothing there.
+- **Gate:** 24 passed, 0 failed; probe exit 1 at 5 s. Not pushed.

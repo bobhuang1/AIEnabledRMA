@@ -249,7 +249,7 @@ cleanup() {
     # that prints FAIL and leaves the status at 0 reports a green run over a mutated assembly.
     local status=$?
 
-    docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true
+    timeout 30 docker rm -f "$CONTAINER" "$BUILD_CONTAINER" >/dev/null 2>&1 || true
 
     if [ -n "$SNAPSHOTS" ]; then
         # The verified restore, not one `cp`: the container can still be writing when the signal arrives.
@@ -284,7 +284,7 @@ MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$BUILD_CO
     || build_status=$?
 
 if [ "$build_status" = 124 ]; then
-    docker rm -f "$BUILD_CONTAINER" >/dev/null 2>&1 || true
+    timeout 30 docker rm -f "$BUILD_CONTAINER" >/dev/null 2>&1 || true
 
     # No pristine output to put back to yet, and an incremental build reads a truncated assembly as up to
     # date - including the mutated project's, which is the file a row copies into the test host - so the Debug
@@ -328,7 +328,9 @@ restore() {
 }
 
 settle() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    # A wedged docker client is the one step here that can hang without a verdict; the remove is bounded
+    # like the rest of the run rather than left to the list's ceiling.
+    timeout 30 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
     for _ in $(seq 1 10); do
         if cmp -s "$PRISTINE" "$FILE" \

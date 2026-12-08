@@ -361,6 +361,9 @@ public sealed class MutationTrialTests
         Assert.Contains("run_mutant \"$row_budget\"", script, StringComparison.Ordinal);
         Assert.Contains("timeout \"$row_budget\" docker run", script, StringComparison.Ordinal);
         Assert.Contains("no row verdict in ${STALL_TIMEOUT}s", script, StringComparison.Ordinal);
+
+        // The cleanup is the other place a hang produces no verdict: a wedged docker remove is bounded too.
+        Assert.Contains("timeout 30 docker rm -f", script, StringComparison.Ordinal);
     }
 
     /// <summary>
