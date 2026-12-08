@@ -1064,7 +1064,9 @@ are allowances rather than a budget the job is fitted to: the full pass measured
 across the ten lists, 89 minutes end to end, and a test reads each list's own total from the log committed
 beside it, requires it under that list's ceiling, and walks the lists in the driver's order to require the
 ceilings and their deferrals under the job's 290 minutes, so a slower run or a new list fails a sentence
-instead of a review. Each run also prints what its build and rows
+instead of a review. A live pass under those ceilings on 2026-12-08 took 3,937 s across the same ten lists —
+159 rows, every one killed, every control green, no list stopped — so the headroom is measured and not only
+recomputed. Each run also prints what its build and rows
 cost, which is what made that pass readable at all. The first shape of the ceiling is on the record too: at
 ninety seconds a row, fitted so the ten caps added up to 288 minutes, name-pass's two 220 s rows took it to
 867 s of a 930 s cap, a healthy list within one row of being reported as hanging, and a three-row list's

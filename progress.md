@@ -4513,3 +4513,21 @@ tests.
   machine and waiting on a push the owner has not authorised.
 - **Gate:** `MutationGateTests` and `PlanDocumentTests` **60 passed, 0 failed**; documentation only, no code
   changed. Nothing pushed.
+## 2026-12-08 — The full pass ran under the measured ceilings and stopped nothing
+
+The ceilings had only been recomputed from the committed logs and simulated; a live pass is the measurement
+that they do not stop a healthy list. It ran to the end: 10 lists, 159 rows, every row killed, every control
+green, 0 surviving, 0 unchanged, no list stopped, in 3,937 s — 65.6 minutes against the 290-minute job
+allowance.
+- **The headroom is measured per list.** Live against committed: name-pass 208 s against 867 (the committed
+  log's slow run), operations 1,505 against 2,199, policy-strings 641 against 625, scope-guard 365 against
+  368, scope-vocabulary 116 against 116; every live total is under a third of its measured ceiling
+  (name-pass 3,201, operations 7,197, strings 2,475, vocabulary 948).
+- **The runner restart did not cost the night.** The pass survived the agent runner restart at list four:
+  the driver kept its own process and its log, the poll reattached to it, and the end found the tree clean
+  with no `rma-trial-*` container left.
+- **What it does not change.** The committed logs and the 5,322 s figure the gate tests are the 2026-12-07
+  evidence and were not overwritten — the pass wrote to `/tmp/trials-live` — so the budgets still come from
+  the committed logs.
+- **Gate:** 10 lists / 159 rows, 159 killed, 0 failed, 0 survivors, 0 unchanged; `git status` clean; no trial
+  container running. Nothing pushed.
