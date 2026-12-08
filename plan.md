@@ -661,7 +661,9 @@ bullets stay as requirements.
 - Each entry records the **corpus fingerprint** it was measured on (`RetrievalGoldenSet.CorpusFingerprint`:
   sha256 over each article's relative path and bytes, sorted so enumeration order cannot change it). The test
   computes it and fails when it differs from the latest entry, with a message that says the corpus moved under the
-  measurement: a number that changed with the corpus is the articles' doing, not the retriever's. The two older
+  measurement: a number that changed with the corpus is the articles' doing, not the retriever's. The directory
+  README is not an article: the loader and `scripts/corpus-review.sh` both skip it, and the fingerprint does too, so
+  a documentation edit does not invalidate a measurement. The two older
   entries carry `null` rather than a backfilled value nobody measured, which is stated in their notes.
 - Each entry also records the **reviewed corpus hash** (`RetrievalGoldenSet.ReviewedCorpusHash`): sha256 over the
   sorted entries of `knowledge-base/REVIEWED.sha256`, normalised so line order, CRLF and hash case cannot move it.

@@ -458,7 +458,9 @@ public static class RetrievalGoldenSet
     /// <remarks>
     /// Sorted relative paths plus file bytes, hashed: a renamed, added, removed or edited article
     /// changes it, and file enumeration order cannot. It deliberately covers the files rather than the
-    /// parsed articles, so review state and parser changes are visibly not part of the corpus.
+    /// parsed articles, so review state and parser changes are visibly not part of the corpus. The
+    /// directory's README is not an article (the loader skips it), so editing that documentation does
+    /// not invalidate a measurement taken on the articles.
     /// </remarks>
     public static string CorpusFingerprint(string knowledgeBaseDirectory)
     {
@@ -466,6 +468,7 @@ public static class RetrievalGoldenSet
 
         var articles = Directory
             .EnumerateFiles(knowledgeBaseDirectory, "*.md", SearchOption.AllDirectories)
+            .Where(path => !string.Equals(Path.GetFileName(path), "README.md", StringComparison.OrdinalIgnoreCase))
             .Select(path => (Path: path, Relative: Path.GetRelativePath(knowledgeBaseDirectory, path).Replace('\\', '/')))
             .OrderBy(file => file.Relative, StringComparer.Ordinal)
             .ToList();

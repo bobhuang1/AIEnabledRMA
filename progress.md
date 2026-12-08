@@ -4692,3 +4692,19 @@ alternate ports with a fresh database directory, and it did, while `aienabledrma
   the production pack; `restore` still needs host `age`/`age-keygen`.
 - **Gate:** auth gate exit 0; `docker compose config --quiet` clean with both the default and the isolated
   environment. No test suite was rerun. Not pushed.
+## 2026-12-08 — The full suite on the final tree, and a fingerprint that ignored its README
+
+The first full run after the corpus review, secret scan and auth work counted 931: 927 passed and four
+failed. Three were golden-set tests: the corpus README edit moved `CorpusFingerprint` even though the loader
+and `scripts/corpus-review.sh` both skip that file. The fourth was `KnowledgeBaseLoaderTests`' sanitiser
+timeout case, which passed alone in 184 ms and again in the final run; it is recorded as it happened, not
+explained away.
+- **Fingerprint:** it now skips the directory README at any depth, matching both readers. A test edits the
+  README and asserts the hash does not move, then edits an article and asserts it does (`932` includes it).
+- **New measurements, not edited ones:** the recorded hashes had been taken with the README included, so the
+  exclusion itself moved the hash. An entry was appended to each set — `eval/retrieval-golden.json` (8 entries,
+  48 cases) and `eval/triage-golden.json` (3 entries, 23 cases) — both on `sha256:caa7a728…` with the unchanged
+  reviewed hash `sha256:847edb59…`. They carry the ranks, precision@3, rank-1 rate, classes and metrics the
+  failing run reproduced before its hash check; the older entries are untouched.
+- **Gate:** targeted 29 passed, then the full suite **932 total, 932 passed, 0 failed, 0 skipped**, exit 0,
+  16.14 minutes. Nothing pushed.

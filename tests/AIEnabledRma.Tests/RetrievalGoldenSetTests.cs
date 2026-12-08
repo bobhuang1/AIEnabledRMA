@@ -31,6 +31,36 @@ namespace AIEnabledRma.Tests;
 public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
 {
     [Fact]
+    public void The_corpus_readme_is_not_part_of_the_fingerprint()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "corpus-fingerprint-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "power"));
+
+        try
+        {
+            var article = Path.Combine(root, "power", "kb-0001.md");
+            var readme = Path.Combine(root, "README.md");
+
+            File.WriteAllText(article, "The indicator stays dark.\n");
+            File.WriteAllText(readme, "This documents the corpus.\n");
+            var before = RetrievalGoldenSet.CorpusFingerprint(root);
+
+            // The loader skips the directory README, so editing it does not change the articles a
+            // measurement was taken on. Covering it here would make a documentation fix look like a
+            // corpus change and force a re-measurement of numbers that still describe the corpus.
+            File.WriteAllText(readme, "This documents the corpus, revised.\n");
+            Assert.Equal(before, RetrievalGoldenSet.CorpusFingerprint(root));
+
+            File.WriteAllText(article, "The indicator stays dark for thirty seconds.\n");
+            Assert.NotEqual(before, RetrievalGoldenSet.CorpusFingerprint(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_registered_retriever_meets_the_recorded_recall_at_three()
     {
         var ct = TestContext.Current.CancellationToken;
