@@ -1038,10 +1038,13 @@ for the row in flight — so neither a list whose rows each hang nor the row tha
 the night the later ones need. The caps bound a list and not the night: the ten row-count defaults sum to
 686 minutes against the job's 300, and the measured ceilings to about 366, so a night several times slower
 than the committed logs cannot run every list to completion inside the job; the share above is what ends it,
-stopping the list whose time no longer fits and skipping the ones after it, and only an overridden or absent
-share leaves the job timeout to kill the night. The full pass measured on 2026-12-07 took 5,322 s across the
-ten lists, 89 minutes end to end, which is what the job's 300 covers; a stopped list fails and the lists
-after it still run. A list also stops when it has produced no row verdict for fifteen minutes
+stopping the list whose time no longer fits while still attempting the ones after it - only a list with no
+time left to start is skipped - and only an overridden or absent share leaves the job timeout to kill the
+night. The full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89 minutes end to end, which
+is what the job's 300 covers; a stopped list fails and the lists after it still run. Measured 2026-12-08 at
+1/60 scale: a night four times slower than the committed logs (355 minutes of work) had four lists stopped at
+their own budgets, attempted all ten and ended at 255 s of a 300 s job; with the share overridden the job timeout killed the run mid-list and four lists never ran. A list
+also stops when it has produced no row verdict for fifteen minutes
 (`MUTATION_TRIALS_STALL_TIMEOUT`), so a hang that outlives a row's own bound is cut at the interval rather
 than at the list's ceiling. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:

@@ -4614,3 +4614,23 @@ under `timeout 30`, so the one step with no verdict behind it cannot outlast the
 - **What it does not cover.** The control run keeps `TRIAL_TIMEOUT` (600 s), already shorter than the stall
   interval, so the stall clock adds nothing there.
 - **Gate:** 24 passed, 0 failed; probe exit 1 at 5 s. Not pushed.
+## 2026-12-08 — A four-times-slow night, measured in the driver
+
+The plan claims the caps bound a list while the job share bounds the night, and that only an overridden share
+leaves the job timeout to kill the run. Measured it instead of arguing it: a throwaway copy of
+`scripts/mutation-trials.sh` at one simulated minute per second (the 290-minute budget became 290 s, the
+660-second deferral 11 s, the 300/600-second margins 5/10 s), the ten committed lists with each committed
+measured time divided by 60, and a stub trial that takes four times its list's measured time — 355 minutes of
+work against the 290-minute share.
+- **Share on.** Four lists were stopped one at a time at their own budgets (`name-pass` 52 s,
+  `operations-service` 55 s, `policy-boundaries-and-matching` 21 s, `policy-strings-and-statements` 24 s).
+  All ten lists were still attempted, the run wrote its `10 list(s), 159 row(s)` summary and exited 1 at
+  **255 s**, inside the 300 s job timeout.
+- **Share overridden.** With `MUTATION_TRIALS_LIST_TIMEOUT=1000` the same night had no per-list stop: the
+  external 300 s job killed the driver during the sixth list (exit 124), no summary was written, and the last
+  four lists never ran.
+- **Correction the measurement forced.** The plan and the driver header said the share stops a list "and skips
+  the ones after it". It does not: the lists after a stopped one are still attempted (the driver has always
+  said so on stderr); only a list with no time left to start is skipped. Both texts now say that.
+- **Gate:** a scratch-copy simulation, not a real night; the scaling is stated above and the committed script's
+  logic is unchanged (comment only). `PlanDocumentTests` and `MutationTrialTests` 25 passed. Not pushed.
