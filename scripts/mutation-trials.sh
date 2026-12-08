@@ -92,11 +92,18 @@ fi
 
 # The job's allowance, ten minutes inside the workflow's 300-minute timeout for checkout and the log
 # upload. A list's ceiling is its own allowance or what the job has left after reserving every later
-# list's measured time and a build-and-control margin for it, whichever is smaller: the allowance bounds
-# one list, and this bounds the night, so a list whose rows each hang cannot take the time the later ones
-# need. MUTATION_TRIALS_LIST_TIMEOUT overrides both, which is how a bound is proved with seconds.
+# list's measured time, a build-and-control margin and a deferral for it, whichever is smaller: the
+# allowance bounds one list, and this bounds the night, so a list whose rows each hang cannot take the
+# time the later ones need. MUTATION_TRIALS_LIST_TIMEOUT overrides both, which is how a bound is proved
+# with seconds.
 JOB_TIMEOUT=${MUTATION_TRIALS_JOB_TIMEOUT:-$((290 * 60))}
 RUN_START=$SECONDS
+
+# A list ceiling fires between container runs, not inside one: the trial traps the signal but cannot exit
+# until the row in flight returns from its own ten-minute bound, so a stopped list overruns by up to one
+# row plus the settle. That term is part of every ceiling here - the ceiling plus the deferral, not the
+# ceiling alone, is what the job has to cover.
+DEFERRAL=${MUTATION_TRIALS_DEFERRAL:-660}
 
 # What a list cost the last time it ran, from the summary every run writes into its log; a list with no
 # log is reserved the five minutes its build and control cost and nothing more.
@@ -146,17 +153,17 @@ for ((i = 0; i < ${#LISTS[@]}; i++)); do
     fi
 
     # The list's own allowance, from its row count: 240 seconds a row, plus the build and the control.
-    # It is then bounded by what the job has left once every later list is reserved its measured time and
-    # five minutes for its build and control, so one list cannot spend the time the later ones need. A
-    # list with no time left is not started rather than run against a ceiling of zero.
+    # It is then bounded by what the job has left once every later list is reserved its measured time,
+    # five minutes for its build and control and its own deferral, so one list cannot spend the time the
+    # later ones need. A list with no time left is not started rather than run against a ceiling of zero.
     allowance=$((count * 240 + 300))
 
     reserve=0
     for ((j = i + 1; j < ${#LISTS[@]}; j++)); do
-        reserve=$((reserve + $(measured_seconds "${LISTS[$j]}") + 300))
+        reserve=$((reserve + $(measured_seconds "${LISTS[$j]}") + 300 + DEFERRAL))
     done
 
-    remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - reserve))
+    remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - DEFERRAL - reserve))
 
     if [ -z "${MUTATION_TRIALS_LIST_TIMEOUT:-}" ] && [ "$remaining" -le 0 ]; then
         printf 'FAIL  %s has no time left in the job and was not started; the lists after it still run\n' "$list" >&2

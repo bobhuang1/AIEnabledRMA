@@ -808,12 +808,14 @@ public sealed class MutationGateTests
     /// never the night's cost. Each committed log now carries its list's own total, so this reads the pass
     /// instead: every list under its ceiling, the pass under the job, and that figure in the files that state
     /// it - which fails when a list is added or a run gets slower, not only when the arithmetic changes.
+    /// A stopped list is not instant either: the row in flight returns from its own ten-minute bound before
+    /// the stop lands, so the test also walks the lists in the driver's order, holds back every later list's
+    /// measured time, five minutes and a deferral, and checks that the ceilings plus their deferrals fit.
     /// </remarks>
     [Fact]
     public void The_ceilings_clear_the_pass_their_lists_ran_and_the_job_timeout_covers_it()
     {
         var driver = RepositoryText("scripts", "mutation-trials.sh");
-        var workflow = RepositoryText(".github", "workflows", "mutation-trials-scheduled.yml");
 
         // Read from the one place the ceiling is applied, so this cannot agree with a copy of the numbers.
         var ceiling = Regex.Match(driver, @"count \* (\d+) \+ (\d+)");
@@ -821,43 +823,81 @@ public sealed class MutationGateTests
         var perRow = int.Parse(ceiling.Groups[1].Value, CultureInfo.InvariantCulture);
         var perList = int.Parse(ceiling.Groups[2].Value, CultureInfo.InvariantCulture);
 
-        var jobSeconds = int.Parse(
-            Regex.Match(workflow, @"timeout-minutes: (\d+)").Groups[1].Value,
+        // The two terms that bound the night: the driver's own job allowance, and the deferral a stopped
+        // list may overrun by while the row in flight returns from its own ten-minute bound. A ceiling is
+        // only a bound on the job together with the deferral behind it.
+        var jobAllowance = int.Parse(
+            Regex.Match(driver, @"MUTATION_TRIALS_JOB_TIMEOUT:-\$\(\((\d+) \* 60\)\)").Groups[1].Value,
             CultureInfo.InvariantCulture) * 60;
+        var deferral = int.Parse(
+            Regex.Match(driver, @"MUTATION_TRIALS_DEFERRAL:-(\d+)").Groups[1].Value,
+            CultureInfo.InvariantCulture);
+        Assert.True(
+            deferral >= 600,
+            $"the deferral is {deferral} s: a stopped list waits for the row in flight, whose own bound is ten minutes");
 
-        var total = 0;
+        var lists = Directory.GetFiles(
+                Path.Combine(RepositoryRoot().FullName, "mutation", "trials"), "*.txt")
+            .OrderBy(file => Path.GetFileName(file), StringComparer.Ordinal)
+            .Select(file => (
+                Name: Path.GetFileName(file),
+                Rows: File.ReadAllLines(file)
+                    .Count(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@')),
+                Log: file[..^4] + ".log"))
+            .ToArray();
 
-        foreach (var list in Directory.GetFiles(
-            Path.Combine(RepositoryRoot().FullName, "mutation", "trials"), "*.txt"))
+        var measured = new int[lists.Length];
+        for (var i = 0; i < lists.Length; i++)
         {
-            var rows = File.ReadAllLines(list)
-                .Count(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@'));
-            var limit = (rows * perRow) + perList;
-
             // The log's own summary, which every run writes there as well as to the console.
-            var log = File.ReadAllText(list[..^4] + ".log");
-            var measured = Regex.Match(log, @"without a verdict in (\d+)s");
+            var total = Regex.Match(File.ReadAllText(lists[i].Log), @"without a verdict in (\d+)s");
             Assert.True(
-                measured.Success,
-                $"{Path.GetFileName(list)}'s log carries no measured total: every run writes its summary into the log");
+                total.Success,
+                $"{lists[i].Name}'s log carries no measured total: every run writes its summary into the log");
+            measured[i] = int.Parse(total.Groups[1].Value, CultureInfo.InvariantCulture);
 
-            var seconds = int.Parse(measured.Groups[1].Value, CultureInfo.InvariantCulture);
+            var limit = (lists[i].Rows * perRow) + perList;
             Assert.True(
-                seconds < limit,
-                $"{Path.GetFileName(list)} took {seconds} s against its {limit} s ceiling: the ceiling is no longer an allowance over the pass it last ran");
-            total += seconds;
+                measured[i] < limit,
+                $"{lists[i].Name} took {measured[i]} s against its {limit} s ceiling: the ceiling is no longer an allowance over the pass it last ran");
+        }
+
+        var pass = measured.Sum();
+        Assert.True(
+            pass < jobAllowance,
+            $"the pass in the committed logs adds up to {pass} s against the job's {jobAllowance}: raise timeout-minutes, or run fewer lists a night");
+
+        // The worst case the driver admits: every list takes its ceiling and then defers for one row before
+        // the stop lands. In the order the driver runs them, each ceiling is what the job has left once the
+        // lists after it are reserved their measured time, five minutes and a deferral - the driver's own
+        // expression - so the ceilings and their deferrals fit the job.
+        var available = jobAllowance;
+        for (var i = 0; i < lists.Length; i++)
+        {
+            var reserve = 0;
+            for (var j = i + 1; j < lists.Length; j++)
+            {
+                reserve += measured[j] + 300 + deferral;
+            }
+
+            var allowance = (lists[i].Rows * perRow) + perList;
+            var budget = Math.Min(allowance, available - deferral - reserve);
+            Assert.True(
+                budget > 0,
+                $"{lists[i].Name} has no time left: {available} s available, {reserve} s reserved and a {deferral} s deferral");
+            available -= budget + deferral;
         }
 
         Assert.True(
-            total < jobSeconds,
-            $"the pass in the committed logs adds up to {total} s against the job's {jobSeconds}: raise timeout-minutes, or run fewer lists a night");
+            available >= 0,
+            $"the ceilings and their deferrals overrun the job by {-available} s");
 
         // The pass's own figure in the files a reader meets first, so nobody prices the night from a sum of
         // allowances or from a run that had fewer lists.
         foreach (var text in new[] { driver, RepositoryText("README.md"), RepositoryText("plan.md") })
         {
             Assert.Contains(
-                $"{total.ToString("N0", CultureInfo.InvariantCulture)} s",
+                $"{pass.ToString("N0", CultureInfo.InvariantCulture)} s",
                 text,
                 StringComparison.Ordinal);
         }

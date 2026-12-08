@@ -332,8 +332,9 @@ public sealed class MutationTrialTests
 
     /// <summary>
     /// The allowance bounds one list; the job's clock bounds the night. Before a list gets its allowance,
-    /// every later list's measured time and a build-and-control margin are held back, so a list whose rows
-    /// each hang cannot spend the time the later ones need.
+    /// every later list's measured time, a build-and-control margin and a deferral are held back, so a list
+    /// whose rows each hang cannot spend the time the later ones need, and a stop that overruns by the row
+    /// still in flight does not eat it either.
     /// </summary>
     [Fact]
     public void The_list_ceiling_leaves_the_later_lists_the_time_their_own_logs_measured()
@@ -358,13 +359,14 @@ public sealed class MutationTrialTests
         Assert.Contains("measured_seconds()", driver, StringComparison.Ordinal);
         Assert.Contains("without a verdict in", driver, StringComparison.Ordinal);
         Assert.Contains(
-            "reserve=$((reserve + $(measured_seconds \"${LISTS[$j]}\") + 300))",
+            "reserve=$((reserve + $(measured_seconds \"${LISTS[$j]}\") + 300 + DEFERRAL))",
             driver,
             StringComparison.Ordinal);
         Assert.Contains(
-            "remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - reserve))",
+            "remaining=$((JOB_TIMEOUT - (SECONDS - RUN_START) - DEFERRAL - reserve))",
             driver,
             StringComparison.Ordinal);
+        Assert.Contains("DEFERRAL=${MUTATION_TRIALS_DEFERRAL:-660}", driver, StringComparison.Ordinal);
         Assert.Contains("budget=$remaining", driver, StringComparison.Ordinal);
         Assert.Contains("has no time left in the job and was not started", driver, StringComparison.Ordinal);
     }

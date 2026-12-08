@@ -1033,8 +1033,9 @@ source file, so the next row's `--no-build` host cannot load a half-written one.
 own ceiling as well - 240 seconds for every row it has, plus five minutes for the build and the control,
 twice the slowest row measured - because a bound on a row is not a bound on the list: ten minutes a row for
 the 69-row list is eleven hours, and one hanging list would take the night; a ceiling is also capped by what
-the job has left after reserving every later list's measured time, so a list whose rows each hang cannot
-spend the night the later ones need. The ceilings are allowances, not
+the job has left after reserving every later list's measured time and a ten-minute deferral — a stop waits
+for the row in flight — so neither a list whose rows each hang nor the row that outlives its stop can spend
+the night the later ones need. The ceilings are allowances, not
 a budget: the full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89 minutes end to end,
 which is what the job's 300 covers; a stopped list fails and the lists after it still run. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:

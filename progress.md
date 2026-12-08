@@ -4456,3 +4456,27 @@ prevent.
   now asserts the allowance and the override separately.
 - **Gate:** `MutationTrialTests` and `MutationGateTests` **82 passed, 0 failed, 0 skipped**; `bash -n
   scripts/mutation-trials.sh` clean; `--check` 10 lists / 159 rows. Nothing pushed.
+## 2026-12-08 — A stopped list's deferral is part of its ceiling
+
+The job share above reserved every later list its measured time and five minutes, but a list stopped at its
+ceiling does not stop at the ceiling: the trial traps the signal and cannot exit until the row in flight
+returns from its own ten-minute bound, so a night in which every list reached its cap could overrun the job
+by up to a row a list — 100 minutes across the ten — and the test that recomputed the totals read the
+ceilings alone.
+- **The deferral is reserved, not assumed.** `DEFERRAL` (660 s: one ten-minute row plus the settle) is
+  subtracted from every ceiling and added to every later list's reserve, so the ceiling plus its overrun is
+  what the job has to cover. `MUTATION_TRIALS_DEFERRAL` overrides it for probes.
+- **Measured by walking the committed logs in the driver's order.** operations is capped at 3,445 s against
+  its 16,860 s allowance — 1.6x its 2,199 s pass — and the seven lists after it at their measured total plus
+  five minutes; the ceilings plus ten deferrals land on the 290-minute allowance exactly (leftover 0),
+  inside the workflow's 300 with the ten minutes kept for checkout and the upload.
+- **Pinned, and proved red.** `The_ceilings_clear...` parses the deferral and the job allowance from the
+  driver, requires a deferral of at least one row's bound, and simulates the caps in order with the driver's
+  expression; `The_list_ceiling_leaves...` requires it in the reserve, the remaining-time subtraction and
+  the default. With the driver's deferral set to 0 the test failed on `the deferral is 0 s`; with 660 it
+  passed.
+- **The term is live in a probe** (stub trial sleeping 8 s, two one-row lists, later log 5 s): with
+  `MUTATION_TRIALS_JOB_TIMEOUT=310` and `MUTATION_TRIALS_DEFERRAL=2`, the first list got no time and was
+  skipped; with the deferral 0 it got 4 s and was stopped (`DEFERRAL_EXIT=1`, `NODEFERRAL_EXIT=1`).
+- **Gate:** 83 passed, 0 failed under the final tree; the ceiling test red at deferral 0 and green at 660;
+  `bash -n` clean; `--check` 10 lists / 159 rows. Nothing pushed.
