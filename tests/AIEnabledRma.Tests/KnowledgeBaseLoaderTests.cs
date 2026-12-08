@@ -201,15 +201,19 @@ public sealed class KnowledgeBaseLoaderTests : IDisposable
     [Fact]
     public void An_article_the_sanitiser_cannot_finish_is_refused_and_recorded()
     {
-        // The pattern backtracks on purpose, so the timeout is the engine's own rather than a busy
-        // machine's. Only the pass list is substituted; the pipeline and the loader are the real
-        // ones.
-        var pathological = new Regex(
-            @"(a+)+$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(1));
+        // The exception is thrown by the pass, not produced by the engine. A real pattern's timeout
+        // is wall-clock, so whether it fires is decided by the machine rather than by the code under
+        // test - this test used to lean on that, and a full suite once failed on it. Only the pass
+        // list is substituted; the pipeline and the loader are the real ones. The title passes, so
+        // the field the refusal names is the body's.
+        var marker = new string('a', 64);
 
         IReadOnlyList<(string Name, Func<string, string> Apply)> passes =
         [
-            ("pathological", text => pathological.Replace(text, string.Empty)),
+            ("pathological", text => text.Contains(marker, StringComparison.Ordinal)
+                ? throw new RegexMatchTimeoutException(
+                    "text", "(a+)+$", TimeSpan.FromMilliseconds(1))
+                : text),
         ];
 
         Write(

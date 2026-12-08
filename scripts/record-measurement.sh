@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+#
+# Records a golden-set measurement by running the eval that measures it.
+#
+# The entry is written by the run itself, from the same score the acceptance test compares against, so
+# nobody assembles JSON from a test log. The run appends the entry to eval/<set>-golden.json and skips
+# the comparison with the latest entry, because that comparison is exactly what a changed measurement
+# fails; the diff is what a reviewer reads.
+#
+# Usage:
+#   scripts/record-measurement.sh retrieval
+#   scripts/record-measurement.sh triage --notes "why the number moved"
+#   scripts/record-measurement.sh retrieval --dry-run
+#
+# Options:
+#   --notes TEXT       the entry's notes: what moved, and why
+#   --index TEXT       what did the retrieving, when it is not what the latest entry names
+#   --date YYYY-MM-DD  the day to record; default today in UTC
+#   --dry-run          print the entry and do not append it
+#
+# Environment:
+#   SDK_IMAGE  the container the suite runs in (default mcr.microsoft.com/dotnet/sdk:10.0), so a
+#              recorded run uses the same SDK the gate uses.
+#
+# The entry records the corpus fingerprint with the version of the algorithm that produced it. An
+# entry whose version differs from the file's is refused by the appender rather than written: two
+# hashes taken by different algorithms describe different inputs, so comparing them would report a
+# corpus change that never happened.
+#
+# Requirements: docker.
+
+set -euo pipefail
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$REPO_ROOT"
+
+SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
+
+usage() {
+    printf 'usage: %s retrieval|triage [--notes TEXT] [--index TEXT] [--date YYYY-MM-DD] [--dry-run]\n' "$0" >&2
+    exit 2
+}
+
+[ "$#" -ge 1 ] || usage
+
+set_name=$1
+shift
+
+case $set_name in
+    retrieval)
+        filter='FullyQualifiedName~RetrievalGoldenSetTests.The_registered_retriever_meets_the_recorded_recall_at_three'
+        ;;
+    triage)
+        filter='FullyQualifiedName~TriageGoldenSetTests.The_registered_pipeline_meets_the_recorded_triage_baseline'
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+append=1
+env_args=()
+
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --notes)
+            [ "$#" -ge 2 ] || usage
+            env_args+=(-e "GOLDEN_MEASUREMENT_NOTES=$2")
+            shift 2
+            ;;
+        --index)
+            [ "$#" -ge 2 ] || usage
+            env_args+=(-e "GOLDEN_MEASUREMENT_INDEX=$2")
+            shift 2
+            ;;
+        --date)
+            [ "$#" -ge 2 ] || usage
+            env_args+=(-e "GOLDEN_MEASUREMENT_DATE=$2")
+            shift 2
+            ;;
+        --dry-run)
+            append=0
+            shift
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+if [ "$append" = 1 ]; then
+    env_args+=(-e GOLDEN_MEASUREMENT_APPEND=1)
+fi
+
+mount=$REPO_ROOT
+if command -v cygpath >/dev/null 2>&1; then
+    mount=$(cygpath -w "$REPO_ROOT")
+fi
+
+entry=artifacts/golden-$set_name-measurement.json
+mkdir -p artifacts
+rm -f "$entry"
+
+printf '== recording a %s measurement\n' "$set_name"
+
+# The tree is mounted writable because the run appends to the golden file in it: the entry belongs in
+# the same review as the change that produced it.
+MSYS2_ARG_CONV_EXCL='*' docker run --rm \
+    -v "$mount:/build" \
+    -v rma-verify-all-nuget:/root/.nuget/packages \
+    -w /build \
+    -e GOLDEN_MEASUREMENT_RECORD=1 \
+    -e GOLDEN_MEASUREMENT_OUT=/build/$entry \
+    "${env_args[@]}" \
+    "$SDK_IMAGE" bash -lc "dotnet test tests/AIEnabledRma.Tests --filter \"$filter\" --nologo -v q"
+
+echo
+if [ -f "$entry" ]; then
+    printf '== the entry this run measured\n'
+    cat "$entry"
+    rm -f "$entry"
+else
+    printf 'no entry was written: the run did not reach the recording step.\n' >&2
+    exit 1
+fi
+
+echo
+if [ "$append" = 1 ]; then
+    if git rev-parse --git-dir >/dev/null 2>&1; then
+        git --no-pager diff -- "eval/$set_name-golden.json"
+    fi
+    printf '\nthe entry is appended and uncommitted: read the diff, then say why the number moved in --notes.\n'
+else
+    printf 'dry run: the entry above was printed and not written.\n'
+fi

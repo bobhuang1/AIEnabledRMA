@@ -152,7 +152,9 @@ bullets stay as requirements.
 - Bind compose PostgreSQL to `127.0.0.1` (F8). Make the README match the code (F7).
 - **Done when** CI is green with 199 run and 0 skipped.
 
-**Status: shipped, and green on `main`.** Runs `44932712009` and earlier are recorded in `progress.md`.
+**Status: shipped, and green on `main`.** Runs `44932712009` and earlier are recorded in `progress.md`;
+the latest green run on `main` is `48158078103` at `cff2025`, and the secrets workflow is green at
+`48158077977`.
 - `.github/workflows/ci.yml` runs on every push to `main`, on pull requests and on manual dispatch, ignores
   root markdown and `docs/` but not `knowledge-base/` (its markdown is data the retrieval tests read),
   cancels a superseded *pull-request* run (never a `main` run), and has a 25-minute timeout per job. Actions
@@ -177,7 +179,8 @@ bullets stay as requirements.
   would otherwise leave a key pasted into a document unscanned, and `.gitleaks.toml` allows the README line
   that names `OperatorAuth`'s settings by a line regex rather than by path.
 - Evidence: the workflow has run on a runner, on `main`, and passed (`44932712009` and earlier runs recorded in
-  `progress.md`); locally `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
+  `progress.md`, and `48158078103` at `cff2025`); locally `scripts/verify-all.sh suite` runs the same commands and
+  reports the same counts.
 
 ### P1. Lock down the MCP data surface (M) — F1
 
@@ -665,6 +668,15 @@ bullets stay as requirements.
   README is not an article: the loader and `scripts/corpus-review.sh` both skip it, and the fingerprint does too, so
   a documentation edit does not invalidate a measurement. The two older
   entries carry `null` rather than a backfilled value nobody measured, which is stated in their notes.
+  The version of the algorithm travels with each entry (`corpusFingerprintVersion`: 1 hashed the README
+  like an article, 2 does not), and the acceptance test refuses an entry measured under another version
+  instead of calling the two hashes equal or different: two algorithms over the same articles are two
+  different inputs.
+- A run **records its own entry**. `scripts/record-measurement.sh retrieval` (or `triage`) runs the eval it
+  would otherwise only assert, in the suite's SDK container with `GOLDEN_MEASUREMENT_RECORD=1`, and appends the
+  entry the score produced — metrics, per-case ranks and classes, both corpus hashes and the version — through
+  `GoldenSetRecording.Append`, which inserts into the text instead of re-serialising the file. An entry whose
+  version, or whose date, does not fit the file is refused with the file left byte-for-byte as it was.
 - Each entry also records the **reviewed corpus hash** (`RetrievalGoldenSet.ReviewedCorpusHash`): sha256 over the
   sorted entries of `knowledge-base/REVIEWED.sha256`, normalised so line order, CRLF and hash case cannot move it.
   The fingerprint above answers "what are the bytes on disk"; this one answers "which bytes did a reviewer sign
@@ -1002,7 +1014,7 @@ What remains is either a measurement or something only the owner can supply.
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
-| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: push `main`, watch one real pull request, and mark the job required. | us, on the owner's go |
+| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. | us, on the owner's go |
 
 **Order.** The mutation budget first: every shard now passes its budget, so the dispatch on a pushed commit that the row names is done: `main` went up at `5c288c0` and two dispatches at that commit agree on all 192 mutants. Then the two
 owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
@@ -1104,18 +1116,29 @@ in future is that map: a static-initializer survivor would need a sentence.
 **Where this stands at 2026-12-08.** Every in-tree row is finished. The harness's last changes add a stall
 clock that stops a list with no row verdict for fifteen minutes and bound the cleanup removes under it; a
 live pass under the ceilings took 3,937 s across the ten lists — 159 rows, every one killed, every control
-green, no list stopped — and the suite on the same tree passed 928 of 928 in 12.0 minutes. A 1/60-scale run
-of the driver measured the night's share: a night four times slower than the committed logs stopped four
-lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while the same night with the share
-overridden was killed by the job timeout mid-list and four lists never ran. Of the gates in
-`scripts/verify-all.sh`, the suite and the compose check ran beside the running production stack and passed.
+green, no list stopped — and the suite on the same tree passed 928 of 928 in 12.0 minutes; on the final
+tree, after the corpus-review sheet, the secret scan and the auth isolation, it passes 932 of 932 in 16.1
+minutes at `cff2025`, the pushed tip; the only change since is the loader's timeout test, whose class passes
+14 of 14. A 1/60-scale run of the driver measured the night's share: a night four times slower than the
+committed logs stopped four lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while
+the same night with the share overridden was killed by the job timeout mid-list and four lists never ran.
+Of the gates in `scripts/verify-all.sh`, the suite and the compose check ran beside the running production
+stack and passed.
 Two did not, for reasons outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
 does not have, and `images` ends with `docker compose down -v --rmi local --remove-orphans` on the production
 pack and needs caddy's 80/443, which the production stack holds. `auth` does run beside the stacks: on
 2026-12-08 it passed every check on 18080/15080/15432 with `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate` and a
 fresh `POSTGRES_DATA_DIR`, after the compose container names and the database directory were made to follow
-those variables (defaults unchanged). Rows 2–5 need the owner inputs they name, row 6 is optional, and row 7 needs the
-push this checkout has not made.
+those variables (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
+push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
+`runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
+history. What is left on that row is one real pull request and the required-job setting.
+
+**The golden sets were measured again, not edited.** Leaving the corpus README out of the fingerprint moved the
+hash the measurements are taken on, so an entry was appended to each set instead of rewriting the old ones:
+`eval/retrieval-golden.json` now holds 8 entries over 48 cases and `eval/triage-golden.json` 3 entries over 23
+cases, both on `sha256:caa7a728…` with the reviewed hash `sha256:847edb59…` unchanged. The earlier entries keep
+the hash they were measured on.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval

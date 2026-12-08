@@ -178,6 +178,28 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
         output.WriteLine($"injectionPassRate = {injection.PassRate:0.000}");
         output.WriteLine($"record: injectionPassRate={injection.PassRate:0.############}");
 
+        // Recording is the supported way to append a measurement: the run that measured the set
+        // writes the entry, from the same score the comparisons below use, instead of a person
+        // assembling JSON from this log.
+        if (GoldenSetRecording.Requested)
+        {
+            GoldenSetRecording.Record(
+                goldenPath,
+                TriageGoldenSet.ToMeasurement(
+                    score,
+                    injection,
+                    GoldenSetRecording.MeasuredOn,
+                    GoldenSetRecording.Index(
+                        golden.Latest?.Index
+                        ?? $"TriagePipeline over KnowledgeIndex with the example-local model, "
+                        + $"TopK {TriageGoldenSet.TopK}"),
+                    corpus,
+                    reviewed,
+                    GoldenSetRecording.Notes));
+
+            return;
+        }
+
         // Class first, because it is the claim the workflow acts on: a case that answered but was
         // filed for a person, or was refused when it should have been answered, is a change in what
         // customers get, however good the retrieval numbers look.
@@ -234,6 +256,22 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
             + "adds an entry at the end, and an existing entry is never edited or reordered.");
 
         var baseline = golden.Latest!;
+
+        // The version is part of the entry, not only of the file: the fingerprint's definition changed
+        // when the corpus README stopped being hashed, so an entry taken under version 1 and a hash
+        // taken under version 2 describe different inputs and cannot be compared.
+        Assert.True(
+            golden.CorpusFingerprintVersion == CorpusFingerprintAlgorithm.Current,
+            "eval/triage-golden.json declares corpus fingerprint version "
+            + $"{golden.CorpusFingerprintVersion?.ToString() ?? "(none)"}, and this tree takes version "
+            + $"{CorpusFingerprintAlgorithm.Current}. The file's version moves in the commit that changes "
+            + "the algorithm, not in a recording run.");
+
+        var fingerprintVersion = CorpusFingerprintAlgorithm.Problem(baseline.CorpusFingerprintVersion);
+
+        Assert.True(
+            fingerprintVersion is null,
+            $"the latest measurement ({baseline.MeasuredOn}) {fingerprintVersion}");
 
         Assert.Equal(baseline.Cases, score.Cases.Count);
         Assert.Equal(baseline.Answerable, score.Answerable);

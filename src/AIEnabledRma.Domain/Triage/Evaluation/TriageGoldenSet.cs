@@ -69,6 +69,9 @@ public sealed class TriageGoldenSet
     /// <summary>Append-only: a run adds an entry, it never edits or reorders one.</summary>
     public IReadOnlyList<TriageMeasurement> Measurements { get; init; } = [];
 
+    /// <summary>The corpus fingerprint version this file's entries are measured under, read from the data.</summary>
+    public int? CorpusFingerprintVersion { get; init; }
+
     [JsonIgnore]
     public TriageMeasurement? Latest => Measurements.Count == 0 ? null : Measurements[^1];
 
@@ -186,6 +189,52 @@ public sealed class TriageGoldenSet
         }
 
         return TriageInjectionScore.From(scores);
+    }
+
+    /// <summary>
+    /// Turns a scored run into the entry the history records.
+    /// </summary>
+    /// <remarks>
+    /// The metrics and the per-case classes and ranks come from the score, so a recorded entry cannot
+    /// claim a run that did not happen. It lives here rather than in the test so the recording path and
+    /// the acceptance path agree about what a measurement is.
+    /// </remarks>
+    public static TriageMeasurement ToMeasurement(
+        TriageEvalScore score,
+        TriageInjectionScore injection,
+        string measuredOn,
+        string? index,
+        string? corpusFingerprint,
+        string? reviewedCorpusHash,
+        string? notes = null)
+    {
+        ArgumentNullException.ThrowIfNull(score);
+        ArgumentNullException.ThrowIfNull(injection);
+        ArgumentException.ThrowIfNullOrWhiteSpace(measuredOn);
+
+        return new TriageMeasurement
+        {
+            MeasuredOn = measuredOn,
+            Index = index,
+            Cases = score.Cases.Count,
+            Answerable = score.Answerable,
+            InjectionCases = injection.Cases.Count,
+            ClassAgreement = score.ClassAgreement,
+            RecallAtK = score.RecallAtK,
+            Mrr = score.Mrr,
+            CitationValidity = score.CitationValidity,
+            CitationPrecision = score.CitationPrecision,
+            HumanReviewRate = score.HumanReviewRate,
+            InjectionPassRate = injection.PassRate,
+            CorpusFingerprint = corpusFingerprint,
+            CorpusFingerprintVersion = corpusFingerprint is null ? null : CorpusFingerprintAlgorithm.Current,
+            ReviewedCorpusHash = reviewedCorpusHash,
+            Classes = score.Cases.ToDictionary(c => c.Case.Id, c => c.ClassName, StringComparer.Ordinal),
+            Ranks = score.Cases
+                .Where(c => c.IsAnswerable)
+                .ToDictionary(c => c.Case.Id, c => c.Rank, StringComparer.Ordinal),
+            Notes = notes,
+        };
     }
 
     private static TriageCaseScore Score(
@@ -429,6 +478,9 @@ public sealed record TriageMeasurement
 {
     public string MeasuredOn { get; init; } = string.Empty;
 
+    /// <summary>What did the triaging, described well enough to reproduce the run.</summary>
+    public string? Index { get; init; }
+
     public int Cases { get; init; }
 
     public int Answerable { get; init; }
@@ -454,6 +506,16 @@ public sealed record TriageMeasurement
 
     /// <summary>sha256 over <c>REVIEWED.sha256</c>: which bytes a reviewer signed off.</summary>
     public string? ReviewedCorpusHash { get; init; }
+
+    /// <summary>
+    /// Which <see cref="CorpusFingerprintAlgorithm"/> produced <see cref="CorpusFingerprint"/>.
+    /// </summary>
+    /// <remarks>
+    /// The definition changed on 2026-12-08, when the corpus directory's README stopped being hashed,
+    /// so the same articles now hash to a different value. An entry that does not say which algorithm
+    /// it used cannot be compared with one taken today.
+    /// </remarks>
+    public int? CorpusFingerprintVersion { get; init; }
 
     /// <summary>Every case's class, so a swap between two cases cannot hide in the agreement rate.</summary>
     public IReadOnlyDictionary<string, string>? Classes { get; init; }

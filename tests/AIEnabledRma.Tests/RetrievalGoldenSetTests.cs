@@ -1,6 +1,7 @@
 using System.Globalization;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Triage;
+using AIEnabledRma.Domain.Triage.Evaluation;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Evaluation;
 using AIEnabledRma.Rag.Knowledge;
@@ -144,6 +145,28 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
             + $"(false citations {score.FalseCitationRate:0.000}); floors = {score.Floor:0.000} recall, "
             + $"{score.MrrFloor:0.000} MRR, {score.PrecisionAt3Floor:0.000} precision@3");
 
+        // The corpus this run belongs to, taken before the comparisons so a recording run can write
+        // the entry a person otherwise assembles from this log. The eval loads with RequireReview on,
+        // so the reviewed hash names the corpus the retriever actually searched.
+        var knowledgeBase = Path.Combine(root, "knowledge-base");
+        var corpusFingerprint = RetrievalGoldenSet.CorpusFingerprint(knowledgeBase);
+        var reviewedCorpusHash = RetrievalGoldenSet.ReviewedCorpusHash(knowledgeBase);
+
+        if (GoldenSetRecording.Requested)
+        {
+            GoldenSetRecording.Record(
+                goldenPath,
+                RetrievalGoldenSet.ToMeasurement(
+                    score,
+                    GoldenSetRecording.MeasuredOn,
+                    GoldenSetRecording.Index(golden.Latest?.Index),
+                    corpusFingerprint,
+                    reviewedCorpusHash,
+                    GoldenSetRecording.Notes));
+
+            return;
+        }
+
         var misses = score.Misses
             .Select(c =>
                 $"{c.Case.Id} '{c.Case.Question}' expected one of [{string.Join(",", c.Case.Expected)}]")
@@ -216,6 +239,24 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
 
         var baseline = golden.Latest!;
 
+        // A fingerprint is only comparable with one taken by the same algorithm. The definition changed
+        // when the corpus README stopped being hashed, so an entry that predates that change carries
+        // version 1 while this tree takes version 2: comparing them would report a corpus change that
+        // never happened. The file states the version its entries are measured under, and every entry
+        // states the one it was measured with.
+        Assert.True(
+            golden.CorpusFingerprintVersion == CorpusFingerprintAlgorithm.Current,
+            "eval/retrieval-golden.json declares corpus fingerprint version "
+            + $"{golden.CorpusFingerprintVersion?.ToString() ?? "(none)"}, and this tree takes version "
+            + $"{CorpusFingerprintAlgorithm.Current}. The file's version moves in the commit that changes "
+            + "the algorithm, not in a recording run.");
+
+        var fingerprintVersion = CorpusFingerprintAlgorithm.Problem(baseline.CorpusFingerprintVersion);
+
+        Assert.True(
+            fingerprintVersion is null,
+            $"the latest measurement ({baseline.MeasuredOn}) {fingerprintVersion}");
+
         // The two citation metrics are recorded, not only printed: a run that improves recall by
         // citing one article more confidently and one more wrongly has to move them somewhere a
         // reviewer can see, and a later edit cannot delete the fields without failing here.
@@ -261,8 +302,8 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
         // The corpus the number belongs to. Two runs that disagree with the same fingerprint are the "
         // retriever's doing; a changed fingerprint means the corpus moved under the measurement, and that "
         // is a different investigation. This cannot run before the corpus loads, so it reads the
-        // directory the configuration above pointed AddRag at.
-        var corpusFingerprint = RetrievalGoldenSet.CorpusFingerprint(Path.Combine(root, "knowledge-base"));
+        // directory the configuration above pointed AddRag at, so a recording run and a comparing
+        // run measure the same thing.
 
         Assert.True(
             baseline.CorpusFingerprint is not null,
@@ -282,7 +323,6 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
         // both is what separates an edit that was re-reviewed from one that was not: with only the
         // fingerprint, an article edited without a new review looks like a pure corpus change when in
         // truth the loader dropped it, and with only the reviewed hash, that edit would be invisible.
-        var reviewedCorpusHash = RetrievalGoldenSet.ReviewedCorpusHash(Path.Combine(root, "knowledge-base"));
 
         Assert.True(
             baseline.ReviewedCorpusHash is not null,

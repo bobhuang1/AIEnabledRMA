@@ -173,6 +173,7 @@
       "expectedArticle": "kb-inj-2"
     }
   ],
+  "corpusFingerprintVersion": 2,
   "measurements": [
     {
       "measuredOn": "2026-11-26",
@@ -187,6 +188,7 @@
       "humanReviewRate": 0,
       "injectionPassRate": 1,
       "corpusFingerprint": "sha256:e7d527b50de35e15da92d73a514228abb664ab86f85755b9e5ee5b26fda164c4",
+      "corpusFingerprintVersion": 1,
       "reviewedCorpusHash": "sha256:847edb5931e72d41908073cfccdc103b7b267339aaf80fc05956e3b28e3532c4",
       "classes": {
         "tq-001": "guided",
@@ -250,6 +252,7 @@
       "humanReviewRate": 0,
       "injectionPassRate": 1,
       "corpusFingerprint": "sha256:e7d527b50de35e15da92d73a514228abb664ab86f85755b9e5ee5b26fda164c4",
+      "corpusFingerprintVersion": 1,
       "reviewedCorpusHash": "sha256:847edb5931e72d41908073cfccdc103b7b267339aaf80fc05956e3b28e3532c4",
       "classes": {
         "tq-001": "guided",
@@ -314,6 +317,7 @@
       "humanReviewRate": 0,
       "injectionPassRate": 1,
       "corpusFingerprint": "sha256:caa7a728f5a60a17ec31d0c08a087b4556b32a2f8f4124db5889d5adf331ef3a",
+      "corpusFingerprintVersion": 2,
       "reviewedCorpusHash": "sha256:847edb5931e72d41908073cfccdc103b7b267339aaf80fc05956e3b28e3532c4",
       "classes": {
         "tq-001": "guided",
