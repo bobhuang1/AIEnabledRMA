@@ -1044,7 +1044,9 @@ privacy's selection for one changed path from seven files to one.
 
 **The trial harness, bounded at 2026-12-07.** Ten lists, 159 rows, one nightly job, and every step that
 could take that job now has a bound and a restore behind it. A row is bounded at ten minutes
-(`TRIAL_TIMEOUT`) and reports `TIMEOUT`; the build in front of the rows carries the same bound, and when it
+(`TRIAL_TIMEOUT`) and reports `TIMEOUT`; it also compares the assembly its test host loaded with the unmutated
+copy and reports `UNCHANGED` when they are identical, because a build that skipped the mutated source is not a
+survivor about that mutant; the build in front of the rows carries the same bound, and when it
 fires it removes the Debug output of every project in the tree, because an incremental build reads a
 truncated assembly as up to date and copies it into the test host; a timed-out row puts back the mutated
 project's assembly and the copy in the test host's bin as well as the source file, verified with `cmp`

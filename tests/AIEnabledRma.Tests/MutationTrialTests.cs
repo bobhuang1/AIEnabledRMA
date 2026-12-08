@@ -330,6 +330,34 @@ public sealed class MutationTrialTests
         Assert.Contains("build %ss, slowest row %ss: %s", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A verdict says a test ran against the mutant, which is only true if the build actually recompiled
+    /// the mutated source. A build whose up-to-date check skips it leaves the pristine assembly in the
+    /// test host, and the passing test then reads as an unpinned mutant - a survivor about bytes no
+    /// compiler wrote. The row compares the assembly it built with the one the run started from and
+    /// reports UNCHANGED instead, which fails the list like a survivor does.
+    /// </summary>
+    [Fact]
+    public void A_build_that_does_not_recompile_the_mutant_is_not_a_verdict_about_it()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        // What the test host loaded, against the copy the run started from: the row's own build output
+        // is the file it copied there, and an identical one is a build that skipped the mutation.
+        Assert.Contains(
+            "cmp -s \"$TESTS_BIN/$ASSEMBLY\" \"$BUILD_PRISTINE/tests.dll\"",
+            script,
+            StringComparison.Ordinal);
+        Assert.Contains("verdict=UNCHANGED", script, StringComparison.Ordinal);
+        Assert.Contains("did not recompile the mutated source", script, StringComparison.Ordinal);
+
+        // Its own count, so the summary does not call a row with a verdict one without, and the list
+        // still fails.
+        Assert.Contains("UNCHANGED) unchanged=$((unchanged + 1))", script, StringComparison.Ordinal);
+        Assert.Contains("\"$unchanged\" -ne 0", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_partial_run_is_a_failure_and_the_file_is_always_restored()
     {

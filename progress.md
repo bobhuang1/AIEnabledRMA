@@ -4391,3 +4391,26 @@ both assemblies built from the mutant, and the test host's copy is the file a la
   which is the build-output sentence the header lacked; no README sentence claims `git checkout` recovers a run.
 - **Gate:** `bash -n scripts/mutation-trial.sh` clean; the change is five comment lines in the header, so no
   behavior, test or build was touched. Nothing pushed.
+## 2026-12-08 — A row's verdict is checked against the assembly it built
+
+A row's verdict assumed the build had recompiled the mutated source. It usually had, but an incremental build
+whose up-to-date check skipped the file would leave the pristine assembly in the test host, and the passing
+test would be reported as SURVIVED — a survivor that is really a build that did nothing. Each row now compares
+the assembly its test host loaded with the copy the run started from, and an identical one is UNCHANGED rather
+than either verdict.
+- **Where the comparison runs.** In the host's row loop, between the verdict and the log line: the file the
+  test host loaded (`$TESTS_BIN/$ASSEMBLY`) against the pristine copy kept from the one-time build
+  (`$BUILD_PRISTINE/tests.dll`), with `cmp -s`. It applies only to KILLED and SURVIVED, so a failed apply, a
+  failed build or a timeout keeps its own verdict.
+- **A row that did not recompile fails the list.** `unchanged` has its own count and the summary names it, so
+  a row with a verdict is not reported as one without; the list fails with `0 row(s) survived, 3 did not
+  recompile their mutant and 0 produced no verdict`. The summary format gains the field, and the ceiling test
+  that reads each committed log's seconds still parses `without a verdict in Ns` — the committed logs predate
+  the field.
+- **Red first.** `A_build_that_does_not_recompile_the_mutant_is_not_a_verdict_about_it` failed on its first
+  assertion against the script before the change (1 failed, 0 passed).
+- **Measured both ways.** `scope-vocabulary.txt` unmodified: 3 rows KILLED, 0 unchanged, control 6 passed,
+  exit 0 (137 s). The same list through a copy of the script whose row build is `if false`: 3 rows
+  **UNCHANGED**, 0 survived, exit 1, control green — the comparison fires and the list fails.
+- **Gate:** `MutationTrialTests` and `MutationGateTests` **80 passed, 0 failed, 0 skipped**; `bash -n
+  scripts/mutation-trial.sh` clean; `PlanDocumentTests` green after the document sentences. Nothing pushed.

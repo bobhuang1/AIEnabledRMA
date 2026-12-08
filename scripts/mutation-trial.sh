@@ -2,7 +2,10 @@
 #
 # A line-by-line red-first check: put one mutant into a source file, rebuild the project it lives in,
 # and run only the test that is supposed to pin it. A failing test is the proof; a passing one means
-# the mutant was never pinned, whatever the report said.
+# the mutant was never pinned, whatever the report said. That holds only if the build actually recompiled
+# the mutation: each row compares the assembly its test host loaded with the one the run started from and
+# reports UNCHANGED when they are identical, because a build that skipped the mutated source is not a
+# survivor about that mutant.
 #
 # Why it exists: a mutation report's survivor list is a number, and turning "28 killed" into something
 # a reviewer can rerun took a harness kept in a temporary directory. This is that harness, with the
@@ -54,8 +57,9 @@
 #
 # Exit status:
 #   0  every row resolved, every mutant was killed, and the unmutated file passes the control run
-#   1  a mutant survived, a row did not resolve, a build failed, the control run failed, or the run
-#      produced fewer results than rows — a log that looks complete is not a complete run
+#   1  a mutant survived, a build left the assembly unchanged, a row did not resolve, a build failed, the
+#      control run failed, or the run produced fewer results than rows — a log that looks complete is not
+#      a complete run
 #
 # The file and the two assemblies are restored after every mutant and by an EXIT trap. A trap cannot run if
 # the machine dies or the process is killed outright, and then all three still hold the mutant: `git checkout --
@@ -403,6 +407,7 @@ INNER
 number=0
 killed=0
 survived=0
+unchanged=0
 other=0
 slowest_seconds=0
 slowest_row=""
@@ -428,6 +433,17 @@ while IFS='@' read -r line old new test; do
         verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
     fi
 
+    # A verdict is about the mutant only if the build actually compiled it. An incremental build whose
+    # up-to-date check skipped the mutated file leaves the pristine assembly the row copied into the test
+    # host, and a passing test then reads as an unpinned mutant. The row compares what its test host loaded
+    # with the copy the run started from and reports UNCHANGED rather than either verdict.
+    if [ "${verdict:-}" = KILLED ] || [ "${verdict:-}" = SURVIVED ]; then
+        if cmp -s "$TESTS_BIN/$ASSEMBLY" "$BUILD_PRISTINE/tests.dll"; then
+            verdict=UNCHANGED
+            result="the assembly is byte-for-byte the unmutated one: the build did not recompile the mutated source"
+        fi
+    fi
+
     row_seconds=$((SECONDS - row_start))
 
     if [ "$row_seconds" -gt "$slowest_seconds" ]; then
@@ -444,6 +460,7 @@ while IFS='@' read -r line old new test; do
     case "${verdict:-}" in
         KILLED) killed=$((killed + 1)) ;;
         SURVIVED) survived=$((survived + 1)) ;;
+        UNCHANGED) unchanged=$((unchanged + 1)) ;;
         *) other=$((other + 1)) ;;
     esac
 done < "$LIST"
@@ -466,8 +483,8 @@ printf '%s\n' "$control_out"
 
 # The summary goes into the log as well as onto the console: the log is the evidence committed beside the
 # list, and the figure the ceilings are checked against is this one.
-summary=$(printf '== %s: %s row(s), %s killed, %s survived, %s without a verdict in %ss' \
-    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$other" "$((SECONDS - RUN_START))")
+summary=$(printf '== %s: %s row(s), %s killed, %s survived, %s unchanged, %s without a verdict in %ss' \
+    "$LIST" "$ROW_COUNT" "$killed" "$survived" "$unchanged" "$other" "$((SECONDS - RUN_START))")
 printf '\n%s\n' "$summary"
 printf '   build %ss, slowest row %ss: %s\n' \
     "$BUILD_SECONDS" "$slowest_seconds" "${slowest_row:-no row ran}"
@@ -478,8 +495,8 @@ if [ "$number" -ne "$ROW_COUNT" ]; then
     fail "trial" "$ROW_COUNT row(s) in $LIST but $number were run: a short log is not a complete run"
 fi
 
-if [ "$survived" -ne 0 ] || [ "$other" -ne 0 ]; then
-    fail "trial" "$survived row(s) survived and $other row(s) produced no verdict; see $LOG"
+if [ "$survived" -ne 0 ] || [ "$unchanged" -ne 0 ] || [ "$other" -ne 0 ]; then
+    fail "trial" "$survived row(s) survived, $unchanged did not recompile their mutant and $other produced no verdict; see $LOG"
 fi
 
 if ! printf '%s' "$control_out" | grep -q '^Passed!'; then

@@ -735,7 +735,10 @@ ceiling. The one-time build in front of the rows is under the same bound — it 
 before any row's bound can fire — and a timed-out row puts back the assemblies it was writing, the mutated
 project's and the copy in the test host's bin, as well as the source file, so the next row's `--no-build`
 host cannot load a half-written one; a build that times out removes its output instead, because a truncated
-assembly reads as up to date to the next incremental build. Each list is also stopped at its own ceiling —
+assembly reads as up to date to the next incremental build. A row's verdict is checked against its build as
+well: the assembly its test host loaded is compared with the unmutated copy, and an identical one is reported
+`UNCHANGED` rather than `SURVIVED`, so a build that skipped the mutated source cannot pass as an unpinned
+mutant. Each list is also stopped at its own ceiling —
 240 seconds for every row it has, plus five minutes for the build and the control, twice the slowest row
 measured — because a bound on a row is not a bound on the list: ten minutes a row for the longest list is
 eleven hours, and the job would be killed with the lists after that one never run. The ceilings are
