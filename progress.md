@@ -4674,3 +4674,21 @@ image digest (`sha256:cdbb7c95…`) rather than a moving tag, and fails on a fin
 - **Tests:** `CiWorkflowTests` **9 passed**, including the one that pins the separate workflow, the full fetch,
   `--log-opts=--all`, the digest, the config path and `--redact`, and the absence of a path filter.
 - **Gate:** history scan exit 0; 9 passed. Not pushed.
+## 2026-12-08 — The auth gate runs beside the stacks
+
+The plan said `auth` needed host 8080 stopped. It does not: the gate can run in its own compose project on
+alternate ports with a fresh database directory, and it did, while `aienabledrma` (dev) and
+`aienabledrma-prod` stayed up.
+- **Compose:** the four fixed container names now follow `${COMPOSE_PROJECT_NAME:-aienabledrma}`, and the
+  PostgreSQL bind follows `${POSTGRES_DATA_DIR:-./data/pgdata}`; both defaults resolve exactly as before, so
+  the owner's next `up` keeps its names and its data directory. `verify-auth.sh` now derives `KEYCLOAK_URL`
+  and `MCP_URL` from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`, and its header carries the isolated invocation.
+- **Measured:** `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate KEYCLOAK_PORT=18080 MCP_HTTP_PORT=15080
+  POSTGRES_PORT=15432 POSTGRES_DATA_DIR=<fresh temp dir> scripts/verify-auth.sh` — discovery, both token
+  flows, the 401/403 refusals, the scope-less and wrong-audience tokens, the PKCE round trip and the replayed
+  code all passed; **all checks passed**, exit 0. The gate's three containers were stopped and removed, the
+  temp directory deleted, and the dev/prod stacks were untouched.
+- **Still blocked:** `images` needs caddy's 80/443, held by the production stack, and ends with `down -v` on
+  the production pack; `restore` still needs host `age`/`age-keygen`.
+- **Gate:** auth gate exit 0; `docker compose config --quiet` clean with both the default and the isolated
+  environment. No test suite was rerun. Not pushed.

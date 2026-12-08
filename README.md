@@ -914,6 +914,10 @@ rules hold until someone changes the workflow on purpose:
   request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
   scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows the one README line that
   names `OperatorAuth`'s settings, as a line regex rather than a path.
+- **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
+  names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
+  unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate
+  project on alternate ports with a fresh directory leaves the running stack alone.
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 

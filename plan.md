@@ -1107,10 +1107,12 @@ of the driver measured the night's share: a night four times slower than the com
 lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while the same night with the share
 overridden was killed by the job timeout mid-list and four lists never ran. Of the gates in
 `scripts/verify-all.sh`, the suite and the compose check ran beside the running production stack and passed.
-Three did not, for reasons outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
-does not have; `images` ends with `docker compose down -v --rmi local --remove-orphans` on the production
-pack, and `auth` needs host port 8080 where the production Keycloak already listens, so both need that stack
-stopped and the owner's go. Rows 2–5 need the owner inputs they name, row 6 is optional, and row 7 needs the
+Two did not, for reasons outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
+does not have, and `images` ends with `docker compose down -v --rmi local --remove-orphans` on the production
+pack and needs caddy's 80/443, which the production stack holds. `auth` does run beside the stacks: on
+2026-12-08 it passed every check on 18080/15080/15432 with `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate` and a
+fresh `POSTGRES_DATA_DIR`, after the compose container names and the database directory were made to follow
+those variables (defaults unchanged). Rows 2–5 need the owner inputs they name, row 6 is optional, and row 7 needs the
 push this checkout has not made.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The

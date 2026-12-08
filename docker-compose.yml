@@ -5,7 +5,7 @@ services:
     # PostgreSQL 16 with pgvector for the knowledge store (DbAdmin kb-ingest). Same major version
     # and locale C, so an existing ./data/pgdata is reused; `up` recreates the container, keeps data.
     image: pgvector/pgvector:pg16
-    container_name: aienabledrma-postgres
+    container_name: ${COMPOSE_PROJECT_NAME:-aienabledrma}-postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-rmadev}
       POSTGRES_USER: ${POSTGRES_USER:-rmauser}
@@ -17,7 +17,7 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - ./data/pgdata:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_DIR:-./data/pgdata}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rmauser} -d ${POSTGRES_DB:-rmadev}"]
       interval: 5s
@@ -35,7 +35,7 @@ services:
   # as committed. Nothing here is worth keeping across a restart.
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
-    container_name: aienabledrma-keycloak
+    container_name: ${COMPOSE_PROJECT_NAME:-aienabledrma}-keycloak
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
@@ -75,7 +75,7 @@ services:
   ollama:
     profiles: ["ollama"]
     image: ollama/ollama:0.12.3@sha256:c622a7adec67cf5bd7fe1802b7e26aa583a955a54e91d132889301f50c3e0bd0
-    container_name: aienabledrma-ollama
+    container_name: ${COMPOSE_PROJECT_NAME:-aienabledrma}-ollama
     ports:
       # Loopback only: an embedding server with no authentication is a local development tool.
       - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
@@ -101,7 +101,7 @@ services:
       # deployment that ran `up --build` without GIT_REVISION does.
       args:
         GIT_REVISION: ${GIT_REVISION:-unknown}
-    container_name: aienabledrma-mcp-http
+    container_name: ${COMPOSE_PROJECT_NAME:-aienabledrma}-mcp-http
     depends_on:
       postgres:
         condition: service_healthy
