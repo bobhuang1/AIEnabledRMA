@@ -1041,7 +1041,9 @@ than the committed logs cannot run every list to completion inside the job; the 
 stopping the list whose time no longer fits and skipping the ones after it, and only an overridden or absent
 share leaves the job timeout to kill the night. The full pass measured on 2026-12-07 took 5,322 s across the
 ten lists, 89 minutes end to end, which is what the job's 300 covers; a stopped list fails and the lists
-after it still run. And the budget's
+after it still run. A list also stops when it has produced no row verdict for fifteen minutes
+(`MUTATION_TRIALS_STALL_TIMEOUT`), so a hang that outlives a row's own bound is cut at the interval rather
+than at the list's ceiling. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:
 `mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
 must be the same set, each reason has to be a sentence, and the three that had only prose are

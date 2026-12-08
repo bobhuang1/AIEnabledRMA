@@ -85,6 +85,15 @@ TESTS_PROJECT=tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj
 # before any row can time out.
 TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}
 
+# A row that hangs produces its own TIMEOUT verdict at TRIAL_TIMEOUT, but a list can also stop producing
+# verdicts altogether - a docker call that outlives its timeout, a settle that never returns - and then its
+# ceiling is the only thing left, which is hours for the 69-row list. This clock is reset by every row verdict
+# and checked before the next row: STALL_TIMEOUT without one stops the list, so the job's remaining time is
+# spent on the lists after it instead. The default is above the row bound, so a row killed at its own bound
+# still reports TIMEOUT rather than reading as a stall; a shorter interval stops the list instead.
+# MUTATION_TRIALS_STALL_TIMEOUT overrides it, the way MUTATION_TRIALS_LIST_TIMEOUT overrides the ceiling.
+STALL_TIMEOUT=${MUTATION_TRIALS_STALL_TIMEOUT:-900}
+
 # Every row's seconds are printed with its verdict and written to the log, and the summary names the build and
 # the slowest row. The bounds here and in the driver are multiples of a row measured by hand once (about 29 s);
 # a multiple of a hand measurement cannot be re-read when the machine, the project or the tests change, and a
@@ -290,6 +299,9 @@ fi
 BUILD_SECONDS=$((SECONDS - RUN_START))
 printf '== built in %ss\n' "$BUILD_SECONDS"
 
+# The build is the first thing a row waits for, and it is a progress point of its own.
+last_verdict=$SECONDS
+
 TEST_ASSEMBLY=$(ls -d "$(dirname "$TESTS_PROJECT")"/bin/Debug/*/AIEnabledRma.Tests.dll 2>/dev/null | head -1 || true)
 [ -n "$TEST_ASSEMBLY" ] || fail "trial" "no built test assembly under $(dirname "$TESTS_PROJECT")/bin/Debug"
 TESTS_BIN=$(dirname "$TEST_ASSEMBLY")
@@ -338,7 +350,10 @@ SNAPSHOTS=1
 # One container per mutant: apply, rebuild the mutated project only, put that assembly where the test
 # host reads it, and run the one test. The verdict is the single RESULT= line.
 run_mutant() {
-    MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$CONTAINER" \
+    local row_budget=$1
+    shift
+
+    MSYS_NO_PATHCONV=1 timeout "$row_budget" docker run --rm -i --name "$CONTAINER" \
         -v "$(winpath "$PWD"):/build" \
         -v "$NUGET_VOLUME:/root/.nuget/packages" \
         -w /build -e DOTNET_gcServer=0 \
@@ -429,11 +444,28 @@ while IFS='@' read -r line old new test; do
     restore
     row_start=$SECONDS
 
+    # The progress clock, checked before the row starts: a list that has not produced a verdict for
+    # STALL_TIMEOUT is stopped here, and the row it is about to run gets the smaller of its own bound and
+    # what is left of the interval, so a hang is cut at the interval rather than at the row bound.
+    stall_left=$((STALL_TIMEOUT - (SECONDS - last_verdict)))
+    if [ "$stall_left" -le 0 ]; then
+        fail "trial" "no row verdict in ${STALL_TIMEOUT}s; the list was stopped so the job's remaining time is not spent on it"
+    fi
+
+    row_budget=$TRIAL_TIMEOUT
+    [ "$stall_left" -lt "$row_budget" ] && row_budget=$stall_left
+
     # `timeout` inside the function reports 124 when it kills the container, and that is a verdict of
-    # its own rather than an empty result: the row has no answer because its test host has none.
-    if result=$(run_mutant "$line" "$old" "$new" "$test" 2>&1 | tr -d '\r'); then
+    # its own rather than an empty result: the row has no answer because its test host has none. A 124 at
+    # the stall budget is not that verdict - the row was cut before its own bound - so the list stops.
+    if result=$(run_mutant "$row_budget" "$line" "$old" "$new" "$test" 2>&1 | tr -d '\r'); then
         verdict=$(printf '%s\n' "$result" | sed -n 's/^RESULT=//p' | head -1)
     elif [ "${PIPESTATUS[0]}" = 124 ]; then
+        if [ "$row_budget" -lt "$TRIAL_TIMEOUT" ]; then
+            settle || fail "trial" "the list stalled and the tree could not be put back afterwards"
+            fail "trial" "no row verdict in ${STALL_TIMEOUT}s; the list was stopped so the job's remaining time is not spent on it"
+        fi
+
         verdict=TIMEOUT
         result="no verdict: killed after ${TRIAL_TIMEOUT}s"
         settle || fail "trial" "the row timed out and the tree could not be put back afterwards"
@@ -471,6 +503,8 @@ while IFS='@' read -r line old new test; do
         UNCHANGED) unchanged=$((unchanged + 1)) ;;
         *) other=$((other + 1)) ;;
     esac
+
+    last_verdict=$SECONDS
 done < "$LIST"
 
 # Not a plain restore: the row that timed out is the one whose container can still be writing, so the

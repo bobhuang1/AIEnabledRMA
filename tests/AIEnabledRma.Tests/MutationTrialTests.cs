@@ -160,10 +160,11 @@ public sealed class MutationTrialTests
     /// loss the driver's "keep going" exists to prevent, arriving through the row instead of the list.
     /// </summary>
     /// <remarks>
-    /// Both runs are bounded, the mutated class and the unmutated control, and the bound is the same
-    /// for each: a test host that never answers is a fault of that host, not of how long the rest of
-    /// the list takes. Ten minutes is ten times the slowest row measured here - 60 s, the first row of a
-    /// list, against 23-26 s for the rows after it - so the bound only fires on a hang.
+    /// Both runs are bounded, the mutated class and the unmutated control: a test host that never answers
+    /// is a fault of that host, not of how long the rest of the list takes. Ten minutes is ten times the
+    /// slowest row measured here - 60 s, the first row of a list, against 23-26 s for the rows after it - so
+    /// the bound only fires on a hang. The row's bound is the smaller of that and what is left of the stall
+    /// interval, which is the guard the test below pins.
     /// </remarks>
     [Fact]
     public void A_row_that_hangs_fails_in_bounded_time_instead_of_taking_the_job()
@@ -175,10 +176,12 @@ public sealed class MutationTrialTests
         // second rather than ten minutes.
         Assert.Contains("TRIAL_TIMEOUT=${TRIAL_TIMEOUT:-600}", script, StringComparison.Ordinal);
 
-        // The one-time build before the first row, one mutant's host, and the control class at the end:
-        // all three are wrapped. Bounding the rows alone left the step in front of them unbounded, so a
-        // restore or a compiler that never answered was still the whole job.
-        Assert.Equal(3, Regex.Matches(script, "timeout \"\\$TRIAL_TIMEOUT\" docker run").Count);
+        // The one-time build before the first row and the control class at the end keep the full bound;
+        // the row is wrapped by its own, which is the smaller of this and the stall interval. Bounding the
+        // rows alone left the step in front of them unbounded, so a restore or a compiler that never
+        // answered was still the whole job.
+        Assert.Equal(2, Regex.Matches(script, "timeout \"\\$TRIAL_TIMEOUT\" docker run").Count);
+        Assert.Contains("timeout \"$row_budget\" docker run", script, StringComparison.Ordinal);
 
         // The build is a container like a row's, and a killed client leaves it building into the tree:
         // it is named so it can be stopped, and removed on the way out.
@@ -331,6 +334,33 @@ public sealed class MutationTrialTests
 
         // And a machine without `timeout` refuses the run instead of quietly going unbounded.
         Assert.Contains("timeout is required to stop a list", driver, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A list's ceiling bounds its total; a hang that produces no verdict is not a row's ten-minute TIMEOUT.
+    /// The list is stopped after `STALL_TIMEOUT` without a row verdict, and a row started near the end of
+    /// the interval gets the smaller bound, so the wait is the interval rather than the row's bound or the
+    /// list's ceiling.
+    /// </summary>
+    [Fact]
+    public void A_list_that_stops_producing_verdicts_is_stopped_by_the_stall_guard()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        Assert.Contains("STALL_TIMEOUT=${MUTATION_TRIALS_STALL_TIMEOUT:-900}", script, StringComparison.Ordinal);
+        Assert.Contains("last_verdict=$SECONDS", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "stall_left=$((STALL_TIMEOUT - (SECONDS - last_verdict)))",
+            script,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "[ \"$stall_left\" -lt \"$row_budget\" ] && row_budget=$stall_left",
+            script,
+            StringComparison.Ordinal);
+        Assert.Contains("run_mutant \"$row_budget\"", script, StringComparison.Ordinal);
+        Assert.Contains("timeout \"$row_budget\" docker run", script, StringComparison.Ordinal);
+        Assert.Contains("no row verdict in ${STALL_TIMEOUT}s", script, StringComparison.Ordinal);
     }
 
     /// <summary>

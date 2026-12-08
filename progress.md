@@ -4587,3 +4587,18 @@ the night's guard.
   slow night meets while the share is in place.
 - **Gate:** `MutationTrialTests`, `MutationGateTests` and `PlanDocumentTests` **83 passed, 0 failed**; `bash
   -n scripts/mutation-trials.sh` clean. Not pushed.
+## 2026-12-08 — A list that stops producing verdicts is stopped by a stall clock
+
+The row and list bounds both measure time spent, not progress: a docker call that outlives its own timeout,
+or a settle that never returns, produces no verdict while the list's ceiling can be hours away. The trial
+now keeps a clock reset by every row verdict and stops the list when it runs out.
+- **`MUTATION_TRIALS_STALL_TIMEOUT`** (default 900 s) is the interval, overridable like the list ceiling.
+  Before each row the trial checks the clock; the row gets the smaller of its 600 s bound and what is left
+  of the interval, so a row that starts near the end is cut at the interval and the list fails with `no row
+  verdict in Ns` instead of reading as a row TIMEOUT.
+- **Proved with a stub docker** that answers the build and never answers the row: with
+  `MUTATION_TRIALS_STALL_TIMEOUT=2` the trial printed `FAIL trial — no row verdict in 2s; the list was
+  stopped so the job's remaining time is not spent on it` and exited 1 in 3 s. A second stub that answers
+  each row after a second and the control with `Passed!` ran both rows and exited 0 with a 5 s interval, so
+  the clock resets on verdicts.
+- **Gate:** `MutationTrialTests` **24 passed**; `PlanDocumentTests` 1 passed; `bash -n` clean. Not pushed.
