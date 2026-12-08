@@ -744,8 +744,11 @@ for a list that has never run — because a bound on a row is not a bound on the
 eleven hours, and the job would be killed with the lists after that one never run. That ceiling is also
 capped by what the job has left after reserving every later list's measured time and a ten-minute deferral
 — a stop cannot land before the row in flight returns from its own bound — so one list cannot spend the
-night the later ones need. The ceilings are allowances rather than a budget: the full pass measured on
-2026-12-07 took 5,322 s across the ten lists, 89
+night the later ones need. The caps bound a list rather than the night: the ten row-count defaults are 686
+minutes against the job's 300, and the measured ceilings about 366, so the share above is what ends a night
+several times slower than the logs, by stopping or skipping the lists that no longer fit; only an overridden
+or absent share leaves the job timeout to kill it. The full pass measured on 2026-12-07 took 5,322 s across
+the ten lists, 89
 minutes end to end, which is what the job's 300 covers, and each list's own figure is in the log committed
 beside it. A stopped list fails like a survivor does and the lists after it still run. The list of lists is the directory, so a new
 list is run by being committed. It is also the only check that can kill what a shard could not: a shard over

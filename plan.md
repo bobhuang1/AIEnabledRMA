@@ -1035,9 +1035,13 @@ seconds a row plus five for a list that has never run - because a bound on a row
 the 69-row list is eleven hours, and one hanging list would take the night; a ceiling is also capped by what
 the job has left after reserving every later list's measured time and a ten-minute deferral — a stop waits
 for the row in flight — so neither a list whose rows each hang nor the row that outlives its stop can spend
-the night the later ones need. The ceilings are allowances, not
-a budget: the full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89 minutes end to end,
-which is what the job's 300 covers; a stopped list fails and the lists after it still run. And the budget's
+the night the later ones need. The caps bound a list and not the night: the ten row-count defaults sum to
+686 minutes against the job's 300, and the measured ceilings to about 366, so a night several times slower
+than the committed logs cannot run every list to completion inside the job; the share above is what ends it,
+stopping the list whose time no longer fits and skipping the ones after it, and only an overridden or absent
+share leaves the job timeout to kill the night. The full pass measured on 2026-12-07 took 5,322 s across the
+ten lists, 89 minutes end to end, which is what the job's 300 covers; a stopped list fails and the lists
+after it still run. And the budget's
 equivalent survivors were arguments in README and plan prose, not records:
 `mutation/baseline.json` now carries a `reasons` map keyed by the exact keys in `survivingMutants`, the two
 must be the same set, each reason has to be a sentence, and the three that had only prose are

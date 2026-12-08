@@ -4571,3 +4571,19 @@ journal.
   need the owner inputs they name, row 6 is optional, and row 7 needs a push.
 - **Gate:** `MutationGateTests` and `PlanDocumentTests` **60 passed, 0 failed**; a first attempt whose output
   was buffered behind a timed-out tool call was stopped without a result and rerun. Nothing pushed.
+## 2026-12-08 — The caps are recorded as bounding a list, not the night
+
+The driver's header, the plan and the README still said the ceilings were "allowances rather than a budget",
+which stopped being true when the job share began reserving the later lists; a reader could take the caps for
+the night's guard.
+- **What the three now say.** A logged list is capped at 3x its committed log + 10 minutes, a never-run list
+  at 240 s a row + 5; the row-count defaults sum to 686 minutes against the job's 300 and the measured
+  ceilings to about 366, so the caps cannot hold a night several times slower than the logs inside the job.
+  The share is what ends such a night — stopping the list whose time no longer fits and skipping the ones
+  after it — and the job timeout is the guard only when the share is overridden or removed.
+- **Checked against the code, not the premise.** The share's reserve and the `remaining` cap are unchanged;
+  the worst-case test still lands on the 290-minute allowance exactly (leftover 0), and the live pass under
+  the caps stopped nothing. The record states the caps' limit without claiming the job timeout is what a
+  slow night meets while the share is in place.
+- **Gate:** `MutationTrialTests`, `MutationGateTests` and `PlanDocumentTests` **83 passed, 0 failed**; `bash
+  -n scripts/mutation-trials.sh` clean. Not pushed.

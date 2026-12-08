@@ -33,11 +33,14 @@
 # with the lists after the bad one never run. The ceiling is also capped by what the job has left - 290
 # minutes, ten inside the workflow's 300 for checkout and the upload - after reserving every later list's
 # measured time, five minutes for its build and control and its own deferral, so a list whose rows each hang
-# cannot take the night the later ones need. The ceilings are still allowances rather than a budget the job
-# is fitted to:
-# the full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89 minutes end to end, what the
-# job's 300 minutes covers - and each list's own figure is in the log committed beside it, which is what the
-# ceilings are checked against. A stopped list fails like a survivor does, and the lists after it are still
+# cannot take the night the later ones need. The caps bound a list, not the night: ten lists at the row-count
+# default are 686 minutes against the job's 300, and the measured ceilings sum to about 366, so a night
+# several times slower than the committed logs cannot run every list to completion inside the job. The share
+# above is what ends such a night - stopping the list whose time no longer fits and skipping the ones after
+# it - and only an overridden or removed share leaves the job timeout to kill the run with the later lists
+# unrun. The full pass measured on 2026-12-07 took 5,322 s across the ten lists - 89 minutes end to end,
+# what the job's 300 minutes covers - and each list's own figure is in the log committed beside it, which is
+# what the ceilings are checked against. A stopped list fails like a survivor does, and the lists after it are still
 # attempted. MUTATION_TRIALS_LIST_TIMEOUT overrides both ceilings, which is how a bound is proved with
 # seconds rather than an hour.
 #
