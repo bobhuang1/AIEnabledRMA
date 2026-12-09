@@ -1316,6 +1316,9 @@ one listener and keeps the instruments.
 `deploy/prod.env.example` to `prod.env` (ignored by git) and fill it in; compose refuses to start while any
 required value is missing.
 
+The operations runbook is [`docs/operations.md`](docs/operations.md): deploy, rollback, restore,
+certificate renewal and key rotation, with the command and the check for each.
+
 - Every image names the commit it was built from, in its label and in the RAG host's first log line.
   Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
   commit, refuses when git cannot name one rather than labelling the images `unknown`, and runs

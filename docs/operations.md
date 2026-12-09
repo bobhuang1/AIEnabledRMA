@@ -1,0 +1,393 @@
+# Operations runbook
+
+This runbook covers five jobs on the production pack: deploy, roll back, restore the database,
+renew the TLS certificate, and rotate a key. It follows `docker-compose.prod.yml` and the scripts
+in `scripts/`. The MCP tool server has its own runbook in [`mcp.md`](mcp.md).
+
+Run every command from the checkout that holds `prod.env`. Each block below assumes this setup:
+
+```bash
+cd /srv/aienabledrma
+COMPOSE="docker compose -f docker-compose.prod.yml --env-file prod.env"
+```
+
+A value from `deploy/prod.env.example` stops a host at startup. The host names the setting and
+exits. This is deliberate: the example values are published in this repository. A rotation that
+pastes a placeholder therefore shows up as a host that will not start, not as a site with a known
+key.
+
+## What lives where
+
+| What | Where | Notes |
+|---|---|---|
+| Checkout, `prod.env`, `deploy/releases.log` | `/srv/aienabledrma` | `prod.env` and `releases.log` are ignored by git |
+| Backup credentials | `/etc/aienabledrma/rclone.conf`, `/etc/aienabledrma/backup.age.key` | the key must not travel with the objects it opens |
+| Database data | the `pgdata` volume | reach it through the `postgres` container; it publishes no port |
+| Certificates and ACME account | the `caddy-data` volume | deleting the volume means new issuance |
+| Backup units | `deploy/rma-backup.service`, `deploy/rma-backup.timer` | 01:20 nightly, `Persistent=true` |
+
+Two keys guard the operational endpoints, and they are different values:
+
+- `RMA_OPERATIONS_KEY` is the Web host's key. It guards `/metrics` and the detail of `/health`.
+- `RAG_ADMIN_KEY` is the RAG host's key. It guards `/diagnostics`, `/retrieve` and `/rag/reload`.
+
+Both travel in the `X-Rag-Admin-Key` header. Do not copy one value into the other setting.
+
+## Signs that the pack is healthy
+
+```bash
+$COMPOSE ps
+curl -fsS "https://$RMA_WEB_HOST/health/ready"      # 200: the database is reachable
+curl -fsS -H "X-Rag-Admin-Key: $OPERATOR_KEY" "https://$RMA_WEB_HOST/metrics" | head -3
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$RMA_MCP_HOST/mcp" \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"runbook","version":"1"}}}'
+```
+
+`/health/ready` and `/health` answer `200` without a key. `/metrics` needs the header, set to
+`RMA_OPERATIONS_KEY`. The MCP request answers `401`, because it carries no token. `/health` alone
+does not check the database. Read `/health/ready` for that.
+
+## 1. Deploy
+
+### Before you deploy
+
+```bash
+git fetch && git status --short        # the tree must be clean for a reproducible build
+git log -1 --format='%H %s'
+scripts/verify-compose.sh              # resolves the pack without starting it
+```
+
+`scripts/verify-compose.sh` catches a renamed variable, a broken anchor, and a
+`condition: service_healthy` that waits for a service with no health probe. It starts nothing.
+
+### Deploy and record
+
+```bash
+scripts/prod-release.sh
+```
+
+This runs `scripts/prod-up.sh`, which names the commit in `GIT_REVISION` and runs
+`up -d --build`. Then it records the release in `deploy/releases.log`: one line with the UTC time,
+the commit, and the image reference and image id of `web`, `mcp` and `rag`.
+
+It refuses, and writes nothing, when a service is not running, when an image carries no commit, or
+when the three images name two different commits. A record that names part of the pack cannot be
+rolled back to.
+
+To record a pack that is already running, for example after a reboot:
+
+```bash
+scripts/prod-release.sh record
+```
+
+### After you deploy
+
+1. `$COMPOSE ps` shows `proxy`, `postgres`, `web`, `mcp`, `rag` and `ollama`. The application
+   services read `healthy`.
+2. The checks in "Signs that the pack is healthy" pass.
+3. `$COMPOSE logs web --tail 50` has no startup refusal. In Production the corpus needs a
+   `reviewed_by` and a `reviewed_at` on every article; a new article without them stops the host
+   with an error that names the file.
+4. `$COMPOSE logs proxy --tail 20` has no certificate error.
+
+The old containers keep running until the new images are built successfully. A failed build leaves
+the previous release in service, and the release record is not touched. Fix the build, then repeat.
+
+A deploy does not change the database content. A corpus change needs a new image, because the RAG
+host reads the corpus at startup.
+
+### When to roll back instead of debug
+
+Roll back when the new release refuses to start, when a health probe does not pass, or when a
+customer path fails and the cause is not obvious in the first minutes. Keep debugging on the
+previous release, and ship a forward fix.
+
+## 2. Roll back
+
+A rollback puts back the images of the release before the running one. It builds nothing, so it
+cannot fail on a feed, a lock file, or a commit that no longer compiles.
+
+```bash
+DRY_RUN=1 scripts/prod-rollback.sh    # read the record and check the images; change nothing
+scripts/prod-rollback.sh
+```
+
+The script re-tags each recorded image id onto the reference it came from, then runs
+`scripts/prod-up.sh up -d --no-build`. On success it appends a line to `deploy/releases.log` marked
+`rollback-of=<the release it left>`.
+
+It exits 3, and changes nothing, in three cases:
+
+| Exit 3 because | What to do |
+|---|---|
+| No record, or fewer than two releases in it | There is nothing to go back to. Fix forward. |
+| The previous line does not name `web`, `mcp` and `rag` | The line is not a release. Use the last line that names all three. |
+| An image from that release is no longer on the host | `docker image prune` removed it. Build that commit again, or fix forward. |
+
+**A rollback moves code, not the schema.** The deployed image never downgrades the database. If the
+release you leave behind added a migration, the earlier image may not run against the current
+schema. Check before you roll back:
+
+```bash
+git log --oneline <previous-commit>..<current-commit> -- 'src/AIEnabledRma.Data/Migrations/*'
+```
+
+If this prints a migration, a forward fix is the safe path. A restore is the other one, and it
+loses the data written since the last dump.
+
+After a rollback, run the health checks again, and record the outcome in the incident notes.
+
+## 3. Restore the database
+
+### What recovery you have
+
+- One encrypted dump each night at 01:20, copied off the host, pruned to `BACKUP_KEEP_DAYS` (14 by
+  default) on both sides.
+- No write-ahead-log archiving. The newest dump is the only recovery point. The recovery point
+  objective is therefore up to 24 hours, and the recovery time objective is the length of the
+  restore.
+- `deploy/rma-backup.timer` has `Persistent=true`, so a night missed during downtime runs at boot.
+- A dump needs `backup.age.key`. Without that key there is no restore. Keep a copy of the key on a
+  different host from the destination.
+
+The mechanics are proved by `scripts/restore-drill.sh`, which dumps a seeded database, pushes the
+copy off the host, deletes the local copies, fetches the newest object back, restores it into a
+second database, migrates it and compares every row count. Run it on a schedule and after every
+change to `scripts/backup.sh`:
+
+```bash
+scripts/with-age.sh scripts/restore-drill.sh
+```
+
+### Restore in an incident
+
+1. Tell the users that the site is read-only, then stop the writers. Keep the database and the
+   proxy up.
+
+   ```bash
+   $COMPOSE stop web mcp
+   ```
+
+2. Keep the broken state. You may need it to find the cause, and a restore overwrites it.
+
+   ```bash
+   set -a; . ./prod.env; set +a      # what the backup unit does
+   scripts/backup.sh backup
+   ```
+
+3. Fetch the newest off-host dump. It prints the name of the decrypted file in
+   `BACKUP_STAGING` (`/var/backups/aienabledrma` by default).
+
+   ```bash
+   dump=$(scripts/backup.sh fetch)
+   ```
+
+   `scripts/backup.sh list` shows what the destination holds, oldest first. If the newest object is
+   older than expected, read `journalctl -u rma-backup.service` before you restore.
+
+4. Put the dump into the database container and restore it into the live database.
+
+   ```bash
+   docker cp "/var/backups/aienabledrma/$dump" "$($COMPOSE ps -q postgres):/tmp/restore.dump"
+   $COMPOSE exec -T postgres sh -c \
+     'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error /tmp/restore.dump'
+   ```
+
+   `--exit-on-error` is required. Without it `pg_restore` reports errors and exits zero, and a
+   restore that skipped half the tables looks like a success.
+
+5. Migrate the restored database, and prove that nothing is pending.
+
+   ```bash
+   $COMPOSE run --rm reconcile-payments migrate
+   $COMPOSE run --rm reconcile-payments migrations    # Pending: (none)
+   ```
+
+6. Start the writers and check the pack.
+
+   ```bash
+   scripts/prod-up.sh up -d --no-build web mcp
+   ```
+
+   Run the health checks, open one return by its RMA number, and run one payment sweep:
+
+   ```bash
+   $COMPOSE run --rm reconcile-payments --older-than 24
+   ```
+
+7. Write down the dump name, the time of the restore, and the data window that was lost. The window
+   runs from the dump's timestamp to the start of the incident.
+
+If the destination cannot be reached during the incident, look in `BACKUP_STAGING` first. The
+staging directory keeps the copies of the last `BACKUP_KEEP_DAYS` days.
+
+## 4. Renew the TLS certificate
+
+Caddy obtains and renews both certificates by itself. There is no cron job and no certificate file
+to renew by hand. Caddy renews when about one third of the certificate's lifetime is left, so a
+90-day certificate is renewed about 30 days before it expires. The certificate and the ACME account
+live in the `caddy-data` volume.
+
+Renewal needs four things:
+
+1. `RMA_WEB_HOST` and `RMA_MCP_HOST` resolve to this host, from the public internet.
+2. Ports 80 and 443 reach the proxy. Let's Encrypt validates over HTTP-01 or TLS-ALPN-01.
+3. `ACME_EMAIL` is a real address in a real domain. The address gets the expiry warnings.
+4. The `caddy-data` volume is intact.
+
+### Check the certificate
+
+```bash
+echo | openssl s_client -connect "$RMA_WEB_HOST:443" -servername "$RMA_WEB_HOST" 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -enddate
+$COMPOSE logs proxy --since 720h | grep -iE 'certificate|renew' | tail -10
+```
+
+Run the same `openssl` command for `$RMA_MCP_HOST`. The RAG host has no certificate: it is
+internal only, and the Caddyfile does not publish it.
+
+### Renew now
+
+Caddy renews what is due when it starts. To make it check now:
+
+```bash
+$COMPOSE up -d --force-recreate proxy
+```
+
+This keeps the volume, so a certificate that is still valid is reused. To change the Caddyfile:
+
+```bash
+$COMPOSE exec proxy caddy validate --config /etc/caddy/Caddyfile
+$COMPOSE exec proxy caddy reload --config /etc/caddy/Caddyfile
+```
+
+`caddy validate` prints `Valid configuration` and changes nothing. Under Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` before a command that passes a container path: the shell rewrites
+`/etc/caddy/Caddyfile` into a Windows path, and the command then fails on a file it cannot open.
+
+### When renewal fails
+
+This is what a failed issuance looks like on a demo stack that used an address in a reserved
+domain. The lines come from `$COMPOSE logs proxy`:
+
+```text
+"logger":"tls.obtain","msg":"could not get certificate from issuer",
+  "error":"HTTP 400 urn:ietf:params:acme:error:invalidContact -
+  Error validating contact(s) :: contact email has invalid domain: Domain name does not end with a valid public suffix (TLD)"
+"logger":"tls.obtain","msg":"will retry","attempt":39,"retrying_in":21600
+```
+
+Read the error text, not the retry count. It names the fault: a bad contact address, a hostname that
+does not resolve, or a port that does not answer. Caddy retries with a growing delay for a month, so
+the site does not recover by itself after the cause is fixed; correct the value and recreate the
+proxy.
+
+Do not delete the `caddy-data` volume to force a renewal. Let's Encrypt limits repeat issuance for
+the same names, so repeated deletion can lock the host out of new certificates for a week. If the
+volume is lost, accept one new issuance and check the log afterwards.
+
+`ACME_EMAIL` and both hostnames are read from `prod.env` when the proxy container is created.
+Changing them in `prod.env` does nothing until you recreate the proxy:
+
+```bash
+$COMPOSE up -d --force-recreate proxy
+```
+
+## 5. Rotate a key
+
+Every secret has three places: where it is made, where the pack reads it, and what proves the new
+value works. Do the steps in this order, and revoke the old value last.
+
+| Secret (`prod.env` name) | Read by | Made or changed at | Restart | Proof |
+|---|---|---|---|---|
+| `POSTGRES_PASSWORD` | web, mcp, ops | the database (`ALTER ROLE`), then `prod.env` | `web`, `mcp` | `/health/ready` is 200 |
+| `RMA_OPERATIONS_KEY` | web | `prod.env` | `web` | `/metrics` is 200 with the new key, 404 with the old |
+| `RAG_ADMIN_KEY` | rag | `prod.env` | `rag` | `rag` reads `healthy` in `$COMPOSE ps` |
+| `OIDC_OPERATOR_CLIENT_SECRET` | web | the identity provider, client `rma-operator` | `web` | an operator signs in at the back office |
+| `STRIPE_SECRET_KEY` | web, ops | the Stripe dashboard | `web` | a sweep runs: `reconcile-payments --older-than 24` |
+| `STRIPE_WEBHOOK_SECRET` | web | the Stripe webhook endpoint | `web` | "Send test event" answers 200 in Stripe |
+| `AI_API_KEY` | web | the model provider | `web` | one wizard triage completes |
+| `EMBEDDINGS_API_KEY` | web, `kb-ingest` | the embedding provider | `web` | `kb-ingest` exits 0 |
+| `MCP_CLIENT_ID` (allow-list) | mcp | the identity provider, then `prod.env` | `mcp` | 401 without a token, 200 with one |
+| `backup.age.key` | `scripts/backup.sh` | `age-keygen` on the host | nothing | `backup` then `fetch` |
+| `rclone.conf` | `scripts/backup.sh` | the storage provider | nothing | `scripts/backup.sh list` |
+
+Recreate only the services in the table:
+
+```bash
+scripts/prod-up.sh up -d --no-build web
+```
+
+This starts no build, so the running release stays the running release.
+
+### Database password
+
+The password in `prod.env` is used by the containers. The server's password is the one stored in
+PostgreSQL. Change both, and expect a short outage between the two steps.
+
+```bash
+# 1. the new value goes in prod.env
+# 2. change it in the server; the container's own variables name the role and the database
+$COMPOSE exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+#    ALTER ROLE <the POSTGRES_USER value> WITH PASSWORD '<the new value>';
+# 3. recreate the clients
+scripts/prod-up.sh up -d --no-build web mcp
+```
+
+Do not restart the `postgres` container for this. `POSTGRES_PASSWORD` is read only when the data
+directory is first created, so a restart changes nothing. If step 3 fails, set the password back in
+the database and in `prod.env`, and recreate the clients.
+
+### Operator and RAG admin keys
+
+Generate two new random values, one for `RMA_OPERATIONS_KEY` and one for `RAG_ADMIN_KEY`. Put both
+in `prod.env`, because the two hosts need different values. Then recreate `web` and `rag`. To prove
+the change, send the header with the new value and with the old one:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
+```
+
+A refusal is `404`, not `401`. The endpoints are not advertised, so a caller that was not told they
+exist is not told they do.
+
+The RAG host is not published by Caddy, so its key has no outside endpoint to test. Its proof is
+that it starts: a placeholder or empty key stops the host at startup outside Development. Check
+`$COMPOSE ps rag` and `$COMPOSE logs rag --tail 20`.
+
+### Stripe webhook secret
+
+Roll the secret on the endpoint in the Stripe dashboard, put the new value in
+`prod.env`, then recreate `web`. Events that arrive in between fail the signature check and Stripe
+retries them, so a short window is safe. Recreate the ops service only when it runs next; it reads
+`prod.env` at each run.
+
+### Identity provider client secret
+
+Regenerate the `rma-operator` client secret in the identity provider, put it in `prod.env`, and
+recreate `web`. The MCP host checks tokens against the issuer's keys, so it needs no change for this
+secret. Changing `MCP_CLIENT_ID` is a different job: it is an allow-list, and it needs `mcp`
+recreated.
+
+### Backup key
+
+```bash
+age-keygen -o /etc/aienabledrma/backup.age.key.new
+# put the new file in place as backup.age.key, keep the old file aside
+scripts/backup.sh backup
+scripts/backup.sh fetch
+```
+
+The old key stays valid for the objects that were written with it, so keep it until
+`BACKUP_KEEP_DAYS` days have passed. Prove the whole path with
+`scripts/with-age.sh scripts/restore-drill.sh` after the change.
+
+## What this runbook does not cover
+
+- Writing a schema migration, and the review rule for a corpus article: see `AGENTS.md` and
+  `knowledge-base/README.md`.
+- The identity provider's realm, the token flows and the MCP transport: see [`mcp.md`](mcp.md).
+- Choosing an embedding model, and turning the vector store on: see the "Knowledge store" section of
+  `README.md`.
