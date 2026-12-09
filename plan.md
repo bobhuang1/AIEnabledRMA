@@ -976,6 +976,20 @@ rag, or when an image was pruned. `ReleaseRecordTests` runs both scripts against
 `true`/`false` for the image check: a record the release writes is one the rollback picks, and each
 refusal is exercised with the record left unchanged.
 
+**Added 2026-12-09: the three numbers an operator would otherwise read logs for.**
+`/metrics` on the web host answers in the Prometheus text format with `rma_triage_outcomes_total`
+(by the class the workflow acts on, with the failure reason), `rma_retrieval_fallbacks_total` (by
+`embedding`, `model-mismatch` or `store`) and `rma_payments_failures_total` (by the stage that
+refused the attempt). The endpoint sits behind the same operator key, fixed-time compare and 404
+refusal as `/health`'s detail. The instruments are `System.Diagnostics.Metrics` counters in
+`RmaMetrics`, recorded where the decision is made — the pipeline counts every return through one
+wrapper, the hybrid retriever counts each of its three catch blocks, and the Stripe gateway counts
+each refusal it returns plus a webhook it would not accept — and `MetricsSnapshot` listens to the
+meter and renders it, so no exporter package is added. Every series is seeded at 0 when the host
+starts, because a missing series and a zero look the same to a dashboard and only one is true.
+`MetricsTests` asserts each counter's change through its own listener, the document's shape before
+the first request, and that the host maps the path behind `RagAdminGate`.
+
 ## 6. Order of work
 
 | Step | Workstreams | Why this order |

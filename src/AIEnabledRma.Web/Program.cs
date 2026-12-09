@@ -3,6 +3,7 @@ using AIEnabledRma.Ai;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Domain.Rma;
@@ -166,6 +167,10 @@ if (builder.Environment.IsProduction())
 
 var app = builder.Build();
 
+// The listener behind /metrics. Created with the host rather than on the first scrape: a listener
+// that started later would report every measurement before it as zero, for the life of the process.
+var metrics = new MetricsSnapshot();
+
 // Which commit this process is, before any guard below can refuse to start: the same line, from the
 // same build argument, as the image label and the RAG host's first line. A container is what an
 // operator can ask, and `docker inspect` should not be the only way to get an answer.
@@ -263,6 +268,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
                 time.GetUtcNow(),
                 stripe.Value.WebhookToleranceSeconds))
         {
+            RmaMetrics.RecordPaymentFailure("webhook");
             return Results.BadRequest();
         }
 
@@ -279,6 +285,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
 
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
             {
+                RmaMetrics.RecordPaymentFailure("webhook");
                 return Results.BadRequest();
             }
 
@@ -427,6 +434,15 @@ app.MapGet("/health", (
     IClock clock,
     CancellationToken cancellationToken) =>
     HealthDetailsAsync(context, operatorKey, holder, chatModel, operations, clock, cancellationToken));
+
+// What triage decided, how retrieval answered and which payments did not complete, without an
+// operator reading the log. The same key, gate and refusal as /health's detail: these numbers
+// describe the deployment, and a caller who is nobody gets the 404 the other operator endpoints
+// give rather than a body that confirms the path exists.
+app.MapGet("/metrics", (HttpContext context) =>
+    RagAdminGate.IsAllowed(context, operatorKey)
+        ? Results.Text(metrics.Render(), "text/plain; version=0.0.4; charset=utf-8")
+        : Results.NotFound());
 
 // The nightly reconciliation is a one-shot process on a timer, so a timer that stopped leaves an
 // empty review queue behind and nothing else: the same screen a healthy sweep leaves. Its own run

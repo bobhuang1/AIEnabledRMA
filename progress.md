@@ -4882,3 +4882,34 @@ when it is needed.
   is in `.gitignore`; `plan.md` P11 records the path.
 - **Not checked:** the deploy path itself needs `prod.env` and a started pack, so `record` is what
   the tests run; `prod-up.sh` and `docker compose` are unchanged.
+
+## 2026-12-09 — Triage, retrieval and payments have counters an operator can read
+
+An operator could answer "what is triage doing", "is retrieval falling back" and "are payments
+failing" only by reading log lines that had to be written beforehand. They are counters now, and
+one gated endpoint serves them.
+- **`RmaMetrics`** (`AIEnabledRma.Domain/Observability`): a `Meter` named `AIEnabledRma` with three
+  counters — `rma.triage.outcomes`, `rma.retrieval.fallbacks`, `rma.payments.failures` — and the
+  class each outcome falls in, by the same rules `RmaWorkflow` uses (refused, failed, below the
+  review threshold, resolved, guided).
+- **Where each is recorded:** `TriagePipeline.TriageAsync` is now a wrapper around the existing
+  body and counts the single result every path returns, so a new verdict class cannot be missing
+  from the counter. `HybridKnowledgeRetriever` counts its three catch blocks. `StripePaymentGateway`
+  counts every failure it returns (authorize, declined, capture, lookup, void), and the webhook
+  counts a delivery it would not accept.
+- **`MetricsSnapshot`:** a `MeterListener` that keeps the totals and renders the Prometheus text
+  format, with `_total` names and `# TYPE ... counter`. Every fixed series is seeded at 0 when the
+  listener starts, so a fresh host reports zeros rather than an empty body.
+- **`/metrics`** on the web host, behind the operator key `/health`'s detail already uses:
+  fixed-time header compare, loopback when no key is set, 404 on refusal, `text/plain; version=0.0.4`.
+  The listener is created with the host, not with the first scrape.
+- **Tests:** `MetricsTests`, 6 facts, each reading the meter through its own `MeterListener` and
+  asserting the change it caused: guided, resolved and review through the real pipeline; refused
+  and a failed model call apart; a store at a closed port counted as `store` while the canned
+  lexical list answers; a 402 from Stripe counted as `authorize`; the document's zeroed series and
+  its first increment; and `Program.cs` mapping `/metrics` behind `RagAdminGate`.
+- **Docs:** README gains a "Metrics" section with the scrape line and the label sets; `plan.md` P11
+  records the counters.
+- **Not checked:** no host was booted for a real scrape, so the endpoint's 200 and its 404 were
+  pinned in the source rather than requested. The webhook counter is compiled and read in
+  `Program.cs`, not exercised by a posted event here.

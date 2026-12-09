@@ -1,4 +1,5 @@
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Triage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -67,17 +68,20 @@ public sealed class HybridKnowledgeRetriever(
                 ex,
                 "The embedding model {Model} is unreachable, so retrieval fell back to the lexical index; answers are lexical-only until it answers. Start it with `docker compose --profile ollama up -d ollama` and pull the model with `docker compose exec ollama ollama pull nomic-embed-text`, or set Embeddings:Provider=hashing for an offline run.",
                 ex.ModelName);
+            RmaMetrics.RecordRetrievalFallback("embedding");
             return await fallback.RetrieveAsync(query, cancellationToken);
         }
         catch (EmbeddingModelMismatchException ex)
         {
             // Configuration error, not an outage: the store was built with another model.
             logger.LogError(ex, "Embedding model mismatch; serving from the in-memory article index until the store is re-embedded.");
+            RmaMetrics.RecordRetrievalFallback("model-mismatch");
             return await fallback.RetrieveAsync(query, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Vector store retrieval failed; serving from the in-memory article index.");
+            RmaMetrics.RecordRetrievalFallback("store");
             return await fallback.RetrieveAsync(query, cancellationToken);
         }
 

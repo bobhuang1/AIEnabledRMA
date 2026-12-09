@@ -1245,6 +1245,35 @@ is broken" to a customer: the loaded knowledge base (including per-file load err
 configured AI provider. It does **not** check the database. Do not wire this endpoint into a
 liveness or readiness probe and read a green result as "the app can serve returns".
 
+## Metrics
+
+`GET /metrics` answers with the three counters an operator needs without reading the log: what
+triage decided, whether retrieval answered from the vector store or fell back to the lexical
+index, and which payments did not complete. The body is the Prometheus text format, so a scraper
+reads it as it is.
+
+```bash
+curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
+```
+
+- The gate is the operator key that `/health`'s detail and the RAG admin endpoints already use:
+  the header is compared in fixed time, loopback is admitted when no key is configured, and a
+  refusal is a 404 rather than a body that confirms the path exists.
+- `rma_triage_outcomes_total{outcome=...,reason=...}` counts each triage by the class the
+  workflow acts on — `refused`, `failed`, `review`, `guided` or `resolved` — with the failure
+  reason beside it (`model-call-failed`, `schema-validation-failed`, `pii-in-output`).
+- `rma_retrieval_fallbacks_total{reason=...}` counts a query the vector store could not answer and
+  the lexical index did: `embedding`, `model-mismatch` or `store`.
+- `rma_payments_failures_total{stage=...}` counts a payment attempt that did not complete, by the
+  stage that refused it: `authorize`, `declined`, `capture`, `void`, `lookup` or `webhook`.
+- Every series is present from startup with a value of 0, so a dashboard can tell "zero" from
+  "missing". The counters live in the process, so they reset with the host — what a rate query
+  over a counter expects.
+
+The counters are `System.Diagnostics.Metrics` instruments in `AIEnabledRma.Domain`
+(`RmaMetrics`), written where each decision is made, and `MetricsSnapshot` turns them into the
+text document. No exporter package is added: a deployment that grows a collector replaces that
+one listener and keeps the instruments.
 ## Production
 
 `docker-compose.prod.yml` runs the web host, the MCP server (HTTP) and the RAG host behind Caddy

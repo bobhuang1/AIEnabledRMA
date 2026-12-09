@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
@@ -60,6 +61,20 @@ public sealed partial class TriagePipeline(
     private static partial Regex StrayFenceRegex();
 
     public async Task<TriageResult> TriageAsync(
+        TriageRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await TriageCoreAsync(request, cancellationToken);
+
+        // Counted where every path leaves, rather than at each return: a verdict class added later
+        // cannot then be missing from the counter an operator reads. The threshold is the one the
+        // workflow queues on, so the number and the queue answer the same question.
+        RmaMetrics.RecordTriage(result, _policy.HumanReviewConfidenceThreshold);
+
+        return result;
+    }
+
+    private async Task<TriageResult> TriageCoreAsync(
         TriageRequest request,
         CancellationToken cancellationToken)
     {
