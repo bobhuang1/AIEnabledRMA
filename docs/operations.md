@@ -81,6 +81,35 @@ To record a pack that is already running, for example after a reboot:
 scripts/prod-release.sh record
 ```
 
+### Keep the images a rollback needs
+
+The record names an image id. It does not keep the image. This host stores images in the containerd
+store, and a build that reuses a service's own tag removes the image that tag named: no untagged
+copy stays behind. The deploy therefore takes the images a rollback needs, and the rollback then
+stops with exit 3. Keep the running images under a second tag before every deploy:
+
+```bash
+keep_running() {
+  for service in web mcp rag; do
+    id=$(docker inspect --format '{{.Image}}' "$($COMPOSE ps -q "$service")")
+    docker tag "$id" "rma-keep:$service-$(printf '%s' "${id#sha256:}" | cut -c1-12)"
+  done
+}
+keep_running                     # before the build, not after it
+```
+
+Two tags now name each image: the reference compose looks up, and `rma-keep:<service>-<id>`. The
+build replaces the first and cannot take the second, so the release stays rollable back to. Without
+the step, the next deploy removes the earlier release's images, and `scripts/prod-rollback.sh`
+reports that it cannot find one of them.
+
+The sets add up, one per release. A prune takes them, because no container uses them, and the way
+back goes with them:
+
+```bash
+docker image prune -a
+```
+
 ### After you deploy
 
 1. `$COMPOSE ps` shows `proxy`, `postgres`, `web`, `mcp`, `rag` and `ollama`. The application
@@ -117,13 +146,17 @@ The script re-tags each recorded image id onto the reference it came from, then 
 `scripts/prod-up.sh up -d --no-build`. On success it appends a line to `deploy/releases.log` marked
 `rollback-of=<the release it left>`.
 
+The `up` names no service, so it recreates the three whose image changed and starts any service of
+the pack that is stopped. It leaves the images of the release it left behind untagged. Run the
+script again and it goes back to that release, because that is the line before the one now live.
+
 It exits 3, and changes nothing, in three cases:
 
 | Exit 3 because | What to do |
 |---|---|
 | No record, or fewer than two releases in it | There is nothing to go back to. Fix forward. |
 | The previous line does not name `web`, `mcp` and `rag` | The line is not a release. Use the last line that names all three. |
-| An image from that release is no longer on the host | `docker image prune` removed it. Build that commit again, or fix forward. |
+| An image from that release is no longer on the host | The deploy that replaced it took it, because this host removes the image whose tag a build reuses; `docker image prune -a` takes a `rma-keep` tag the same way. A rebuild makes a new image id, which the record does not accept. Restore the image from a registry, or fix forward. |
 
 **A rollback moves code, not the schema.** The deployed image never downgrades the database. If the
 release you leave behind added a migration, the earlier image may not run against the current

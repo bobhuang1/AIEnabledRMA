@@ -5021,3 +5021,29 @@ outside every check in the repository.
   the runbook was restored byte for byte afterwards. 7 of 7 pass on the unmodified tree.
 - **Not checked:** nothing starts a container. The commands the runbook gives are still proved by
   `scripts/verify-compose.sh`, the restore drill and the health checks themselves; this pins the words.
+## 2026-12-09 - the rollback section rehearsed on a throwaway project, and corrected
+
+- **Why:** `scripts/prod-rollback.sh` had only ever run against a docker stub (`ReleaseRecordTests`). The
+  claim that a release can be put back had not been carried out on a running pack.
+- **The rehearsal:** a second compose project, `rma-rollback-rehearsal`, built from the pack's own
+  services, with the proxy's published ports overridden (the real `aienabledrma-prod` stack owns 80 and
+  443) and a record of its own. Two releases built from source one commit apart, then a dry run, a
+  rollback, and a second rollback.
+- **What the first attempt found - the deploy destroys the way back.** After the second deploy the first
+  release's three images were gone. Docker 29.9.3 keeps images in the containerd store, and a build that
+  reuses a service's own tag removes the image that tag named, leaving no untagged copy. Both the dry run
+  and the rollback answered "web's image from release 1111111 ... is not on this host" and exited 3.
+  Reproduced with a bare `docker build` of a two-line Dockerfile, so it is the engine, not the pack.
+- **The runbook had the wrong cause.** Its exit-3 table named `docker image prune` as the way an image
+  disappears, and told the operator to build that commit again, which makes a new id the record refuses.
+- **What makes the rollback work, measured:** a second tag on each running image (`rma-keep:<service>-<id>`)
+  keeps the image across the build. With that step before each deploy, the rollback re-tagged all three ids,
+  recreated `web mcp rag`, started the stopped `ollama` and `proxy`, left `postgres` running, appended the
+  `rollback-of=` line, and `/health/ready` answered 200 with the host logging the earlier commit. A second
+  rollback went back to the release it had left.
+- **Runbook:** a new section, "Keep the images a rollback needs", with the command and the prune that undoes
+  it. The rollback section now says the `up` starts stopped services and leaves the release it left behind
+  untagged, and the exit-3 row names the deploy's own build as the usual cause.
+- **Not changed:** the deploy still does not keep those tags itself. `scripts/prod-release.sh` could tag the
+  running images before it builds, and the record would then be self-sufficient; that is a change to the
+  release tool and its stub test rather than to the runbook, so it is left to the owner.
