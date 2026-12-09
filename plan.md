@@ -962,6 +962,20 @@ the latest green run on `main` is `48216134971` at `d19fa46`, and the secrets wo
 - Images pinned by digest, read-only root filesystem, healthchecks with a DB readiness probe separate from
   `/health`.
 
+**Added 2026-12-09: a deploy names itself, and a release can be undone without a rebuild.**
+`scripts/prod-release.sh` deploys through `scripts/prod-up.sh` and then records what is running —
+the commit from each image's `org.opencontainers.image.revision` label and the image id — in
+`deploy/releases.log`, one line per release. It refuses to write a line for a pack that is not
+running all three services, for an image that carries no commit, or for a pack whose services
+name two commits: a record nobody can roll back to is worse than none. `scripts/prod-rollback.sh`
+re-tags the previous release's image ids onto the references compose looks up and runs
+`up -d --no-build`, so the way back is a restart rather than a rebuild that can fail on a feed, a
+lock file or a commit that no longer compiles. It checks every image before it moves any tag, and
+refuses with exit 3 when there is no previous release, when that line does not name web, mcp and
+rag, or when an image was pruned. `ReleaseRecordTests` runs both scripts against a docker stub and
+`true`/`false` for the image check: a record the release writes is one the rollback picks, and each
+refusal is exercised with the record left unchanged.
+
 ## 6. Order of work
 
 | Step | Workstreams | Why this order |

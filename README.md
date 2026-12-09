@@ -1259,6 +1259,15 @@ required value is missing.
   passed instead of the default). A bare `docker compose ... up -d --build` still works and writes
   `unknown`, which is the state the script removes from the documented path;
   `scripts/verify-images.sh` builds the pack with the same value and asserts both places it lands.
+- Every deploy can be named and undone: `scripts/prod-release.sh` runs `scripts/prod-up.sh` and
+  then records the commit and the image id of `web`, `mcp` and `rag` in `deploy/releases.log`
+  (ignored by git, one line per release), reading the commit from the image label so the record
+  names what runs rather than what the checkout says. It refuses a pack that is not running, an
+  image with no commit, or a pack of two commits, and writes nothing. `scripts/prod-rollback.sh`
+  re-tags the release before the running one and starts the pack with `up -d --no-build`, so a
+  rollback is a restart and cannot fail on a feed, a lock file or a commit that no longer builds;
+  it refuses with exit 3, and changes nothing, when there is no previous release, when that line
+  does not name all three services, or when one of its images is no longer on the host.
 - Base images are pinned by digest. All three images copy their lock files and restore with `--locked-mode`, so
   a dependency change that was not committed fails the image build instead of being resolved from the feed.
 - App containers run as non-root with a read-only root filesystem, `no-new-privileges` and no capabilities.

@@ -4854,3 +4854,31 @@ that makes a missing age name that script.
   status paragraph carries the run IDs.
 - **Not done:** rows 2–5 are the owner's to close, row 6 stays off by default, and row 7's
   pull-request half still needs a token.
+
+## 2026-12-09 — A deploy is recorded, and the release before it can be put back
+
+The production pack could be deployed, and could not be undone: `scripts/prod-up.sh` names the
+commit in the image label, and nothing held the image ids a later deploy would overwrite. A
+rollback meant checking out the old commit and rebuilding, which is the step most likely to fail
+when it is needed.
+- **`scripts/prod-release.sh`** deploys through `prod-up.sh`, then reads `web`, `mcp` and `rag`
+  from the running pack: the image reference, the image id, and the commit from the
+  `org.opencontainers.image.revision` label. It appends one tab-separated line to
+  `deploy/releases.log` (git-ignored). It refuses, writing nothing, when a service is not running,
+  when an image carries no commit, and when the three images name different commits.
+- **`scripts/prod-rollback.sh`** reads the release before the running one, checks all three image
+  ids are still on the host, re-tags each onto its reference, and runs
+  `./scripts/prod-up.sh up -d --no-build`. It refuses with exit 3 and changes nothing when the
+  record holds fewer than two releases, when the previous line does not name all three services,
+  or when an image was pruned; it then appends the release now live, marked `rollback-of=<sha>`.
+  `DRY_RUN=1` checks the record and the images and prints the commands.
+- **Tests:** `ReleaseRecordTests`, 8 facts, run both scripts under `bash` with a temporary docker
+  stub and with `true`/`false` as the image check. The record a release writes is the one the
+  rollback picks (the older ids, not the running ones); a dry run leaves the record at two lines;
+  a pack that is not running, a pack of two commits, an image with no commit, one release, a line
+  naming part of the pack, a pruned image and a rollback after a rollback are each exercised,
+  with the record unchanged by every refusal.
+- **Docs:** README's Production section gains the two commands and the refusals; `deploy/releases.log`
+  is in `.gitignore`; `plan.md` P11 records the path.
+- **Not checked:** the deploy path itself needs `prod.env` and a started pack, so `record` is what
+  the tests run; `prod-up.sh` and `docker compose` are unchanged.
