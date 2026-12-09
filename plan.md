@@ -72,7 +72,7 @@ decisions (D1–D6) are in section 4; this table covers the engineering choices 
   `StripePaymentGateway` behind `Payments:Provider=stripe` — manual capture, idempotency keys and a signed
   webhook; the account, keys and card form wait on D5.
 - **Ops:** Dockerfiles for Web and MCP (non-root) and `tools/DbAdmin`.
-- **CI** (`.github/workflows/ci.yml`): pull requests and manual runs only — restore in `--locked-mode`, build
+- **CI** (`.github/workflows/ci.yml`): pushes to `main`, pull requests and manual runs — restore in `--locked-mode`, build
   with `-warnaserror`, the EF model-and-migration comparison, the suite against a `postgres:16` service, a
   refusal when any test was skipped, and a vulnerability audit; actions pinned by commit, `contents: read`.
 
@@ -1017,7 +1017,7 @@ What remains is either a measurement or something only the owner can supply.
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
-| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. | us, on the owner's go |
+| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. The latest push, `1abbd1a`, is green on the same four jobs (`48233006456`) and on the secrets scan (`48233006448`). | us, on the owner's go |
 
 **Order.** The mutation budget first: every shard now passes its budget, so the dispatch on a pushed commit that the row names is done: `main` went up at `5c288c0` and two dispatches at that commit agree on all 192 mutants. Then the two
 owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
@@ -1146,13 +1146,34 @@ as unrunnable here, and both readings were wrong. `images` starts only `web mcp 
 `restore` does need `age` and `age-keygen`, which this machine still does not have, so the official v1.4.0
 release is downloaded, put on PATH for the run and deleted afterwards: nothing is installed.
 `scripts/with-age.sh scripts/verify-all.sh restore` does those three steps, and README's "Restore drill"
-section and `AGENTS.md` give the same line. The auth gate's isolation is the compose container names
+section and `AGENTS.md` give the same line. The drill's own missing-age failure names that script as
+well: a run that stops for a missing `age` prints `scripts/with-age.sh scripts/restore-drill.sh`,
+so a reader who stops there gets the command instead of a trip to the docs. `RestoreDrillScriptTests`
+pins that line. The auth gate's isolation is the compose container names
 and the database directory following `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
 push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
 history. A later push at `066b342` is green on the same four jobs (`48174901668`) and on the secrets scan
 (`48174901269`), and the push at `d19fa46` is green on both as well: `48216134971` on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and `48216134804` over the full history. What is left on that row is one real pull request and the required-job setting.
+
+**Where this stands at 2026-12-09, after the push.** The restore drill's missing-age failure no longer
+names only the binary. It lists what is absent, says the drill needs `age` and `age-keygen`, and prints
+`scripts/with-age.sh scripts/restore-drill.sh`, the one command that downloads the release, puts it on
+PATH for the run and deletes it after; `RestoreDrillScriptTests` pins that line, so the message cannot
+lose the script name again. The docker check is unchanged and still names only `docker`.
+
+`main` went from `344881d` to `1abbd1a`: the commit that moved the download-and-PATH steps into
+`scripts/with-age.sh`, and the one on top of it that makes the drill point at it. CI run `48233006456`
+passed all four jobs — `build-and-test` (restore, build, the model-and-migration comparison, the suite,
+the no-skip guard, the audit, cleanup), `runtime-images`, `auth-flows` and `restore-drill`, the last of
+them installing age on the runner — and the secrets run `48233006448` passed over the full history. Job
+logs need a token this checkout does not have, so the evidence for that run is each job's conclusion and
+its steps, not their output. That closes the last in-tree step this plan had, and it leaves the plan's
+owner rows as they were: rows 2–5 wait on the corpus re-read with a regenerated `REVIEWED.sha256`, a
+provider key for one eval run, the Dataverse tenant and field list, and the Stripe account with the card
+form; row 6 stays off until a deployment pulls a chat model; and row 7's pull-request half still needs
+one real pull request and the required-job setting, which needs a token this checkout does not have.
 
 **The golden sets were measured again, not edited.** Leaving the corpus README out of the fingerprint moved the
 hash the measurements are taken on, so an entry was appended to each set instead of rewriting the old ones:

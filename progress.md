@@ -4836,3 +4836,21 @@ says so.
   `RestoreDrillScriptTests` passed 6 of 6 with a new fact pinning the line, so the message cannot
   lose the script name again.
 - **Not done:** nothing was pushed.
+
+## 2026-12-09 — The last in-tree step goes up, and both workflows pass
+
+The plan's last row that needed only this machine was a push. `main` went from `344881d` to
+`1abbd1a`, the commit that moved the age download into `scripts/with-age.sh` and the one on top of it
+that makes a missing age name that script.
+- **CI:** run `48233006456` at `1abbd1a`, conclusion success. All four jobs passed step by step:
+  `build-and-test` (setup, containers, checkout, setup-dotnet, restore, build, model and migrations,
+  test, the no-skip guard, the audit, cleanup), `runtime-images`, `auth-flows` and `restore-drill`,
+  the last of them installing age on the runner.
+- **Secrets:** run `48233006448` at `1abbd1a`, conclusion success over the full history.
+- **Evidence:** job logs need a token this checkout does not have, so the reading here is each job's
+  conclusion and its steps, not their output.
+- **Plan:** §1's CI bullet now says pushes to `main` as well as pull requests and manual runs, §9's
+  row 7 names this push, §10 records that the drill's failure names the download script, and a new
+  status paragraph carries the run IDs.
+- **Not done:** rows 2–5 are the owner's to close, row 6 stays off by default, and row 7's
+  pull-request half still needs a token.
