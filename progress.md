@@ -4994,3 +4994,30 @@ outside every check in the repository.
 - **Not measured:** a real embedding model. The run used `HashingEmbeddingModel`, which is deterministic
   and offline; a semantic model would change the store's chunks, but not the fusion order that produces
   the parity above.
+## 2026-12-09 - the operations runbook's names are pinned to the files that define them
+
+- **Why:** every name in `docs/operations.md` is defined somewhere else - a script under `scripts/`,
+  `docker-compose.prod.yml`, a host's `Program.cs`, `tools/DbAdmin/Program.cs`. A rename in any of them
+  left a document that reads perfectly and sends an operator to a command that does not exist, and
+  nothing failed.
+- **`OperationsRunbookTests` (7 facts):** the scripts the runbook names exist (the deploy, rollback,
+  backup, restore-drill and age helpers, found by `scripts/*.sh`); the record path
+  (`deploy/releases.log`) and the staging directory (`/var/backups/aienabledrma`) are the defaults
+  `scripts/prod-release.sh`, `scripts/prod-rollback.sh` and `scripts/backup.sh` resolve, the record is
+  ignored by git as the runbook says, and every `deploy/`, `src/` and `docs/` path it names exists; every
+  upper-case setting it names is read by the pack, its scripts or `deploy/prod.env.example`; every
+  required secret the pack takes (`:?set`, named `*KEY`, `*SECRET` or `*PASSWORD`) has a rotation step;
+  the web host reads `RMA_OPERATIONS_KEY` and the RAG host `RAG_ADMIN_KEY`, not the other way round;
+  every service the runbook starts, stops, execs, logs, ps or sweeps is a service the pack defines, and
+  the `ps` list is exactly the services a plain `up` starts; the verbs it runs through
+  `reconcile-payments` are verbs `DbAdmin`'s usage line accepts; every endpoint it curls is mapped by
+  web, the RAG host or the MCP host's default path; and the header it sends is `RagAdminGate.HeaderName`.
+- **The names are read, not repeated:** the pack's services are parsed from `docker-compose.prod.yml`,
+  the settings from that file and the scripts, the routes from the hosts, so the test compares the
+  document with the repository rather than with a list of strings inside the test.
+- **A rename fails it:** with `$COMPOSE stop web mcp` changed to `stop webapp mcp` in the runbook,
+  `Every_service_the_runbook_commands_is_a_service_the_pack_defines` failed alone with
+  "docs/operations.md commands the service webapp, and docker-compose.prod.yml does not define it";
+  the runbook was restored byte for byte afterwards. 7 of 7 pass on the unmodified tree.
+- **Not checked:** nothing starts a container. The commands the runbook gives are still proved by
+  `scripts/verify-compose.sh`, the restore drill and the health checks themselves; this pins the words.
