@@ -4747,3 +4747,24 @@ stack holds caddy's 80 and 443. Read against the pack, that was wrong, and runni
 - **Docs:** `plan.md` now says only `restore` cannot run here, names the date and the count, and records why
   the earlier note was wrong; `AGENTS.md` carries the same rule for the next reader.
 - **Gate:** the images gate, as above. No code changed, and the suite was not rerun. Not pushed.
+## 2026-12-09 — The backup cipher from before age goes, on the day it was dated to go
+
+The restore drill carries the date the pre-age branch stops protecting anything: 2026-12-09, the
+migration on 2026-11-24 plus the retention window and the hour the last old copy was written. That day
+arrived, and the drill failed on it, as it was built to: `scripts/backup.sh` still opened old objects
+with openssl and still defaulted a passphrase file, so two checks were red.
+- **`scripts/backup.sh`:** `decrypt()` is age only. The `Salted__` test, the `openssl enc -d` line, the
+  passphrase check that named the file, the `BACKUP_KEY_FILE` default and the two dates are gone, with
+  their paragraphs. The failure message now names `BACKUP_AGE_IDENTITY`, which is the only key left.
+- **`scripts/restore-drill.sh`:** step 9 of the header, the date it read, the old-format object it
+  planted, the fetch that opened it and the run that refused without a passphrase are gone; `run_backup`
+  no longer takes a key file. What is left is the path the nightly unit takes.
+- **Tests:** the test that pinned the retirement and the one that pinned legacy decryption left with the
+  branch; the drill's test now requires that no old-format path is left. `BackupDurabilityTests` runs 15
+  tests, all passing.
+- **Docs:** README's dated retirement section and the paragraph pointing at it are gone, the legacy
+  paragraph reads in the past tense, and `deploy/prod.env.example` no longer mentions a passphrase.
+- **age:** this machine still has none, so the official v1.4.0 Windows release was downloaded to a temp
+  directory, put on PATH for the run, and deleted afterwards. Nothing was installed.
+- **Gate:** `scripts/verify-all.sh restore` exit 0, **18 checks passed, 0 failed**; the suite exit 0,
+  **939 total, 939 passed, 0 failed, 0 skipped**, 14.8 minutes, no vulnerable package. Not pushed.

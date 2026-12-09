@@ -112,9 +112,12 @@ public sealed class BackupDurabilityTests
         Assert.Contains("age --decrypt --identity \"$(winpath \"$BACKUP_AGE_IDENTITY\")\"", script, StringComparison.Ordinal);
         Assert.Contains("age-keygen -y \"$(winpath \"$BACKUP_AGE_IDENTITY\")\"", script, StringComparison.Ordinal);
 
-        // And nothing writes the old cipher any more: the only openssl left in the script opens the
-        // objects that pre-date the change.
-        Assert.DoesNotContain("openssl enc -aes-256-cbc -pbkdf2", script, StringComparison.Ordinal);
+        // And nothing reads or writes the old cipher any more: the branch that opened the copies
+        // written before the change went with them on 2026-12-09. The history in the header may still
+        // name what was replaced; what must not survive is a line that opens an object with it.
+        Assert.DoesNotContain("openssl enc -d", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("BACKUP_PASSPHRASE", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("BACKUP_KEY_FILE", script, StringComparison.Ordinal);
 
         // Beside rclone.conf by default: deriving the recipient from that directory is what binds
         // the two credentials, and a test that only saw a path would pass on any path.
@@ -170,7 +173,7 @@ public sealed class BackupDurabilityTests
 
     /// <summary>
     /// The encryption is worth what the drill can show about it: the destination is opened with the
-    /// wrong passphrase and has to refuse, and no readable dump may sit beside the ciphertext. A
+    /// wrong identity and has to refuse, and no readable dump may sit beside the ciphertext. A
     /// script that copied the dump and renamed it would pass every other check here.
     /// </summary>
     [Fact]
@@ -241,10 +244,11 @@ public sealed class BackupDurabilityTests
         Assert.Contains("$RCLONE_CONFIG_DIR/backup.age.key", readme, StringComparison.Ordinal);
         Assert.Contains("age-keygen -o /etc/aienabledrma/backup.age.key", readme, StringComparison.Ordinal);
 
-        // And the passphrase of the objects written before the migration, with the window it can be
-        // retired in: a reader who deletes it on the day of the upgrade loses a fortnight of copies.
-        Assert.Contains("BACKUP_KEY_FILE", readme, StringComparison.Ordinal);
-        Assert.Contains("$RCLONE_CONFIG_DIR/backup.passphrase", readme, StringComparison.Ordinal);
+        // And the old passphrase is gone rather than documented: a file named for objects that no
+        // longer exist is a secret with no reader, and the README is where a reader would learn it
+        // was still needed.
+        Assert.DoesNotContain("BACKUP_KEY_FILE", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("/etc/aienabledrma/backup.passphrase", readme, StringComparison.Ordinal);
         Assert.Contains("sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/", readme, StringComparison.Ordinal);
         Assert.Contains("systemctl enable --now rma-backup.timer", readme, StringComparison.Ordinal);
         Assert.Contains("journalctl -u rma-backup.service", readme, StringComparison.Ordinal);
@@ -287,7 +291,7 @@ public sealed class BackupDurabilityTests
         // rather than report a purge that did not happen.
         Assert.Contains("still lists *.dump objects after the purge", script, StringComparison.Ordinal);
 
-        // It opens nothing, so it does not need the key: the host that has lost its passphrase is
+        // It opens nothing, so it does not need the key: the host that has lost its identity is
         // the one with the most plaintext to remove.
         Assert.Contains("if [ \"$MODE\" != purge-plaintext ] && [ \"$MODE\" != list ]; then", script, StringComparison.Ordinal);
     }
@@ -371,82 +375,6 @@ public sealed class BackupDurabilityTests
         Assert.True(success > done, "the purge reports success from inside the settling loop");
     }
 
-    /// <summary>
-    /// The legacy branch and the passphrase file are only needed while an object in the old format is
-    /// still inside the retention window, and nothing recorded when that stopped being true. A branch
-    /// with no last day is a second cipher on a production host for ever, and a passphrase that
-    /// outlives the last copy it opens. The date is written down once, beside the branch it retires;
-    /// the runbook's step is dated with it; and the drill reads it from there rather than keeping a
-    /// copy that would go on proving the branch after the step said to delete it.
-    /// </summary>
-    [Fact]
-    public void The_retirement_of_the_old_cipher_is_dated_and_the_drill_reads_that_date()
-    {
-        var script = Script().ReplaceLineEndings("\n");
-        var readme = RepositoryFile("README.md").ReplaceLineEndings("\n");
-        var drill = RepositoryFile("scripts/restore-drill.sh").ReplaceLineEndings("\n");
-
-        var migrated = Regex.Match(script, @"(?m)^LEGACY_MIGRATED=(\d{4}-\d{2}-\d{2})$");
-        var retires = Regex.Match(script, @"(?m)^BACKUP_LEGACY_RETIRES=(\d{4}-\d{2}-\d{2})$");
-
-        Assert.True(migrated.Success, "scripts/backup.sh no longer records the day the dump format moved to age");
-        Assert.True(retires.Success, "scripts/backup.sh no longer records the day the old format leaves the window");
-
-        // The date is the migration plus the window and one more day, not a number somebody picked:
-        // an object written on the last night before the migration stays inside a BACKUP_KEEP_DAYS
-        // window for that long, and the window runs from the hour it was written. At 23:00 of the
-        // fourteenth day that copy is still there, so retiring that morning is a restore that cannot
-        // open the copy it needs; the day after is the first day with nothing left to open.
-        var window = Regex.Match(script, @"BACKUP_KEEP_DAYS=\$\{BACKUP_KEEP_DAYS:-(\d+)\}");
-
-        Assert.True(window.Success, "scripts/backup.sh no longer defaults BACKUP_KEEP_DAYS");
-
-        var migration = DateOnly.ParseExact(migrated.Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var retirement = DateOnly.ParseExact(retires.Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-        Assert.Equal(migration.AddDays(int.Parse(window.Groups[1].Value, CultureInfo.InvariantCulture) + 1), retirement);
-
-        // The runbook's step is dated with that same day, names the file to delete and the code to
-        // take out with it, and says why not sooner.
-        Assert.Contains(
-            $"### Retiring the objects written before the migration \u2014 {retires.Groups[1].Value}",
-            readme,
-            StringComparison.Ordinal);
-        Assert.Contains(migrated.Groups[1].Value, readme, StringComparison.Ordinal);
-        Assert.Contains("/etc/aienabledrma/backup.passphrase", readme, StringComparison.Ordinal);
-        Assert.Contains("`openssl enc -d`", readme, StringComparison.Ordinal);
-        Assert.Contains("Do not do it early", readme, StringComparison.Ordinal);
-
-        // And the list of what to remove includes this test, by name. Deleting the dates and the
-        // section while it stood would leave the suite red for following the step, and the next
-        // reader would take the step for the mistake rather than the test. The suite is the gate on
-        // the list being complete, and the runbook says so.
-        Assert.Contains("tests/AIEnabledRma.Tests/BackupDurabilityTests.cs", readme, StringComparison.Ordinal);
-        Assert.Contains(nameof(The_retirement_of_the_old_cipher_is_dated_and_the_drill_reads_that_date), readme, StringComparison.Ordinal);
-        Assert.Contains("`scripts/verify-all.sh suite` is the gate on this list", readme, StringComparison.Ordinal);
-
-        // The drill takes the date from the script and does not spell it: a second copy is what would
-        // keep the branch in the gate after the runbook said to remove it.
-        Assert.Contains("sed -n 's/^BACKUP_LEGACY_RETIRES=//p' \"$REPO_ROOT/scripts/backup.sh\"", drill, StringComparison.Ordinal);
-        Assert.DoesNotContain(retires.Groups[1].Value, drill, StringComparison.Ordinal);
-
-        // And it does something on both sides of the date: while the window is open the old-format
-        // object is written and has to open, and from the day it closes the branch and the passphrase
-        // are required gone instead.
-        // On the recorded day itself, not the day after: the date is the first day with no copy left,
-        // so a strict comparison would keep the branch enforced a day past the day the runbook names.
-        var decision = drill.IndexOf("elif [ \"${TODAY//-/}\" -ge \"${LEGACY_RETIRES//-/}\" ]; then", StringComparison.Ordinal);
-        var closed = drill.IndexOf("if grep -q 'openssl enc -d -aes-256-cbc'", StringComparison.Ordinal);
-        var open = drill.IndexOf("elif [ \"$legacy_window\" = open ]; then", StringComparison.Ordinal);
-        var planted = drill.IndexOf("LEGACY_ENC=rma-20991231T235959Z.dump.enc", StringComparison.Ordinal);
-
-        Assert.True(decision > 0, "the drill does not compare today with BACKUP_LEGACY_RETIRES");
-        Assert.True(closed > decision, "the drill does not require the branch gone once the window has closed");
-        Assert.True(open > closed, "the two sides of the date are not alternatives");
-        Assert.True(planted > open, "the drill writes an old-format object without asking whether one can still exist");
-        Assert.Contains("the window closed on $LEGACY_RETIRES", drill, StringComparison.Ordinal);
-    }
-
     [Fact]
     public void The_staging_copy_is_private_and_one_run_cannot_overwrite_another()
     {
@@ -457,66 +385,23 @@ public sealed class BackupDurabilityTests
         // seconds between pg_dump and the cipher, so the mode is set rather than assumed.
         Assert.Contains("chmod 700 \"$BACKUP_STAGING\"", script, StringComparison.Ordinal);
 
-        // A key file written by an editor on Windows carries a CR. A passphrase that silently ends
-        // in one is a different key from the same characters typed on the host, and nobody would
-        // think to look for it.
-        Assert.Contains("head -n 1 \"$BACKUP_KEY_FILE\" | tr -d '\\r'", script, StringComparison.Ordinal);
-
         // The object name is fixed to the second and `rclone copyto` overwrites: a second run inside
         // the same second would replace the copy the first published, which is a night's backup lost
         // without a word.
         Assert.Contains("is already in $BACKUP_STAGING", script, StringComparison.Ordinal);
 
         // Inspecting a destination opens nothing, so it needs no key: a host that has lost the
-        // passphrase still has to be able to say what the destination is holding.
+        // identity still has to be able to say what the destination is holding.
         Assert.Contains("if [ \"$MODE\" != purge-plaintext ] && [ \"$MODE\" != list ]; then", script, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// The migration has two halves, and the second one is only worth anything while old copies
-    /// exist: every object at the destination older than the change is in a format the new code did
-    /// not write, inside a retention window that guarantees there are some. The branch that opens
-    /// them is chosen by what the object is rather than by its name, because both formats carry the
-    /// same `*.dump.enc` name and an operator fetching one does not know which it is.
+    /// The drill restores only the format written today. The copies in the old format were opened by
+    /// a branch that left when retention deleted the last of them, and a drill that went on writing an
+    /// object in that format would be the reason a cipher with no object left stayed in the gate.
     /// </summary>
     [Fact]
-    public void The_dumps_written_before_the_migration_stay_restorable_until_the_window_closes()
-    {
-        var script = Script().ReplaceLineEndings("\n");
-
-        // `openssl enc -salt` writes these eight bytes ahead of the ciphertext; age writes its own
-        // header there instead. A check on the name would be a check on nothing.
-        Assert.Contains(
-            "if [ \"$(head -c 8 \"$source\")\" != 'Salted__' ]; then",
-            script,
-            StringComparison.Ordinal);
-
-        // The old cipher survives in exactly one place, and only to read.
-        Assert.Contains("openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000", script, StringComparison.Ordinal);
-        Assert.Contains("-in \"$(winpath \"$source\")\"", script, StringComparison.Ordinal);
-
-        // Without its passphrase the legacy branch refuses and names the file, rather than returning
-        // nothing or falling through to the identity that cannot open it.
-        Assert.Contains("was written before the migration to age", script, StringComparison.Ordinal);
-        Assert.Contains("which is missing or empty. Nothing was staged.", script, StringComparison.Ordinal);
-
-        // And the passphrase is not required up front: a key being retired must not be able to stop
-        // the nightly backup, which is what a guard around every mode would have done.
-        Assert.Contains(
-            "BACKUP_KEY_FILE=${BACKUP_KEY_FILE:-$RCLONE_CONFIG_DIR/backup.passphrase}",
-            script,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("backup_passphrase=", script, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// A drill that only ever exercises the format written today proves nothing about the fortnight
-    /// of copies the migration left behind. This is the gate on both paths: what leaves the host is
-    /// age, an object in the old format still opens, and the passphrase is needed for that object and
-    /// for nothing else.
-    /// </summary>
-    [Fact]
-    public void The_drill_proves_both_the_new_format_and_the_one_before_it()
+    public void The_drill_restores_the_format_written_today_and_has_no_legacy_branch()
     {
         var drill = RepositoryFile("scripts/restore-drill.sh").ReplaceLineEndings("\n");
 
@@ -526,18 +411,15 @@ public sealed class BackupDurabilityTests
         // What left the host is recognised by its own header, not by the name it was given.
         Assert.Contains("age-encryption.org/v1", drill, StringComparison.Ordinal);
 
-        // An object in the old format is written deliberately, named so `fetch` chooses it, and
-        // compared with the dump it was made from -- restoring something is not the claim.
-        Assert.Contains("openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt", drill, StringComparison.Ordinal);
-        Assert.Contains("LEGACY_ENC=rma-20991231T235959Z.dump.enc", drill, StringComparison.Ordinal);
-        Assert.Contains(
-            "cmp -s \"$STAGING/$legacy_fetched\" \"$STAGING/$fetched\"",
-            drill,
-            StringComparison.Ordinal);
-
-        // The branch is shown to need its passphrase, and the nightly run shown not to.
-        Assert.Contains("run_backup \"$NO_KEY\" fetch", drill, StringComparison.Ordinal);
-        Assert.Contains("run_backup \"$NO_KEY\" backup", drill, StringComparison.Ordinal);
+        // And nothing here writes or opens an object in the format before age: not the cipher, not
+        // the passphrase file, not the date that used to decide when to stop. The plaintext object the
+        // purge check plants is unrelated: it is a readable dump, not a second cipher.
+        Assert.DoesNotContain("openssl", drill, StringComparison.Ordinal);
+        Assert.DoesNotContain("BACKUP_KEY_FILE", drill, StringComparison.Ordinal);
+        Assert.DoesNotContain("BACKUP_LEGACY_RETIRES", drill, StringComparison.Ordinal);
+        Assert.DoesNotContain("LEGACY_ENC", drill, StringComparison.Ordinal);
+        Assert.DoesNotContain("legacy_window", drill, StringComparison.Ordinal);
+        Assert.DoesNotContain("Salted__", drill, StringComparison.Ordinal);
     }
 
     private static string Script() => RepositoryFile("scripts/backup.sh");

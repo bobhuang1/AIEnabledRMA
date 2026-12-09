@@ -1125,15 +1125,19 @@ minutes at `cff2025`. The pushed tip is now `066b342`, whose CI run `48174901668
 `48174901269` are green. Three changes since `cff2025` are measured on their own rather than by the whole
 suite: the loader's timeout test (its class passes 14 of 14), the measurement recording with its tests, and
 the recording guard (9 tests in `GoldenSetRecordingTests`, and the retrieval acceptance test still green
-when it compares). The whole suite has since run on this tree, which is `066b342` plus the guard:
-**941 of 941 passed, 0 skipped, 15.25 minutes**, and the dependency audit found no vulnerable package.
+when it compares). The whole suite has since run on this tree twice: **941 of 941 in 15.25 minutes**
+after the guard, and **939 of 939 in 14.8 minutes** after the backup cipher's last old-format branch
+was retired — two fewer because the tests that pinned that branch left with it. Neither run skipped a
+test, and the dependency audit found no vulnerable package in either.
 A 1/60-scale run of the driver measured the night's share: a night four times slower than the
 committed logs stopped four lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while
 the same night with the share overridden was killed by the job timeout mid-list and four lists never ran.
 Of the gates in `scripts/verify-all.sh`, the suite and the compose check ran beside the running production
 stack and passed.
-One did not, for a reason outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
-does not have. `images` does run beside the stacks: on 2026-12-09 it passed all 37 checks, exit 0, with the
+`restore` needs host `age` and `age-keygen`, which this machine does not have; on 2026-12-09 the drill
+passed all 18 checks, exit 0, with the official age v1.4.0 Windows release placed on PATH for that run
+and deleted afterwards, so the gate is measured here even though nothing is installed. `images` does run
+beside the stacks: on 2026-12-09 it passed all 37 checks, exit 0, with the
 dev and production stacks up — the pack publishes nothing but the proxy's 80/443, the gate starts only
 `web mcp rag` in its own project `rma-image-smoke-prod`, and its teardown `down -v --rmi local
 --remove-orphans` is scoped to that project. The earlier note that it needed caddy's ports was reading the
