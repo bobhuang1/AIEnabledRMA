@@ -14,9 +14,10 @@ name: ci
 #     predecessor as well. Main is never cancelled: cancelling the run for one commit is how this
 #     repository ended up with a single recorded run on main, a red one, and no green run after it.
 #   * a hard timeout, because a hung test otherwise bills until the runner gives up.
-#   * the restore drill is the fourth job, and it is the one that costs minutes to prove something no
-#     other job can: that a dump of this schema restores into a database the binary can migrate and
-#     read. Its own timeout, and no .NET setup, keep that cost to the drill itself.
+#   * two jobs cost minutes to answer questions no step of the build can: the restore drill (a dump
+#     of this schema restores into a database the binary can migrate and read) and the image scan
+#     (what the base images carry, and the SBOM of each). Each has its own timeout, and the drill
+#     needs no .NET setup, so neither cost is charged to the build.
 #   * the NuGet cache is keyed on the lock files, which are checked in.
 #
 # If this check is ever made required for merging, note that a skipped path filter leaves the
@@ -196,6 +197,33 @@ jobs:
       # reference either way and the wait would be found at deployment instead. Nothing is started.
       - name: The production pack resolves and every wait in it can finish
         run: ./scripts/verify-compose.sh
+
+  image-scan:
+    # The audit in build-and-test reads the package graph the lock files describe. It cannot see a
+    # base image's operating-system packages, the runtime the framework sits on, or anything a
+    # Dockerfile adds, and those are what a deployment runs. This builds the four images and reads
+    # each one with Trivy: a HIGH or CRITICAL finding with a published fix fails the job, and every
+    # image gets a CycloneDX SBOM, uploaded whether the scan passed or not. The scan reads a saved
+    # tar rather than the daemon's socket, so the same command runs on the runner and on a
+    # workstation before the push.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Scan the built images for known vulnerabilities and write their SBOMs
+        run: ./scripts/verify-image-scan.sh
+
+      # `if: always()` because the SBOM matters most for the image that failed: it is the list of
+      # what the failing layer actually carries.
+      - name: Publish the SBOMs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: artifacts/sbom/*.cdx.json
+          if-no-files-found: warn
 
   restore-drill:
     # Migrations are forward-only and `reset --force` is the only other documented recovery, and that

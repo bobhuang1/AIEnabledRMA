@@ -862,12 +862,22 @@ rules hold until someone changes the workflow on purpose:
 - **A superseded pull-request run is cancelled**, so a fixup push does not also pay for the run
   it replaced. A `main` run is never cancelled: its run is the only evidence that commit has. Every
   job has a hard timeout so a hung test cannot bill indefinitely.
-- **Three jobs, each with its own reason.** `build-and-test` does restore, build, the EF
+- **Five jobs, each with its own reason.** `build-and-test` does restore, build, the EF
   model/migration comparison, the suite, the skip guard and the dependency audit. `auth-flows` boots
   the committed realm and drives the token flows. `runtime-images` builds the three images, boots
   both corpus hosts, starts the production pack's three application services and resolves the pack
-  with `docker compose config`. No matrix, no second operating system, no fourth job without a
-  sentence in the pull request saying what the added minutes buy.
+  with `docker compose config`. `image-scan` scans the four images for vulnerabilities and writes
+  their SBOMs. `restore-drill` restores a dump into a database the binary can migrate and read. No
+  matrix, no second operating system, no sixth job without a sentence in the pull request saying
+  what the added minutes buy.
+
+- **The images are read for vulnerabilities, and their SBOMs are published.** The NuGet audit reads
+  the package graph and cannot see a base image's operating-system packages, the runtime, or
+  anything a Dockerfile adds. `scripts/verify-image-scan.sh` builds the web, MCP, RAG and DbAdmin
+  images, reads each one with Trivy (pinned by tag and digest) and fails on a HIGH or CRITICAL
+  finding that has a published fix; an unfixed CVE in a base image fails nothing and stays in the
+  CycloneDX SBOM, which `image-scan` uploads on every run, including a failed one. The scan reads a
+  saved tar rather than the daemon's socket, so the script is the same command on a workstation.
 - **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
   request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
   scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows the one README line that

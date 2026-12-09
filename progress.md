@@ -4938,3 +4938,29 @@ hand. Neither had an owner that watches releases, so a security fix waited for s
 - **Not checked:** no pull request from Dependabot has run yet, so the first real bump is the
   measurement. The lock-file gap is the known behaviour of the updater, cited by issue number,
   not something measured here.
+
+## 2026-12-09 — Image vulnerabilities have a gate, and every image has an SBOM
+
+The dependency audit failed on a vulnerable NuGet package and read nothing else. A base image's
+operating-system packages, the runtime the framework sits on, and whatever a Dockerfile adds were
+outside every check in the repository.
+- **`scripts/verify-image-scan.sh`:** builds web, MCP, RAG and the DbAdmin image, exports each with
+  `docker save`, and reads the tar with Trivy `0.77.0` pinned by digest
+  (`aquasec/trivy:0.77.0@sha256:6c905f47...`). A HIGH or CRITICAL finding with a published fix fails
+  the run; `--ignore-unfixed` keeps an unfixed upstream CVE from turning the gate red until upstream
+  ships, and the SBOM records it. Exit 1 is a finding, any other non-zero is the scanner not
+  running — reported apart, so a broken gate is not read as a vulnerable image.
+- **SBOM:** a CycloneDX document per image in `artifacts/sbom` (ignored by git), written even when
+  the scan fails. The tar path is deliberate: the daemon socket is spelled differently on Windows
+  and Linux, and the script has to be the same command on both.
+- **CI:** a new `image-scan` job runs the script and uploads `artifacts/sbom/*.cdx.json` with
+  `if: always()`. README's CI cost section now names five jobs and explains what this one answers.
+- **Measured on this machine:** all four images build; the gate printed a clean summary per image
+  and exited 0; the four SBOMs were written, the web image's with 129 components and 39
+  vulnerabilities (all outside the failing severity, or without a fix). Trivy downloaded its
+  database once into the `rma-trivy-cache` volume. One flag was dropped after the run:
+  `--list-all-pkgs` warns that this format already lists every package.
+- **Tests:** `ImageScanScriptTests`, 4 facts — the four images, severity and fix-only rules, the
+  pinned digest and the tar path, and the job's upload surviving a failure.
+- **Not checked:** the job has not run on a runner yet, and the local scan used Docker Desktop's
+  daemon on this workstation rather than the CI runner image.

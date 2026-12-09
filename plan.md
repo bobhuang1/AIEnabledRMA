@@ -1003,6 +1003,24 @@ updates stay a repository setting, and the README says so. `DependabotConfigTest
 ecosystems, the weekly interval, the root directory, the absence of a path filter covering the
 files a bump changes, and the documented lock-file step.
 
+**Added 2026-12-09: the images are scanned, and their SBOMs are published.** The audit in
+`build-and-test` reads the package graph the lock files describe; it cannot see a base image's
+operating-system packages, the runtime the framework sits on, or anything a Dockerfile adds, and
+those are what a deployment runs. `scripts/verify-image-scan.sh` builds the four images (web, MCP,
+RAG and the DbAdmin one the nightly sweep uses), exports each with `docker save` and reads it with
+Trivy `0.77.0`, pinned by digest. A HIGH or CRITICAL finding with a published fix fails the run;
+`--ignore-unfixed` keeps an upstream CVE from turning the gate red for as long as upstream takes,
+and that CVE is still written into the CycloneDX SBOM beside every package the image carries.
+Exit 1 is a finding and any other code is the scanner not running: those are different answers,
+and reading both as "vulnerable" would report a broken gate as one. The scan reads a tar rather
+than the daemon's socket so the command is identical on the runner and on a workstation. The new
+`image-scan` job uploads `artifacts/sbom/*.cdx.json` with `if: always()`, because the SBOM of the
+image that failed is the one worth reading. Measured on this machine: all four images build, the
+gate exits 0 with no HIGH or CRITICAL finding that has a fix, and the four SBOMs are written (the
+web image's document holds 129 components and 39 vulnerabilities, the unfixed ones included).
+`ImageScanScriptTests` pins the four images, the flags, the digest, the tar path and the upload
+that survives a failure.
+
 ## 6. Order of work
 
 | Step | Workstreams | Why this order |
