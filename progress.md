@@ -4795,6 +4795,9 @@ and the record of one pass of all four gates.
   test, the no-skip guard, the dependency audit, cleanup), `runtime-images`, `auth-flows` and
   `restore-drill`, the last of them installing age on the runner.
 - **Secrets:** run `48216134804` at `d19fa46`, conclusion success over the full history.
+- **The record commit:** `7ad2c1d` changes only `plan.md` and `progress.md`, and CI's path filter
+  ignores root markdown, so it has no CI run by design; the secrets run `48217003060` at that commit
+  passed over the full history.
 - **Not done:** the pull-request half of row 7 still needs a real pull request and the required-job
   setting, which this checkout has no token to make.
 - **Gate:** the runs above. Nothing else changed in this cycle.

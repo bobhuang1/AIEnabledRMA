@@ -1125,7 +1125,9 @@ minutes at `cff2025`. Everything after `066b342` is on `main` at `d19fa46` — t
 `images` runs beside a stack, the retirement of the pre-age backup branch, and the record of one pass
 of all four gates — and that tip is green: CI run `48216134971` passed all four jobs
 (`build-and-test`, `runtime-images`, `auth-flows`, `restore-drill`) step by step, and the secrets run
-`48216134804` passed over the full history. Three changes since `cff2025` are measured on their own rather than by the whole
+`48216134804` passed over the full history. The record commit on top of that tip, `7ad2c1d`, changes
+only the two documents, so CI does not run on it by design (its path filter ignores root markdown) and
+the secrets run `48217003060` is what covers it. Three changes since `cff2025` are measured on their own rather than by the whole
 suite: the loader's timeout test (its class passes 14 of 14), the measurement recording with its tests, and
 the recording guard (9 tests in `GoldenSetRecordingTests`, and the retrieval acceptance test still green
 when it compares). The whole suite has since run on this tree twice: **941 of 941 in 15.25 minutes**
