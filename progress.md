@@ -4768,3 +4768,20 @@ with openssl and still defaulted a passphrase file, so two checks were red.
   directory, put on PATH for the run, and deleted afterwards. Nothing was installed.
 - **Gate:** `scripts/verify-all.sh restore` exit 0, **18 checks passed, 0 failed**; the suite exit 0,
   **939 total, 939 passed, 0 failed, 0 skipped**, 14.8 minutes, no vulnerable package. Not pushed.
+## 2026-12-09 — All four gates green in one pass
+
+The plan had `images` and `restore` written off as unrunnable on this machine. Both were made runnable
+earlier today, so this cycle ran the whole gate once, in order, with the dev and production stacks up.
+- **Suite:** 939 total, 939 passed, 0 failed, 0 skipped, 6.4 minutes on a warm host, dependency audit
+  clean.
+- **Auth:** 84 checks, 0 failed, in its own compose project on 18080/15080/15432 with a fresh
+  `POSTGRES_DATA_DIR`, so the dev stack's 8080 stayed in use by the dev stack.
+- **Images:** 39 checks, 0 failed; both corpus hosts booted on 19 articles and refused a damaged corpus,
+  and all three pack services reported healthy.
+- **Restore:** 18 checks, 0 failed; the dump went off the host, the wrong identity could not open it, and
+  the fetched copy restored, migrated and matched every row count.
+- **age:** still not installed. The official v1.4.0 Windows release was put on PATH for the run and
+  deleted afterwards.
+- **Left as it was:** both stacks still running afterwards, no gate container left behind. No code
+  changed in this cycle; the only edits are this record and `plan.md`.
+- **Not done:** nothing was pushed. `HEAD` is one commit ahead of `origin/main`.

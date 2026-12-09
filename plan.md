@@ -1132,19 +1132,16 @@ test, and the dependency audit found no vulnerable package in either.
 A 1/60-scale run of the driver measured the night's share: a night four times slower than the
 committed logs stopped four lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while
 the same night with the share overridden was killed by the job timeout mid-list and four lists never ran.
-Of the gates in `scripts/verify-all.sh`, the suite and the compose check ran beside the running production
-stack and passed.
-`restore` needs host `age` and `age-keygen`, which this machine does not have; on 2026-12-09 the drill
-passed all 18 checks, exit 0, with the official age v1.4.0 Windows release placed on PATH for that run
-and deleted afterwards, so the gate is measured here even though nothing is installed. `images` does run
-beside the stacks: on 2026-12-09 it passed all 37 checks, exit 0, with the
-dev and production stacks up — the pack publishes nothing but the proxy's 80/443, the gate starts only
-`web mcp rag` in its own project `rma-image-smoke-prod`, and its teardown `down -v --rmi local
---remove-orphans` is scoped to that project. The earlier note that it needed caddy's ports was reading the
-pack as a whole rather than the services the gate starts. `auth` does run beside the stacks: on
-2026-12-08 it passed every check on 18080/15080/15432 with `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate` and a
-fresh `POSTGRES_DATA_DIR`, after the compose container names and the database directory were made to follow
-those variables (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
+**All four gates ran on this machine on 2026-12-09, in one pass, beside the running dev and production
+stacks**: the suite **939 of 939** with the audit clean, `auth` **84 checks** on 18080/15080/15432 with
+`COMPOSE_PROJECT_NAME=aienabledrma-auth-gate` and a fresh `POSTGRES_DATA_DIR`, `images` **39 checks**,
+and `restore` **18 checks** — exit 0 on every gate, no stack stopped. Two of them used to be written off
+as unrunnable here, and both readings were wrong. `images` starts only `web mcp rag` in its own project
+`rma-image-smoke-prod`, so it never needs the proxy's 80/443, and its teardown is scoped to that project.
+`restore` does need `age` and `age-keygen`, which this machine still does not have, so the official v1.4.0
+Windows release was put on PATH for the run and deleted afterwards: nothing is installed, and the gate is
+reproducible by downloading that release again. The auth gate's isolation is the compose container names
+and the database directory following `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
 push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
 history. A later push at `066b342` is green on the same four jobs (`48174901668`) and on the secrets scan
