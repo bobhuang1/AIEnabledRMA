@@ -4822,3 +4822,17 @@ one line.
   its usage and exited 2. `BackupDurabilityTests`, `PlanDocumentTests`, `GateScriptTests` and
   `RestoreDrillScriptTests` passed, 37 of 37. The suite was not re-run: no C# changed.
 - **Not done:** nothing was pushed.
+
+## 2026-12-09 — A missing age now names the script that fixes it
+
+`scripts/restore-drill.sh` stopped a machine without `age` with `age is required`, which names a
+problem and no command. The steps that solve it are in `scripts/with-age.sh`, and the failure now
+says so.
+- **The message:** it lists the binaries that are not on PATH, says the drill needs `age` and
+  `age-keygen`, and prints `scripts/with-age.sh scripts/restore-drill.sh` as the command to run.
+  The docker check is unchanged and still names only `docker`.
+- **Checks:** with no `age` on this machine the drill printed the three lines and exited 1 before it
+  made a container or a network. `bash -n` and `git diff --check` are clean, and
+  `RestoreDrillScriptTests` passed 6 of 6 with a new fact pinning the line, so the message cannot
+  lose the script name again.
+- **Not done:** nothing was pushed.

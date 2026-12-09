@@ -151,14 +151,26 @@ dbadmin() {
         "$SDK_IMAGE" dotnet AIEnabledRma.Tools.DbAdmin.dll "$@"
 }
 
+command -v docker >/dev/null 2>&1 || {
+    echo "docker is required" >&2
+    exit 1
+}
+
 # age is the cipher scripts/backup.sh uses. A machine without it fails here instead of halfway
-# through a drill whose first backup would be the check that noticed.
-for tool in docker age age-keygen; do
-    command -v "$tool" >/dev/null 2>&1 || {
-        echo "$tool is required" >&2
-        exit 1
-    }
+# through a drill whose first backup would be the check that noticed. The download-and-PATH steps
+# live in one script, so this message names it: a reader who stops here is told the one command
+# that gets past the check, instead of being sent to the docs to work it out.
+missing_age=
+for tool in age age-keygen; do
+    command -v "$tool" >/dev/null 2>&1 || missing_age="$missing_age $tool"
 done
+
+if [ -n "$missing_age" ]; then
+    printf 'restore drill needs age and age-keygen; not on PATH: %s\n' "${missing_age# }" >&2
+    printf 'scripts/with-age.sh downloads age, puts it on PATH and runs the command:\n' >&2
+    printf '  scripts/with-age.sh scripts/restore-drill.sh\n' >&2
+    exit 1
+fi
 
 printf '\n== restore drill: dump a seeded database, restore it into a scratch one, migrate and read it\n'
 

@@ -93,6 +93,18 @@ public sealed class RestoreDrillScriptTests
     }
 
     [Fact]
+    public void The_missing_age_failure_names_the_download_script()
+    {
+        var script = Script("restore-drill.sh");
+
+        // The download-and-PATH steps live in one script, and a run that stops for a missing `age`
+        // is the moment to say so: a failure that only names the binary sends the reader to the
+        // docs to work out which command fixes it.
+        Assert.Contains("scripts/with-age.sh scripts/restore-drill.sh", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("age-keygen is required", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_drill_counts_the_destination_without_ls()
     {
         var script = Script("restore-drill.sh");
