@@ -153,8 +153,8 @@ bullets stay as requirements.
 - **Done when** CI is green with 199 run and 0 skipped.
 
 **Status: shipped, and green on `main`.** Runs `44932712009` and earlier are recorded in `progress.md`;
-the latest green run on `main` is `48174901668` at `066b342`, and the secrets workflow is green at
-`48174901269`.
+the latest green run on `main` is `48216134971` at `d19fa46`, and the secrets workflow is green at
+`48216134804`.
 - `.github/workflows/ci.yml` runs on every push to `main`, on pull requests and on manual dispatch, ignores
   root markdown and `docs/` but not `knowledge-base/` (its markdown is data the retrieval tests read),
   cancels a superseded *pull-request* run (never a `main` run), and has a 25-minute timeout per job. Actions
@@ -179,8 +179,8 @@ the latest green run on `main` is `48174901668` at `066b342`, and the secrets wo
   would otherwise leave a key pasted into a document unscanned, and `.gitleaks.toml` allows the README line
   that names `OperatorAuth`'s settings by a line regex rather than by path.
 - Evidence: the workflow has run on a runner, on `main`, and passed (`44932712009` and earlier runs recorded in
-  `progress.md`, `48158078103` at `cff2025`, and `48174901668` at `066b342`); locally
-  `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
+  `progress.md`, `48158078103` at `cff2025`, `48174901668` at `066b342`, and `48216134971` at
+  `d19fa46`); locally `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
 
 ### P1. Lock down the MCP data surface (M) — F1
 
@@ -1121,8 +1121,11 @@ clock that stops a list with no row verdict for fifteen minutes and bound the cl
 live pass under the ceilings took 3,937 s across the ten lists — 159 rows, every one killed, every control
 green, no list stopped — and the suite on the same tree passed 928 of 928 in 12.0 minutes; on the final
 tree, after the corpus-review sheet, the secret scan and the auth isolation, it passed 932 of 932 in 16.1
-minutes at `cff2025`. The pushed tip is now `066b342`, whose CI run `48174901668` and secrets run
-`48174901269` are green. Three changes since `cff2025` are measured on their own rather than by the whole
+minutes at `cff2025`. Everything after `066b342` is on `main` at `d19fa46` — the recording guard, the correction that
+`images` runs beside a stack, the retirement of the pre-age backup branch, and the record of one pass
+of all four gates — and that tip is green: CI run `48216134971` passed all four jobs
+(`build-and-test`, `runtime-images`, `auth-flows`, `restore-drill`) step by step, and the secrets run
+`48216134804` passed over the full history. Three changes since `cff2025` are measured on their own rather than by the whole
 suite: the loader's timeout test (its class passes 14 of 14), the measurement recording with its tests, and
 the recording guard (9 tests in `GoldenSetRecordingTests`, and the retrieval acceptance test still green
 when it compares). The whole suite has since run on this tree twice: **941 of 941 in 15.25 minutes**
@@ -1145,7 +1148,8 @@ and the database directory following `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_D
 push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
 history. A later push at `066b342` is green on the same four jobs (`48174901668`) and on the secrets scan
-(`48174901269`). What is left on that row is one real pull request and the required-job setting.
+(`48174901269`), and the push at `d19fa46` is green on both as well: `48216134971` on `build-and-test`,
+`runtime-images`, `auth-flows` and `restore-drill`, and `48216134804` over the full history. What is left on that row is one real pull request and the required-job setting.
 
 **The golden sets were measured again, not edited.** Leaving the corpus README out of the fingerprint moved the
 hash the measurements are taken on, so an entry was appended to each set instead of rewriting the old ones:

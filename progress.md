@@ -4785,3 +4785,16 @@ earlier today, so this cycle ran the whole gate once, in order, with the dev and
 - **Left as it was:** both stacks still running afterwards, no gate container left behind. No code
   changed in this cycle; the only edits are this record and `plan.md`.
 - **Not done:** nothing was pushed. `HEAD` is one commit ahead of `origin/main`.
+## 2026-12-09 — The four commits go up, and both workflows pass
+
+The plan's last in-tree row is a push. `main` went from `066b342` to `d19fa46` with the recording
+guard, the correction that `images` runs beside a stack, the retirement of the pre-age backup branch
+and the record of one pass of all four gates.
+- **CI:** run `48216134971` at `d19fa46`, conclusion success. Every job and every step passed:
+  `build-and-test` (setup, containers, checkout, setup-dotnet, restore, build, model and migrations,
+  test, the no-skip guard, the dependency audit, cleanup), `runtime-images`, `auth-flows` and
+  `restore-drill`, the last of them installing age on the runner.
+- **Secrets:** run `48216134804` at `d19fa46`, conclusion success over the full history.
+- **Not done:** the pull-request half of row 7 still needs a real pull request and the required-job
+  setting, which this checkout has no token to make.
+- **Gate:** the runs above. Nothing else changed in this cycle.
