@@ -4708,3 +4708,26 @@ explained away.
   failing run reproduced before its hash check; the older entries are untouched.
 - **Gate:** targeted 29 passed, then the full suite **932 total, 932 passed, 0 failed, 0 skipped**, exit 0,
   16.14 minutes. Nothing pushed.
+## 2026-12-09 — A recording run cannot report a pass
+
+`GOLDEN_MEASUREMENT_RECORD=1` made both golden-set acceptance tests return early, so a run that recorded
+an entry reported green without comparing the score with the latest one. The recording path now ends by
+throwing, and the suite, the script and two tests changed with it.
+- **The guard:** `GoldenSetRecording.Record` writes the entry, appends it when `GOLDEN_MEASUREMENT_APPEND`
+  asks, and then throws `RecordingRunStoppedException`; no path through it returns. The two acceptance
+  tests lost the `return` that followed it, so a recording run is red with a message naming the variable,
+  the file, and the fact that nothing was compared. `plan.md` records it beside the recording bullet.
+- **Why not a skip:** a skip is not a pass either, but it needs the test to remember to skip. A throw from
+  the call itself cannot be forgotten by the next test that records.
+- **The pin:** `GoldenSetRecordingTests` gained two cases: a run without append throws and leaves the file
+  byte-for-byte unchanged, and a run with append writes the entry, keeps the history in order and still
+  throws. 9 passed in the class.
+- **The script:** `scripts/record-measurement.sh` now expects a non-zero exit, and fails unless the log
+  carries the guard's message and the entry file exists. Its `-v q` hid the failure message, so the first
+  run stopped for the wrong reason; the verbosity is now the default.
+- **Measured:** `scripts/record-measurement.sh retrieval --dry-run` exit 0 — the guard fired, the entry
+  printed with `corpusFingerprintVersion: 2` on `sha256:caa7a728…`, and `eval/retrieval-golden.json` was
+  unchanged. The same acceptance test without `GOLDEN_MEASUREMENT_RECORD` passed, so the compare path is
+  still green.
+- **Gate:** `scripts/verify-all.sh suite` exit 0, **941 total, 941 passed, 0 failed, 0 skipped**, 15.25
+  minutes, and the dependency audit found no vulnerable package. Not pushed.

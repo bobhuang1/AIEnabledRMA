@@ -180,7 +180,9 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
 
         // Recording is the supported way to append a measurement: the run that measured the set
         // writes the entry, from the same score the comparisons below use, instead of a person
-        // assembling JSON from this log.
+        // assembling JSON from this log. Record stops the run with a RecordingRunStoppedException, so
+        // control never reaches the comparisons and this test cannot report a pass without them. Do not
+        // add a return here: a green run has to mean the comparison ran.
         if (GoldenSetRecording.Requested)
         {
             GoldenSetRecording.Record(
@@ -196,8 +198,6 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
                     corpus,
                     reviewed,
                     GoldenSetRecording.Notes));
-
-            return;
         }
 
         // Class first, because it is the claim the workflow acts on: a case that answered but was

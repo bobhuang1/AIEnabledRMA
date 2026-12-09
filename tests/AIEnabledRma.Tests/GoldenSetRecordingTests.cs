@@ -110,6 +110,88 @@ public sealed class GoldenSetRecordingTests
         Assert.Equal(before, File.ReadAllBytes(file.Path));
     }
 
+    /// <summary>
+    /// A recording run writes the entry and then stops, so the acceptance tests cannot fall through
+    /// into their comparisons and call it a pass.
+    /// </summary>
+    /// <remarks>
+    /// This is the guard, not an inconvenience: a green golden-set test is the only evidence that
+    /// today's score was compared with the recorded one. If Record returned, the test would either
+    /// compare against the entry the run just wrote — the same measurement, so always green — or skip
+    /// the comparison, and neither is a check.
+    /// </remarks>
+    [Fact]
+    public void A_recording_run_stops_instead_of_reporting_a_pass()
+    {
+        using var file = new ScratchGoldenFile(SetWithOneEntry);
+        var before = File.ReadAllBytes(file.Path);
+        var previous = Environment.GetEnvironmentVariable(GoldenSetRecording.AppendVariable);
+
+        Environment.SetEnvironmentVariable(GoldenSetRecording.AppendVariable, null);
+
+        try
+        {
+            var stopped = Assert.Throws<RecordingRunStoppedException>(
+                () => GoldenSetRecording.Record(file.Path, EntryObject("2026-12-08", 2)));
+
+            // The message is what a person sees in place of a green run: it has to say that an entry
+            // was recorded, that nothing was compared, and which variable made the run record.
+            Assert.Contains(GoldenSetRecording.RecordVariable, stopped.Message, StringComparison.Ordinal);
+            Assert.Contains(
+                "did not compare it with the latest entry",
+                stopped.Message,
+                StringComparison.Ordinal);
+            Assert.Contains(file.Path, stopped.Message, StringComparison.Ordinal);
+            Assert.Contains("not a pass", stopped.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(GoldenSetRecording.AppendVariable, previous);
+        }
+
+        // Append was not asked for, so the history is untouched: the entry was printed, not written.
+        Assert.Equal(before, File.ReadAllBytes(file.Path));
+    }
+
+    /// <summary>
+    /// An appending recording run keeps the entry it measured, and still does not report a pass.
+    /// </summary>
+    /// <remarks>
+    /// The stop says "not compared", not "not recorded": the appended entry is the result of the run,
+    /// and throwing after the append is what keeps the suite from reading the run as a check.
+    /// </remarks>
+    [Fact]
+    public void A_recording_run_that_appends_writes_the_entry_and_still_stops()
+    {
+        using var file = new ScratchGoldenFile(SetWithOneEntry);
+        var previous = Environment.GetEnvironmentVariable(GoldenSetRecording.AppendVariable);
+
+        Environment.SetEnvironmentVariable(GoldenSetRecording.AppendVariable, "1");
+
+        try
+        {
+            Assert.Throws<RecordingRunStoppedException>(
+                () => GoldenSetRecording.Record(file.Path, EntryObject("2026-12-08", 2)));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(GoldenSetRecording.AppendVariable, previous);
+        }
+
+        using var document = JsonDocument.Parse(File.ReadAllText(file.Path));
+
+        Assert.Equal(2, document.RootElement.GetProperty("measurements").GetArrayLength());
+
+        // The entry already recorded is still first: the run added its own entry and stopped, and did
+        // not edit or reorder the history on the way out.
+        Assert.Equal(
+            "2026-12-01",
+            document.RootElement.GetProperty("measurements")[0].GetProperty("measuredOn").GetString());
+        Assert.Equal(
+            "2026-12-08",
+            document.RootElement.GetProperty("measurements")[1].GetProperty("measuredOn").GetString());
+    }
+
     [Fact]
     public void A_version_one_entry_is_not_comparable_and_says_why()
     {
@@ -248,9 +330,11 @@ public sealed class GoldenSetRecordingTests
         return directory!.FullName;
     }
 
-    private static string Entry(string measuredOn, int version) => JsonSerializer.Serialize(
-        new Measurement { MeasuredOn = measuredOn, CorpusFingerprintVersion = version, RecallAt3 = 0.9 },
-        EntryJson);
+    private static string Entry(string measuredOn, int version) =>
+        JsonSerializer.Serialize(EntryObject(measuredOn, version), EntryJson);
+
+    private static Measurement EntryObject(string measuredOn, int version) =>
+        new() { MeasuredOn = measuredOn, CorpusFingerprintVersion = version, RecallAt3 = 0.9 };
 
     private static GoldenSetCaseScore Case(string id, string[] expected, int rank, string[] top) => new()
     {

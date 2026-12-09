@@ -153,8 +153,8 @@ bullets stay as requirements.
 - **Done when** CI is green with 199 run and 0 skipped.
 
 **Status: shipped, and green on `main`.** Runs `44932712009` and earlier are recorded in `progress.md`;
-the latest green run on `main` is `48158078103` at `cff2025`, and the secrets workflow is green at
-`48158077977`.
+the latest green run on `main` is `48174901668` at `066b342`, and the secrets workflow is green at
+`48174901269`.
 - `.github/workflows/ci.yml` runs on every push to `main`, on pull requests and on manual dispatch, ignores
   root markdown and `docs/` but not `knowledge-base/` (its markdown is data the retrieval tests read),
   cancels a superseded *pull-request* run (never a `main` run), and has a 25-minute timeout per job. Actions
@@ -179,8 +179,8 @@ the latest green run on `main` is `48158078103` at `cff2025`, and the secrets wo
   would otherwise leave a key pasted into a document unscanned, and `.gitleaks.toml` allows the README line
   that names `OperatorAuth`'s settings by a line regex rather than by path.
 - Evidence: the workflow has run on a runner, on `main`, and passed (`44932712009` and earlier runs recorded in
-  `progress.md`, and `48158078103` at `cff2025`); locally `scripts/verify-all.sh suite` runs the same commands and
-  reports the same counts.
+  `progress.md`, `48158078103` at `cff2025`, and `48174901668` at `066b342`); locally
+  `scripts/verify-all.sh suite` runs the same commands and reports the same counts.
 
 ### P1. Lock down the MCP data surface (M) — F1
 
@@ -677,6 +677,9 @@ the latest green run on `main` is `48158078103` at `cff2025`, and the secrets wo
   entry the score produced — metrics, per-case ranks and classes, both corpus hashes and the version — through
   `GoldenSetRecording.Append`, which inserts into the text instead of re-serialising the file. An entry whose
   version, or whose date, does not fit the file is refused with the file left byte-for-byte as it was.
+  The run then stops on `RecordingRunStoppedException` instead of reporting a pass: it did not compare
+  the entry with the latest one, and a green golden-set test is the only evidence that the comparison
+  ran. `scripts/record-measurement.sh` expects that stop and reads the entry the run wrote.
 - Each entry also records the **reviewed corpus hash** (`RetrievalGoldenSet.ReviewedCorpusHash`): sha256 over the
   sorted entries of `knowledge-base/REVIEWED.sha256`, normalised so line order, CRLF and hash case cannot move it.
   The fingerprint above answers "what are the bytes on disk"; this one answers "which bytes did a reviewer sign
@@ -1117,9 +1120,14 @@ in future is that map: a static-initializer survivor would need a sentence.
 clock that stops a list with no row verdict for fifteen minutes and bound the cleanup removes under it; a
 live pass under the ceilings took 3,937 s across the ten lists — 159 rows, every one killed, every control
 green, no list stopped — and the suite on the same tree passed 928 of 928 in 12.0 minutes; on the final
-tree, after the corpus-review sheet, the secret scan and the auth isolation, it passes 932 of 932 in 16.1
-minutes at `cff2025`, the pushed tip; the only change since is the loader's timeout test, whose class passes
-14 of 14. A 1/60-scale run of the driver measured the night's share: a night four times slower than the
+tree, after the corpus-review sheet, the secret scan and the auth isolation, it passed 932 of 932 in 16.1
+minutes at `cff2025`. The pushed tip is now `066b342`, whose CI run `48174901668` and secrets run
+`48174901269` are green. Three changes since `cff2025` are measured on their own rather than by the whole
+suite: the loader's timeout test (its class passes 14 of 14), the measurement recording with its tests, and
+the recording guard (9 tests in `GoldenSetRecordingTests`, and the retrieval acceptance test still green
+when it compares). The whole suite has since run on this tree, which is `066b342` plus the guard:
+**941 of 941 passed, 0 skipped, 15.25 minutes**, and the dependency audit found no vulnerable package.
+A 1/60-scale run of the driver measured the night's share: a night four times slower than the
 committed logs stopped four lists one at a time, attempted all ten and ended at 255 s of a 300 s job, while
 the same night with the share overridden was killed by the job timeout mid-list and four lists never ran.
 Of the gates in `scripts/verify-all.sh`, the suite and the compose check ran beside the running production
@@ -1132,13 +1140,16 @@ fresh `POSTGRES_DATA_DIR`, after the compose container names and the database di
 those variables (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
 push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
-history. What is left on that row is one real pull request and the required-job setting.
+history. A later push at `066b342` is green on the same four jobs (`48174901668`) and on the secrets scan
+(`48174901269`). What is left on that row is one real pull request and the required-job setting.
 
 **The golden sets were measured again, not edited.** Leaving the corpus README out of the fingerprint moved the
 hash the measurements are taken on, so an entry was appended to each set instead of rewriting the old ones:
 `eval/retrieval-golden.json` now holds 8 entries over 48 cases and `eval/triage-golden.json` 3 entries over 23
 cases, both on `sha256:caa7a728…` with the reviewed hash `sha256:847edb59…` unchanged. The earlier entries keep
-the hash they were measured on.
+the hash they were measured on. A recording run no longer ends green: it stops on
+`RecordingRunStoppedException` after it writes its entry, because it did not compare that entry with the
+latest one, so a green acceptance test always means the comparison ran.
 
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval

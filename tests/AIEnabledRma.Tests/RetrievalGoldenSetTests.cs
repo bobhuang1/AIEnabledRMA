@@ -152,6 +152,10 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
         var corpusFingerprint = RetrievalGoldenSet.CorpusFingerprint(knowledgeBase);
         var reviewedCorpusHash = RetrievalGoldenSet.ReviewedCorpusHash(knowledgeBase);
 
+        // Recording is not a check: Record writes the entry and then stops the run with a
+        // RecordingRunStoppedException, so control never reaches the comparisons below and this test
+        // cannot report a pass without having made them. Do not add a return here: a green run has to
+        // mean the comparison ran.
         if (GoldenSetRecording.Requested)
         {
             GoldenSetRecording.Record(
@@ -163,8 +167,6 @@ public sealed class RetrievalGoldenSetTests(ITestOutputHelper output)
                     corpusFingerprint,
                     reviewedCorpusHash,
                     GoldenSetRecording.Notes));
-
-            return;
         }
 
         var misses = score.Misses

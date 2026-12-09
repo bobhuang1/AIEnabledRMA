@@ -3,9 +3,14 @@
 # Records a golden-set measurement by running the eval that measures it.
 #
 # The entry is written by the run itself, from the same score the acceptance test compares against, so
-# nobody assembles JSON from a test log. The run appends the entry to eval/<set>-golden.json and skips
-# the comparison with the latest entry, because that comparison is exactly what a changed measurement
-# fails; the diff is what a reviewer reads.
+# nobody assembles JSON from a test log. The run appends the entry to eval/<set>-golden.json and does not
+# compare it with the latest entry, because that comparison is exactly what a changed measurement fails;
+# the diff is what a reviewer reads.
+#
+# A recording run therefore stops on purpose: the eval throws RecordingRunStoppedException once the entry
+# is written, so a green run of that test always means the comparison ran. This script expects a non-zero
+# exit for that reason, and checks that the entry was written and that the failure was that stop rather
+# than a broken run.
 #
 # Usage:
 #   scripts/record-measurement.sh retrieval
@@ -105,14 +110,33 @@ printf '== recording a %s measurement\n' "$set_name"
 
 # The tree is mounted writable because the run appends to the golden file in it: the entry belongs in
 # the same review as the change that produced it.
-MSYS2_ARG_CONV_EXCL='*' docker run --rm \
+#
+# The exit status is expected to be non-zero: the eval stops on RecordingRunStoppedException after it
+# writes the entry, so that a green run of the test always means the comparison ran. What is checked here
+# instead is that the run failed for that reason, and left the entry behind.
+set +e
+log=$(MSYS2_ARG_CONV_EXCL='*' docker run --rm \
     -v "$mount:/build" \
     -v rma-verify-all-nuget:/root/.nuget/packages \
     -w /build \
     -e GOLDEN_MEASUREMENT_RECORD=1 \
     -e GOLDEN_MEASUREMENT_OUT=/build/$entry \
     "${env_args[@]}" \
-    "$SDK_IMAGE" bash -lc "dotnet test tests/AIEnabledRma.Tests --filter \"$filter\" --nologo -v q"
+    "$SDK_IMAGE" bash -lc "dotnet test tests/AIEnabledRma.Tests --filter \"$filter\" --nologo" 2>&1)
+status=$?
+set -e
+
+printf '%s\n' "$log"
+
+if [ "$status" -eq 0 ]; then
+    printf 'the recording run reported success, so it did not stop at the guard: a recording run must not pass.\n' >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$log" | grep -qF 'did not compare it with the latest entry'; then
+    printf 'the run failed for a reason other than the recording guard: read the output above.\n' >&2
+    exit 1
+fi
 
 echo
 if [ -f "$entry" ]; then

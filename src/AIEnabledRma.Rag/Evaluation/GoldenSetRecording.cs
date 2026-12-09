@@ -16,9 +16,11 @@ namespace AIEnabledRma.Rag.Evaluation;
 /// The numbers, the per-case ranks and the corpus hashes come from the same
 /// <see cref="RetrievalGoldenSet.ScoreAsync"/> and <c>TriageGoldenSet.ScoreAsync</c> calls the
 /// acceptance test makes, so a recorded entry and a checked entry cannot disagree about how they were
-/// produced. A recording run skips the comparison against the latest entry — that comparison is what a
+/// produced. A recording run does not compare against the latest entry — that comparison is what a
 /// changed measurement fails — and prints the entry it wrote, which is what a reviewer reads in the
-/// diff.
+/// diff. It then stops with <see cref="RecordingRunStoppedException"/>: recording is not a check, so a
+/// run that recorded must not come back green, and a green acceptance test is the only evidence that
+/// the comparison ran.
 /// </remarks>
 public static class GoldenSetRecording
 {
@@ -73,9 +75,16 @@ public static class GoldenSetRecording
         Environment.GetEnvironmentVariable(NotesVariable) is { Length: > 0 } value ? value : null;
 
     /// <summary>
-    /// Prints the entry and, when <see cref="AppendRequested"/>, appends it to
-    /// <paramref name="goldenPath"/>.
+    /// Prints the entry, appends it to <paramref name="goldenPath"/> when
+    /// <see cref="AppendRequested"/>, and then stops the run with
+    /// <see cref="RecordingRunStoppedException"/>.
     /// </summary>
+    /// <remarks>
+    /// There is deliberately no path through this method that returns. A recording run has not compared
+    /// today's score with the latest entry, so a caller that continued into a comparison would be
+    /// comparing against an entry the run itself wrote; a caller that continued into an assertion could
+    /// report a pass it never earned. Throwing is what makes "green means compared" true.
+    /// </remarks>
     public static void Record(string goldenPath, object entry)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(goldenPath);
@@ -96,15 +105,27 @@ public static class GoldenSetRecording
             Console.WriteLine($"entry written to {full}");
         }
 
-        if (!AppendRequested)
+        if (AppendRequested)
+        {
+            Append(goldenPath, json);
+            Console.WriteLine($"appended to {goldenPath}");
+        }
+        else
         {
             Console.WriteLine(
                 $"not appended: set {AppendVariable}=1 to add it to {goldenPath}, or copy the entry above.");
-            return;
         }
 
-        Append(goldenPath, json);
-        Console.WriteLine($"appended to {goldenPath}");
+        // The entry is written; the comparison was not made. This is thrown rather than returned so
+        // that no caller can fall through into the comparisons below it and no test can report a pass
+        // that the comparison did not earn.
+        throw new RecordingRunStoppedException(
+            $"recorded a measurement in {goldenPath} and did not compare it with the latest entry, "
+            + $"because {RecordVariable} is set. A recording run is not a pass: unset {RecordVariable} "
+            + "and run again to check the entry against the recorded measurement. "
+            + (AppendRequested
+                ? $"The entry was appended to {goldenPath} and is now its latest measurement."
+                : $"Nothing was appended: set {AppendVariable}=1 to add the entry to {goldenPath}."));
     }
 
     /// <summary>
