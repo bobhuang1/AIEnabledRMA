@@ -4801,3 +4801,24 @@ and the record of one pass of all four gates.
 - **Not done:** the pull-request half of row 7 still needs a real pull request and the required-job
   setting, which this checkout has no token to make.
 - **Gate:** the runs above. Nothing else changed in this cycle.
+
+## 2026-12-09 — The age download is one script, and all three documents point at it
+
+The restore gate needs `age` and `age-keygen`, which this machine does not have. The download-and-PATH
+sequence that stood in for them was copied into `AGENTS.md` and README by hand, and a copy of five
+commands in two places is the kind of thing that drifts. It is one script now, and the documents give
+one line.
+- **`scripts/with-age.sh`:** runs a command with both binaries on PATH. When the host has them, it runs
+  the command and downloads nothing. When it has neither, it reads the platform (`windows` under Git
+  Bash, `linux`) and the architecture (`amd64`, `arm64`), downloads the official v1.4.0 archive,
+  unpacks `age/`, puts it in front of PATH for that one command, and deletes the folder on exit through
+  a trap. The command's exit status is the script's.
+- **Docs:** `AGENTS.md`'s gate paragraph, README's "Restore drill" section and `plan.md` §10 now give
+  `scripts/with-age.sh scripts/verify-all.sh restore` instead of the sequence, and the plan names both
+  documents beside it. README keeps `sudo apt install age` as the package route.
+- **Checks:** the documented line ran the gate: 18 restore-drill checks passed, `all requested gates
+  passed`, exit 0, and no `age-1.4.0-` folder was left in the temp directory. With stand-in `age` and
+  `age-keygen` on PATH the script ran the command and downloaded nothing; with no arguments it printed
+  its usage and exited 2. `BackupDurabilityTests`, `PlanDocumentTests`, `GateScriptTests` and
+  `RestoreDrillScriptTests` passed, 37 of 37. The suite was not re-run: no C# changed.
+- **Not done:** nothing was pushed.

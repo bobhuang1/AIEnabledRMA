@@ -428,6 +428,21 @@ context and compared with the source.
 scripts/restore-drill.sh            # or: scripts/verify-all.sh restore
 ```
 
+The drill needs `age` and `age-keygen` on `PATH`. `scripts/with-age.sh` runs a command with both: when
+the host has neither, it downloads the official release archive, puts it in front of `PATH` and
+deletes it afterwards. Nothing is installed, and the same line runs on a host where age is present.
+
+```bash
+scripts/with-age.sh scripts/verify-all.sh restore
+```
+
+On Debian or Ubuntu the same two programs come from the package, and this script then adds nothing:
+
+```bash
+sudo apt install age
+scripts/restore-drill.sh
+```
+
 It is the last step of `scripts/verify-all.sh` and the `restore-drill` job in CI, because migrations
 are forward-only and `reset --force` drops the database rather than restoring it — a dump that cannot
 be restored into a scratch database is the failure with no other way back. It costs minutes rather

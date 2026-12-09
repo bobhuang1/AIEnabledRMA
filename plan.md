@@ -1144,8 +1144,9 @@ and `restore` **18 checks** — exit 0 on every gate, no stack stopped. Two of t
 as unrunnable here, and both readings were wrong. `images` starts only `web mcp rag` in its own project
 `rma-image-smoke-prod`, so it never needs the proxy's 80/443, and its teardown is scoped to that project.
 `restore` does need `age` and `age-keygen`, which this machine still does not have, so the official v1.4.0
-Windows release was put on PATH for the run and deleted afterwards: nothing is installed, and the gate is
-reproducible by downloading that release again. The auth gate's isolation is the compose container names
+release is downloaded, put on PATH for the run and deleted afterwards: nothing is installed.
+`scripts/with-age.sh scripts/verify-all.sh restore` does those three steps, and README's "Restore drill"
+section and `AGENTS.md` give the same line. The auth gate's isolation is the compose container names
 and the database directory following `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
 push is made: `main` went up at `cff2025`, CI run `48158078103` is green on `build-and-test`,
 `runtime-images`, `auth-flows` and `restore-drill`, and the secrets run `48158077977` is green over the full
