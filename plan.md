@@ -597,6 +597,18 @@ the latest green run on `main` is `48216134971` at `d19fa46`, and the secrets wo
   - live pgvector tests in CI (P0's service container).
 
 **Status: shipped; the measured numbers below are the baseline the acceptance test enforces.**
+- **Measured at scale on 2026-12-09:** the forty cases say nothing about a corpus larger than nineteen
+  articles, so `HybridScaleTests` builds 1,200 synthetic articles and 240 questions over a live pgvector
+  database and scores both retrievers with the same question and top-three rule. The hybrid ranker put every
+  expected article at the same rank as the lexical index (recall@3 1.000, MRR 0.992 for both), and that is the
+  fusion's design rather than a lucky corpus: a store-only article is fused at 0.25 weight, below every lexical
+  hit, so the store cannot move a rank about an article at any corpus size. What it does move is abstention.
+  The lexical index cited nothing on the 12 questions the corpus cannot answer; the store cited on all 12,
+  because a nearest-neighbour search always returns chunks. The cost measured here: 1,200 articles in 1,200
+  chunks ingested in 19 s with the hashing embedder, and 104 ms more per query at p50 (573 → 677 ms; both
+  absolute numbers are slow on this machine because the Docker VM was shared with the running stack, and the
+  delta is the part that survives). So the pack keeps `Rag:VectorStore:Enabled` off until P6 ingests CRM cases,
+  and needs a similarity floor before the store is allowed to answer at all.
 - `eval/retrieval-golden.json` holds 40 questions written in a customer's or a bench technician's wording, each
   naming every article that would be a correct citation, plus the recall@3 floor. All nineteen articles are
   covered. Many of the cases are near-miss pairs — trigger vs firmware, decode vs window damage, freeze vs

@@ -4964,3 +4964,33 @@ outside every check in the repository.
   pinned digest and the tar path, and the job's upload surviving a failure.
 - **Not checked:** the job has not run on a runner yet, and the local scan used Docker Desktop's
   daemon on this workstation rather than the CI runner image.
+## 2026-12-09 - the hybrid retriever measured on a large synthetic corpus
+
+- **Why:** the hybrid retriever had only ever been measured on the nineteen shipped articles, where a
+  store-only article fused at 0.25 weight can never outrank a lexical hit. That says nothing about what
+  happens at the corpus cap of 2,000, and the production pack's switch (`Rag:VectorStore:Enabled`) was
+  decided without a measurement at size.
+- **`HybridScaleTests`:** 1,200 synthetic articles (60 symptom topics on 20 models, generated from the
+  arrays in the test, so the corpus is reproducible without 1,200 files) and 240 customer-worded questions,
+  plus 12 questions the corpus cannot answer. Both retrievers are scored by the same loop: recall@3, MRR,
+  the rank of the expected article per question, the number of citations on the unanswerable questions,
+  and p50/p95 latency.
+- **Measured (live pgvector, hashing embedder, this workstation):** 1,200 documents and 1,200 chunks
+  ingested in 19.3 s. Lexical recall@3 1.000, MRR 0.992, p50 573 ms, p95 1003 ms, cited on 0 of 12
+  unanswerable questions. Hybrid recall@3 1.000, MRR 0.992, p50 677 ms, p95 1311 ms, cited on 12 of 12.
+  Every per-question rank was identical between the two, which is the assertion the test pins.
+- **What that means:** for articles the store changes no rank, and cannot: its own hits are fused below
+  every lexical article, so the parity holds at any corpus size and is a property of the fusion, not of
+  this corpus. What it changes is abstention — the lexical index refuses a question with no matching
+  word, and the vector search always returns three chunks. That raises false citations, which is the
+  quantity the golden set's precision floor measures.
+- **Answer given:** keep the pack's switch off. It buys nothing for articles today, adds an embedding
+  call to every query, an ingest step, and a fallback path with a warning per query. It becomes worth
+  switching on when P6 ingests redacted CRM cases, and after the store learns to abstain on a weak
+  nearest neighbour.
+- **Cost of the test:** 6 minutes on this loaded Docker VM (1,200-document ingest plus 504 live queries).
+  The corpus size and question count are constants at the top of the test if the suite's time matters more
+  than the size.
+- **Not measured:** a real embedding model. The run used `HashingEmbeddingModel`, which is deterministic
+  and offline; a semantic model would change the store's chunks, but not the fusion order that produces
+  the parity above.
