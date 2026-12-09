@@ -4731,3 +4731,19 @@ throwing, and the suite, the script and two tests changed with it.
   still green.
 - **Gate:** `scripts/verify-all.sh suite` exit 0, **941 total, 941 passed, 0 failed, 0 skipped**, 15.25
   minutes, and the dependency audit found no vulnerable package. Not pushed.
+## 2026-12-09 — The images gate runs beside a live stack
+
+`plan.md` and `AGENTS.md` both recorded `images` as unrunnable on this machine, because the production
+stack holds caddy's 80 and 443. Read against the pack, that was wrong, and running it proved so.
+- **Why it can run:** `docker-compose.prod.yml` publishes nothing but the proxy's 80 and 443, and the gate
+  starts only `web mcp rag`, which publish no host port at all. It uses its own project name,
+  `rma-image-smoke-prod`, for both the boot and the `down -v --rmi local --remove-orphans` teardown, so it
+  cannot adopt or tear down a real stack. Nothing in the script changed.
+- **Measured:** `scripts/verify-images.sh` exit 0, **37 checks passed, 0 failed**, with `aienabledrma` (dev)
+  and `aienabledrma-prod` up throughout. The four images were labelled with `cfb27ff`, both corpus hosts
+  booted with 19 article(s) and 0 problem(s) and refused a corpus with an article removed, all three pack
+  services reported healthy, and the RAG probe exited 0 against the live host and 1 against a closed port.
+- **Left as it was:** both stacks were still running afterwards and no smoke container was left behind.
+- **Docs:** `plan.md` now says only `restore` cannot run here, names the date and the count, and records why
+  the earlier note was wrong; `AGENTS.md` carries the same rule for the next reader.
+- **Gate:** the images gate, as above. No code changed, and the suite was not rerun. Not pushed.

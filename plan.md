@@ -1132,9 +1132,12 @@ committed logs stopped four lists one at a time, attempted all ten and ended at 
 the same night with the share overridden was killed by the job timeout mid-list and four lists never ran.
 Of the gates in `scripts/verify-all.sh`, the suite and the compose check ran beside the running production
 stack and passed.
-Two did not, for reasons outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
-does not have, and `images` ends with `docker compose down -v --rmi local --remove-orphans` on the production
-pack and needs caddy's 80/443, which the production stack holds. `auth` does run beside the stacks: on
+One did not, for a reason outside the tree: `restore` needs host `age` and `age-keygen`, which this machine
+does not have. `images` does run beside the stacks: on 2026-12-09 it passed all 37 checks, exit 0, with the
+dev and production stacks up — the pack publishes nothing but the proxy's 80/443, the gate starts only
+`web mcp rag` in its own project `rma-image-smoke-prod`, and its teardown `down -v --rmi local
+--remove-orphans` is scoped to that project. The earlier note that it needed caddy's ports was reading the
+pack as a whole rather than the services the gate starts. `auth` does run beside the stacks: on
 2026-12-08 it passed every check on 18080/15080/15432 with `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate` and a
 fresh `POSTGRES_DATA_DIR`, after the compose container names and the database directory were made to follow
 those variables (defaults unchanged). Rows 2–5 need the owner inputs they name and row 6 is optional. Row 7's
