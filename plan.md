@@ -990,6 +990,19 @@ starts, because a missing series and a zero look the same to a dashboard and onl
 `MetricsTests` asserts each counter's change through its own listener, the document's shape before
 the first request, and that the host maps the path behind `RagAdminGate`.
 
+**Added 2026-12-09: the two hand-kept pins have a weekly owner.** `.github/dependabot.yml` opens
+a pull request once a week for the commit each action runs (`github-actions`, sha and version
+comment together) and for the versions in `Directory.Packages.props` (`nuget`, the directory that
+holds the central file). Every such pull request is judged by the same gate as any other, because
+`ci.yml` ignores only `*.md` and `docs/**`, and restore still runs `--locked-mode`. The one step
+Dependabot cannot always finish is written down rather than hidden: it does not always refresh a
+lock file for a project that only references the changed one (`dependabot-core#13950`), which
+fails that project with `NU1004`, and README's "Dependency updates" carries the single
+`dotnet restore --force-evaluate` command that finishes the branch. Security alerts and security
+updates stay a repository setting, and the README says so. `DependabotConfigTests` pins both
+ecosystems, the weekly interval, the root directory, the absence of a path filter covering the
+files a bump changes, and the documented lock-file step.
+
 ## 6. Order of work
 
 | Step | Workstreams | Why this order |

@@ -879,6 +879,31 @@ rules hold until someone changes the workflow on purpose:
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 
+## Dependency updates
+
+Two things here are pinned by hand and drift if nobody watches them: every action runs from a
+commit sha, and every package version lives in `Directory.Packages.props`. `.github/dependabot.yml`
+opens a pull request for both once a week — the action's sha and its version comment together, and
+the package version in the central props file.
+
+- Each pull request is judged by the same gate as any other change: `ci.yml` runs on every pull
+  request and ignores only `*.md` and `docs/**`, so restore, build, the model and migration check,
+  the suite, the skip guard, the vulnerability audit, the two image jobs and the restore drill all
+  run. Nothing is merged automatically.
+- Nothing here needs a secret: the checks read the repository and start local containers.
+- **A package pull request can need one more commit.** Dependabot does not always refresh a lock
+  file for a project that only references the changed one (`dependabot-core#13950`), and restore
+  runs `--locked-mode`, so that project fails with `NU1004`. The fix is one command on the pull
+  request's branch, then commit what it changed:
+
+```bash
+dotnet restore AIEnabledRma.slnx --force-evaluate
+git status --short -- '**/packages.lock.json'
+```
+
+- Dependabot's **security alerts and security updates** are a repository setting (Settings →
+  Code security), not a file. Turning them on is what makes an advisory open a pull request
+  between the weekly runs.
 ## Containers
 
 Build and run the three shipped Dockerfiles:

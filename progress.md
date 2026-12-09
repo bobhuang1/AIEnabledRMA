@@ -4913,3 +4913,28 @@ one gated endpoint serves them.
 - **Not checked:** no host was booted for a real scrape, so the endpoint's 200 and its 404 were
   pinned in the source rather than requested. The webhook counter is compiled and read in
   `Program.cs`, not exercised by a posted event here.
+
+## 2026-12-09 — Actions and packages get weekly pull requests that the gate judges
+
+The commit each action runs from and the versions in `Directory.Packages.props` were both kept by
+hand. Neither had an owner that watches releases, so a security fix waited for someone to notice.
+- **`.github/dependabot.yml`:** two weekly entries, `github-actions` and `nuget`, both at the
+  repository root, with a commit prefix per ecosystem. Dependabot moves an action's sha and its
+  version comment together and bumps the central props file, so the pins stay the ones the
+  workflows and CI actually read.
+- **Judged by the same gate:** `ci.yml` triggers on every pull request and ignores only `*.md` and
+  `docs/**`, so a bump starts restore, build, the model check, the suite, the skip guard, the
+  audit, the image jobs and the drill. No configuration change was needed for that; the test
+  asserts it so a later path filter cannot quietly leave a bump unjudged.
+- **The one step that can be left over is documented.** Dependabot does not always refresh a lock
+  file for a project that only references the changed one (`dependabot-core#13950`), and restore
+  is `--locked-mode`, so that project fails with `NU1004`. README's new "Dependency updates"
+  section names the failure and the one command that finishes the branch
+  (`dotnet restore AIEnabledRma.slnx --force-evaluate`), and says that Dependabot alerts and
+  security updates are a repository setting rather than a file.
+- **Tests:** `DependabotConfigTests`, 3 facts: both ecosystems present at the root with a weekly
+  interval; the pull-request trigger covers the files a bump changes and restore is still locked;
+  and the README documents the config, the `NU1004` step and the security setting.
+- **Not checked:** no pull request from Dependabot has run yet, so the first real bump is the
+  measurement. The lock-file gap is the known behaviour of the updater, cited by issue number,
+  not something measured here.
