@@ -5191,3 +5191,24 @@ outside every check in the repository.
   failed in CI with "prod-up: no prod.env". `DeployHost` now writes its own synthetic env file and
   points `PROD_ENV_FILE` at it. Measured on a copy of the tree with no `prod.env`: 11/11 before the
   change (on the clone of 3107eec, 2/11 failed), 11/11 after.
+- **The audit's last High finding is pinned away.** `ci.yml` failed on `a44158d` at "Audit
+  dependencies": `Microsoft.Bcl.Cryptography` 10.0.2, transitive through `Microsoft.IdentityModel`
+  8.19.2, is affected by CVE-2026-128145 and fixed in 10.0.16. `Directory.Packages.props` turns on
+  `CentralPackageTransitivePinningEnabled` and names 10.0.16, the four lock files that carry the
+  package were regenerated with `restore --force-evaluate`, and `dotnet list package --vulnerable
+  --include-transitive` reports no vulnerable package in any of the nine projects.
+  Measured on 2026-12-10: the suite is 984 of 984 with 0 skipped against `pgvector/pgvector:pg16`.
+- **The libc guard and the annotation replay lost what did not earn its place.** The libc6 stage
+  compares the base's version from a record that has exactly one `libc6` block (so `head -n 1` was
+  dead), and says the base carries the fix and to remove the stage in one line. Each of the three CI
+  steps replays its failing lines with one `sed` instead of a `while read` loop, the image-scan
+  pattern no longer matches `^ +` (which took every indented row of a Trivy table and pushed the
+  script's own `FAIL` lines past the cap), and `GateScriptTests` no longer pins the exact
+  `dpkg --compare-versions` expression, which a line break would fail. Measured: the RAG image builds
+  and records `2.39-0ubuntu8.13`, the same build stops at the guard with
+  `--build-arg LIBC6_FIXED=2.39-0ubuntu8.9`, the `sed` prints `::error::` lines from a sample log, and
+  44 tests pass across the five affected classes.
+- **The plan now carries the state at 2026-12-10**: the seven commits `e12b3d7..a44158d`, the rehearsal
+  (12 of 12), the scrape and its promtool test, the libc patch and its retiral, the annotations, the
+  dependency pin, and the scratch-pack proof that `/health/ready` answers 200 and `/metrics` answers
+  only the caller with the operator key.

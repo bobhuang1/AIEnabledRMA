@@ -1264,3 +1264,62 @@ point is decided at 24 hours in writing, the rollback rehearsal runs as its own 
 measurement has left the default suite. The four that remain need something this checkout cannot supply: the
 corpus re-read, a provider key, the Dataverse tenant and the Stripe account for rows 2-5; a registry for the
 release images; a second host for a key-rotation rehearsal; and a real domain for certificate renewal.
+
+
+**Where this stands at 2026-12-10: the deploy path, the scrape and the images are gated, and the
+dependency audit is clean again.** Seven commits went up as `e12b3d7..a44158d`, and each one closes
+something this plan asked for rather than adding a surface.
+
+- **The way back is kept and rehearsed.** `scripts/prod-release.sh` tags each running `web`, `mcp` and
+  `rag` image as `rma-keep:<service>-<id>` before it builds, because the containerd store drops the image
+  whose tag a build reuses; `scripts/release-rehearsal.sh` proves the whole path — deploy, deploy again,
+  roll back, roll back again — under its own project with the proxy's ports removed, and runs as
+  `.github/workflows/release-rehearsal.yml`. Measured on this machine on 2026-12-10: 12 checks, 0
+  failures, the host's own stack left running, and no project left behind.
+- **The counters have a scraper and the rules have a test.** `deploy/prometheus/` scrapes `/metrics`
+  every 15 seconds and holds one alert for each of the three counters, each naming the runbook section
+  to read. `scripts/verify-alerts.sh` runs `promtool check config` and `promtool test rules` from the
+  pinned Prometheus image; `rules_test.yml` holds a case that must fire and one that must stay quiet for
+  every rule, on the label values `RmaMetrics` emits, with the annotations compared too. Pointing the
+  triage rule at `outcome="refused"` makes it fail. The image job runs the script, and so does
+  `scripts/verify-all.sh`.
+- **The images carry a fixed libc6, and the patch retires itself.** The three Ubuntu runtime stages run
+  `apt-get install --only-upgrade libc6 libc-bin`; the chiseled RAG base, which has no shell and no
+  package manager, takes libc6 `2.39-0ubuntu8.13` from an `ubuntu:24.04` stage with the package record
+  patched to match. That stage is legitimate only while the base is behind the fix, so it compares the
+  base's own version with `LIBC6_FIXED` and stops the build with the instruction to remove it once the
+  base carries that version: measured, the base is `2.39-0ubuntu8.9` and the built image records
+  `2.39-0ubuntu8.13`, and with `--build-arg LIBC6_FIXED=2.39-0ubuntu8.9` the same build fails at that
+  step. `GateScriptTests` pins the argument and the instruction.
+- **A red run names its own failures.** The build, test and image-scan steps tee their output and replay
+  the failing lines as annotations, which the API serves to anyone; the two tests that failed on
+  `3107eec` were reproduced from a clean clone and fixed at the cause: the deploy facts ran
+  `scripts/prod-up.sh`, which needs an env file, and `prod.env` is ignored by git, so a checkout has
+  none. `DeployHost` writes its own synthetic file.
+- **A Windows checkout passes the gate it failed.** `.gitattributes` pins `mutation/trials/*.txt` to LF,
+  the golden-set fixture writes LF, and the `domain-scope` shard names `MetricsTests`, which its filter
+  reached but did not name.
+
+**The audit was the last red step.** The run on `a44158d` (`48479709258`) is green on `secrets` and
+`release-rehearsal`, and green on `runtime-images`, `image-scan`, `restore-drill` and `auth-flows`; the
+Test step passes, and `build-and-test` stops at "Audit dependencies". The finding is not from these
+commits: `Microsoft.Bcl.Cryptography` 10.0.2, transitive through `Microsoft.IdentityModel` 8.19.2, is
+affected by CVE-2026-128145 (High), and the advisory fixes it in 10.0.16. The tree now pins that
+version with `CentralPackageTransitivePinningEnabled` and one `PackageVersion`, the four lock files that
+carry the package were regenerated, and `dotnet list package --vulnerable --include-transitive` reports
+no vulnerable package in any of the nine projects.
+
+Measured on this machine on 2026-12-10, in one pass: the suite is **984 of 984 with 0 skipped** against
+`pgvector/pgvector:pg16`; `scripts/release-rehearsal.sh` passes 12 of 12; `scripts/verify-alerts.sh`
+exits 0 with `check config` and `test rules` both `SUCCESS`; `scripts/verify-image-scan.sh` exits 0 with
+four SBOMs written; and a pack built from the working tree on a scratch project answers `/health/ready`
+with 200, `/metrics` with 404 for a caller who has no key, and the same path with 200 and the three
+counters for the operator key — with `web`, `mcp`, `rag` and `postgres` healthy, and the project removed
+afterwards.
+
+What remains is the same list the two rows above carry, and the audit fix needs the next push to be
+seen: rows 2–5 wait on the corpus re-read with a regenerated `REVIEWED.sha256`, a provider key for one
+eval run, the Dataverse tenant and field list, and the Stripe account with the card form; the twelve
+follow-ups still need a registry for the release images, a second host for a key-rotation rehearsal and
+a real domain for certificate renewal; row 6 stays off until a deployment pulls a chat model; and row
+7's pull-request half still needs one real pull request and the required-job setting.
