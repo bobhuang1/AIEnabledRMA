@@ -132,6 +132,53 @@ public sealed class MetricsTests
         Assert.Equal(before + 1, listener.Count("rma.payments.failures", [("stage", "authorize")]));
     }
 
+    /// <summary>
+    /// A model call is counted twice: what the provider said it used, and how long the customer
+    /// waited. Both are recorded where the call is made, so a real provider's cost is a number on the
+    /// scrape rather than a reading of the provider's dashboard.
+    /// </summary>
+    [Fact]
+    public async Task A_model_call_records_its_tokens_and_its_wait()
+    {
+        using var listener = new CounterListener();
+
+        var (pipeline, model) = Pipeline();
+        var provider = model.ProviderName;
+
+        var result = await pipeline.TriageAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.False(result.UsedFallback);
+
+        // Measured by count, not by value: the stub reports no usage, so the two token series exist
+        // with a zero and the assertion is that both halves were recorded at all.
+        Assert.Equal(1, listener.Measurements("rma.chat.tokens", [("direction", "prompt"), ("provider", provider)]));
+        Assert.Equal(1, listener.Measurements("rma.chat.tokens", [("direction", "completion"), ("provider", provider)]));
+
+        Assert.Equal(1, listener.Measurements("rma.chat.duration", [("provider", provider), ("result", RmaMetrics.ChatOk)]));
+        Assert.Equal(0, listener.Measurements("rma.chat.duration", [("provider", provider), ("result", RmaMetrics.ChatFailed)]));
+    }
+
+    /// <summary>
+    /// A provider that refuses is a duration labelled failed and no tokens: the wait is the number
+    /// that says a provider is refusing slowly, and a zero token count would read as a free request.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_model_call_records_its_wait_and_no_tokens()
+    {
+        using var listener = new CounterListener();
+
+        var (pipeline, model) = Pipeline(fails: new HttpRequestException("provider down"));
+        var provider = model.ProviderName;
+
+        var result = await pipeline.TriageAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.True(result.UsedFallback);
+
+        Assert.Equal(1, listener.Measurements("rma.chat.duration", [("provider", provider), ("result", RmaMetrics.ChatFailed)]));
+        Assert.Equal(0, listener.Measurements("rma.chat.tokens", [("direction", "prompt"), ("provider", provider)]));
+        Assert.Equal(0, listener.Measurements("rma.chat.tokens", [("direction", "completion"), ("provider", provider)]));
+    }
+
     [Fact]
     public void The_document_reports_every_counter_before_the_first_request()
     {
@@ -258,9 +305,17 @@ public sealed class MetricsTests
         """;
 
     /// <summary>Reads the meter the way a host's listener does, and keeps totals per series.</summary>
+    /// <remarks>
+    /// Two callbacks, because a counter is a <c>long</c> and the duration histogram is a <c>double</c>:
+    /// a listener that only subscribed to <c>long</c> would read every counter here and silently miss
+    /// the histogram, which is the instrument a model-wait rule reads. <see cref="Measurements"/> is
+    /// how many times a series was recorded, which is what a token count of zero cannot show.
+    /// </remarks>
     private sealed class CounterListener : IDisposable
     {
         private readonly ConcurrentDictionary<string, long> _totals = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, double> _sums = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, long> _measurements = new(StringComparer.Ordinal);
         private readonly MeterListener _listener;
 
         public CounterListener()
@@ -277,13 +332,32 @@ public sealed class MetricsTests
             };
 
             _listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
-                _totals.AddOrUpdate(Key(instrument.Name, Tags(tags)), value, (_, existing) => existing + value));
+            {
+                var key = Key(instrument.Name, Tags(tags));
+                _totals.AddOrUpdate(key, value, (_, existing) => existing + value);
+                _measurements.AddOrUpdate(key, 1, (_, existing) => existing + 1);
+            });
+
+            _listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+            {
+                var key = Key(instrument.Name, Tags(tags));
+                _sums.AddOrUpdate(key, value, (_, existing) => existing + value);
+                _measurements.AddOrUpdate(key, 1, (_, existing) => existing + 1);
+            });
 
             _listener.Start();
         }
 
         public long Count(string instrument, (string Key, string Value)[] tags) =>
             _totals.TryGetValue(Key(instrument, tags), out var value) ? value : 0;
+
+        /// <summary>How many times a series was recorded, which a total of zero cannot show.</summary>
+        public long Measurements(string instrument, (string Key, string Value)[] tags) =>
+            _measurements.TryGetValue(Key(instrument, tags), out var value) ? value : 0;
+
+        /// <summary>The sum of a histogram's observations, in its own unit.</summary>
+        public double Sum(string instrument, (string Key, string Value)[] tags) =>
+            _sums.TryGetValue(Key(instrument, tags), out var value) ? value : 0;
 
         private static string Key(string instrument, (string Key, string Value)[] tags) =>
             $"{instrument}|{string.Join(",", tags

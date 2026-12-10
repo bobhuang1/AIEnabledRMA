@@ -5251,3 +5251,20 @@ outside every check in the repository.
   2026-12-09 and the new entry made that a back-dated append, which the appender refuses, so it now
   reads the newest recorded date from the file and adds a day. Measured: 25 of 25 in the five affected
   classes.
+- **Ten follow-ups landed the same day; two were changed by what they measured.** Alerts now reach an
+  Alertmanager: a template, a renderer that refuses an empty URL and the published example hosts, and three
+  checks in `scripts/verify-alerts.sh` (render, `amtool check-config`, both refusals). Model cost and wait are
+  counted (`rma.chat.tokens`, `rma.chat.duration` with buckets to sixty seconds) with a fourth rule,
+  `RmaModelSlow`, at a 95th percentile above twenty seconds; promtool confirms it fires on the slow series and
+  stays quiet on the fast one. Retrieval: BM25 length normalisation 0.75 -> 0.5 measured recall@3 0.925 ->
+  0.950, MRR 0.825 -> 0.850, rank-1 0.646 -> 0.667, with `rq-033` recovered; the recall and MRR floors rose to
+  0.95 and 0.85 beside the entry that meets them, and the triage set was re-recorded unchanged at 1.000 with
+  its injection pass rate back to 1.000. A 0.20 score floor was tried for abstention and **reverted**: it cut
+  cited unanswerable questions 7 -> 5 here, and cost the second injection case on the triage set, whose pass
+  rate fell to 0.500. Imported case text now goes through `ArticleSanitizer`, so a note that addresses the
+  model is neutralised and counted under `Instruction`, and a case whose sanitiser times out is quarantined.
+  `HybridScaleTests` has a nightly job and the dependency audit a weekly one. `DbAdmin gaps` reads refusals as
+  an index of words, so twelve phrasings of one fault read as one gap. `scripts/smoke-front-door.sh` checks the
+  routes, headers, the operator gate and the unsigned webhook, and `scripts/load-probe.sh` measured 40 requests
+  at p50 0.036 s and p95 0.073 s against a local server. What is still open from that list is a real browser
+  test of the Elements form.

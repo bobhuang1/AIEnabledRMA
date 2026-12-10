@@ -28,6 +28,20 @@ global:
 rule_files:
   - /etc/prometheus/rules.yml
 
+# Where a fired rule goes. A rule that fires with no Alertmanager configured is a red row on a page
+# nobody has open, which is the state this block existed without: `promtool check config` accepted
+# the file, the rules fired in their unit test, and a real triage failure reached nobody.
+#
+# The name is the Alertmanager service the operator runs beside this one. The configuration it loads
+# is rendered by scripts/render-alertmanager-config.sh from deploy/prometheus/alertmanager.yml.tmpl,
+# because the receiver's address is the one value that differs per deployment and a committed address
+# would send one deployment's alerts to another's endpoint.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
 scrape_configs:
   - job_name: rma-web
     scheme: https
