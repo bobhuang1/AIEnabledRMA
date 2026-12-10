@@ -5186,3 +5186,8 @@ outside every check in the repository.
   build passes today; with `LIBC6_FIXED` set to the base's own version the same build fails and prints
   the instruction. `GateScriptTests` pins the argument, the comparison and the sentence, so the guard
   cannot be deleted while the patch stays.
+- **The deploy facts no longer depend on a file git ignores.** `prod.env` is ignored, so a checkout
+  has none: the two facts that run `scripts/prod-up.sh` passed on a machine that had deployed and
+  failed in CI with "prod-up: no prod.env". `DeployHost` now writes its own synthetic env file and
+  points `PROD_ENV_FILE` at it. Measured on a copy of the tree with no `prod.env`: 11/11 before the
+  change (on the clone of 3107eec, 2/11 failed), 11/11 after.

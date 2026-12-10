@@ -304,12 +304,38 @@ public sealed class ReleaseRecordTests
             esac
             """;
 
+        /// <summary>
+        /// The pack's required values, synthetic, in a file of this test's own. <c>prod.env</c> is
+        /// ignored by git, so a checkout holds none, and a deploy pointed at it passed on a machine
+        /// that had deployed and failed in CI with "prod-up: no prod.env". Every value here is one no
+        /// deployment holds, and still a value: the hosts refuse the example file's placeholders.
+        /// </summary>
+        private const string EnvFile = """
+            POSTGRES_USER=rmauser
+            POSTGRES_PASSWORD=release-record-not-a-real-password
+            POSTGRES_DB=rmaprod
+            RMA_WEB_HOST=returns.release.invalid
+            RMA_MCP_HOST=mcp.release.invalid
+            ACME_EMAIL=ops@release.invalid
+            RMA_OPERATIONS_KEY=release-record-operator-key
+            OIDC_AUTHORITY=https://idp.release.invalid/realms/rma
+            OIDC_OPERATOR_CLIENT_ID=rma-operator
+            OIDC_OPERATOR_CLIENT_SECRET=release-record-synthetic-client-secret
+            MCP_CLIENT_ID=support-agent
+            STRIPE_SECRET_KEY=sk_live_synthetic_release_key
+            STRIPE_WEBHOOK_SECRET=whsec_synthetic_release_key
+            RAG_ADMIN_KEY=release-record-operator-key
+            AI_PROVIDER=openai-compatible
+            AI_BASE_URL=https://llm.release.invalid/v1
+            """;
+
         private readonly string _root = Path.Combine(
             Path.GetTempPath(), "rma-deploy-" + Guid.NewGuid().ToString("N"));
 
         private readonly string _log;
         private readonly string _stopped;
         private readonly string _releases;
+        private readonly string _env;
 
         public DeployHost(IEnumerable<string>? stopped = null)
         {
@@ -317,9 +343,11 @@ public sealed class ReleaseRecordTests
             _log = Path.Combine(_root, "calls");
             _stopped = Path.Combine(_root, "stopped");
             _releases = Path.Combine(_root, "releases.log");
+            _env = Path.Combine(_root, "prod.env");
 
             File.WriteAllText(_log, string.Empty);
             File.WriteAllText(_stopped, string.Concat((stopped ?? []).Select(name => name + "\n")));
+            File.WriteAllText(_env, EnvFile.ReplaceLineEndings("\n"));
 
             var bin = Path.Combine(_root, "bin");
             Directory.CreateDirectory(bin);
@@ -357,7 +385,7 @@ public sealed class ReleaseRecordTests
             // prod-up.sh refuses a checkout git cannot name, and a test run may have no commit to
             // name; the value is what the images would carry, and nothing here reads it.
             start.Environment["GIT_REVISION"] = "1111111";
-            start.Environment["PROD_ENV_FILE"] = "prod.env";
+            start.Environment["PROD_ENV_FILE"] = _env;
             start.Environment["RMA_RELEASES_FILE"] = _releases;
             start.Environment["DOCKER"] = Path.Combine(Bin, "docker");
             start.Environment["STUB_LOG"] = _log;
