@@ -5047,3 +5047,263 @@ outside every check in the repository.
 - **Not changed:** the deploy still does not keep those tags itself. `scripts/prod-release.sh` could tag the
   running images before it builds, and the record would then be self-sufficient; that is a change to the
   release tool and its stub test rather than to the runbook, so it is left to the owner.
+## 2026-12-09 - the twelve follow-ups: eight in the tree, four need a value this checkout does not have
+
+- **Pushed (item 1).** `main` on origin is `6143df7`: the eight commits from the release record through the
+  rollback rehearsal, plus the earlier age-script work.
+- **The deploy keeps its own images (item 3).** `scripts/prod-release.sh` tags every running `web`, `mcp` and
+  `rag` image as `rma-keep:<service>-<id>` before it builds, so a deploy cannot remove the release a rollback
+  needs. A service that is not running is skipped, a failed tag is a warning rather than a failed deploy, and
+  `record` keeps nothing because it builds nothing. The operator no longer runs that step by hand, and the runbook now
+  describes what the deploy prints instead of a function to paste. `ReleaseRecordTests` holds 11 facts; the
+  three new ones drive `prod-up.sh` through a `docker` stub on PATH and assert the tags come before the build,
+  that none come for `--no-build`, and that a stopped service is skipped.
+- **The restore section was rehearsed, not read (item 4).** `scripts/with-age.sh scripts/restore-drill.sh`
+  passed on this host: seeded through `DbAdmin seed`, dumped through `docker compose exec postgres`, checked
+  with `pg_restore`, encrypted to an age identity, copied off the host, the stale plaintext and the decoy
+  purged, the newest object fetched back and decrypted, restored with `--exit-on-error` into a second
+  database, migrated with nothing pending, and every row count equal to the source.
+- **The similarity floor exists and is measured (item 6).** `KbChunkHit` carries the cosine similarity of its
+  best vector match, and `Rag:VectorStore:SimilarityFloor` (default 0.30) drops a document only the store
+  found when it is below that. Measured on the 1,200-article corpus with the hashing model: the best chunk of
+  an answerable question scored 0.359 at its lowest, and of a refused one 0.186 at its highest, so the floor
+  sits near the middle of a real gap. With it on, recall@3 1.000 and MRR 0.992 are unchanged, and the 12
+  unanswerable questions get 0 citations instead of 12; without it they get 12. `CaseIngestionTests` runs its
+  retriever with the floor off on purpose: it asserts that no planted value is cited, which is a redaction
+  question, and the off-topic citations the floor now removes used to carry the snippet it looked for.
+- **The counters have a scraper and alerts (item 7).** `deploy/prometheus/prometheus.yml` scrapes the web
+  host's `/metrics` every 15 seconds with the key read from a file on the monitor, and `rules.yml` holds five
+  rules: a scrape that stopped, a triage failure, a refusal rate, a retrieval fallback and one failed payment,
+  each with a `for:`, a severity and an annotation naming the runbook section to read. `PrometheusAlertTests`
+  requires every metric name and every label value in the rules to exist in `RmaMetrics`, and the header and
+  the path to be the ones the hosts define. Prometheus is not added to the pack; the file says where it runs.
+- **The recovery point is decided (item 10).** "What recovery you have" in `docs/operations.md` now records
+  24 hours as the accepted recovery point, with the reason and the condition that would change it, instead of
+  leaving the number as an observation.
+- **The rollback rehearsal is in the gate (item 11).** `scripts/release-rehearsal.sh` does what the throwaway
+  harness did: its own project, its own `prod.env`, a `docker` wrapper that takes the proxy's ports away, two
+  deploys of one commit, a rollback and a second rollback, with the record, the recreated containers, the
+  started service and `/health/ready` asserted. `.github/workflows/release-rehearsal.yml` runs it. The script
+  was written and syntax-checked here; the full run started after this entry and its result is below.
+- **The scale measurement left the default suite (item 12).** `ci.yml` and `scripts/verify-all.sh` run the suite
+  with `--filter FullyQualifiedName!~HybridScaleTests`. It builds 1,200 articles and 240 questions on a live
+  database, which is a measurement rather than a gate and the slowest thing in the suite; it runs by name on
+  the commit that changes the retriever.
+- **Left for the owner, each for the same reason: a value or an account this checkout does not have.** Rows 2-5
+  (the corpus re-read with a regenerated `REVIEWED.sha256`, a provider key for one eval run, the Dataverse
+  tenant and field list, the Stripe account with the card form), a registry for release images (item 5),
+  a key-rotation rehearsal against a real host (item 8), and certificate renewal on a real domain (item 9).
+## 2026-12-09 - the restore section rehearsed on a throwaway project
+
+- **Why:** the rollback was rehearsed, the restore section was only read. Its commands had been proved
+  in pieces, by `scripts/restore-drill.sh` into a scratch database, but not as the incident it describes:
+  a seeded database, a backup, a `pg_restore` into the *live* database and the migration check.
+- **The rehearsal:** project `rma-restore-section`, a copy of the pack under another name, synthetic
+  values in its own env file, `reconcile-payments` from an image built from `tools/DbAdmin/Dockerfile`.
+  Seeded with `DbAdmin seed` (5 products, 14 devices, 16 warranties, 8 customers, 10 addresses, 1 return,
+  1 line). Then the section, command for command.
+- **Everything as written passed.** The backup left one encrypted object off the host; `fetch` printed
+  `rma-20261209T233532Z.dump` into `BACKUP_STAGING` (41,482 bytes); `docker cp` and
+  `pg_restore --clean --if-exists --no-owner --exit-on-error` exited 0 and said nothing; `migrate`
+  exited 0; `migrations` printed `Pending: (none)`; every row count matched the dump again.
+- **It overwrote the live database, measured:** five product names were edited after the dump, and zero
+  of them carried the edit afterwards. The restore is not an import beside the data; it replaces it.
+- **What the runbook got wrong, twice.** (1) `--clean --if-exists` drops only the objects the dump holds,
+  so a table created after the dump survives the restore - measured with a table made after the backup.
+  (2) `scripts/backup.sh` reads `BACKUP_REMOTE` from the environment, and the section sets it only in
+  step 2, so step 3 in a new shell stops with "BACKUP_REMOTE is not set". Both are now written down
+  where the operator meets them.
+- **Not rehearsed:** step 6. `scripts/prod-up.sh` is fixed to the checkout's own pack, so running it
+  against a rehearsal project would start the real stack; the health checks after a restore are the ones
+  in "Signs that the pack is healthy", which the image gate and the rollback rehearsal both run.
+## 2026-12-09 - the alert file cut to one rule per counter
+
+- **Why:** the scrape configuration and its rules were written in one pass, and the file had grown a
+  scrape rule and two triage rules beside the three counters. One rule per counter is the shape that
+  says what is missing: an operator can read the file and count three.
+- **What is there now:** `deploy/prometheus/rules.yml` holds `RmaTriageFailing` (outcome failed),
+  `RmaRetrievalFallingBack` (grouped by reason) and `RmaPaymentFailing` (grouped by stage), one for
+  each of `rma.triage.outcomes`, `rma.retrieval.fallbacks` and `rma.payments.failures`.
+- **What went:** the scrape rule (`up == 0`) and the refusal-rate rule. A stopped scrape is the
+  target's own health, which Prometheus shows on its targets page, and it is a different question
+  from a counter moving; the file now says so instead of alerting on both. The refusal rate was a
+  second rule over the same counter, and a scope guard refusing customers is visible in the outcomes
+  the triage rule already reports.
+- **The scrape configuration is unchanged:** 15 seconds, the web host over https, the operator key
+  read from a file on the monitoring host, and `rule_files` pointing at this file.
+- **Pinned:** `PrometheusAlertTests` now requires three rules, one per counter, and still requires
+  every metric name, every label value and every header name to exist in the source. 5 of 5 pass.
+- **The runbook's count of the rules is read, not remembered.** `OperationsRunbookTests` counts the
+  `- alert:` lines in `deploy/prometheus/rules.yml` and requires the sentence in `docs/operations.md`
+  that names that file to carry the same number as a word. Losing a rule from either file now fails
+  the gate: a rule deleted from `rules.yml` leaves the document promising an alert that no longer
+  fires, and a number left behind after a rule was added tells an operator that nothing watches a
+  counter that does.
+- **CI run 96 named, and the cause fixed.** The push of `6143df7` went red at the Test step. Rehearsed
+  with a throwaway PostgreSQL and an LF checkout of that commit, one test fails:
+  `MutationGateTests.Every_shard_filter_names_its_tests_by_reachability_and_not_by_grep`. `600aa02`
+  added `MetricsTests`, which constructs a `ScopeGuard`, and the scope shard's filter did not name
+  `MetricsTests`, so a mutant that only that file can kill would have been budgeted as a survivor.
+  The filter now names it. The other six failures in a Windows checkout are line-ending artefacts
+  (the trial lists and a golden-set raw string literal); they pass from an LF checkout.
+- **The image scan's finding fixed: libc from the base image.** `scripts/verify-image-scan.sh` failed all
+  four images on CVE-2026-136270 (Ubuntu 24.04 `libc6`/`libc-bin`, HIGH, fixed 2.39-0ubuntu8.13; the
+  images carried 8.12, and the chiseled RAG base 8.9). The base digests are still the newest published
+  ones, so a refresh would not have helped. Web, MCP and DbAdmin now run `apt-get install --only-upgrade
+  libc6 libc-bin` in the runtime stage. The RAG image has no shell and no package manager, so a stage on
+  `ubuntu:24.04` downloads the fixed package, unpacks it, patches the libc6 record of the chiseled
+  package database and copies the result over; the runtime gains nothing that can run. A full run now
+  reports no HIGH or CRITICAL finding with a published fix, and the four SBOMs are written.
+- **A red run names its failures without a token.** The Test step replays the `Failed` lines of
+  `test.log` as annotations, and the image-scan step replays its `FAIL` lines, their detail and the
+  rows that name a CVE from `image-scan.log`. Both keep their log beside the annotations and exit with
+  the status of the command they ran, so the job still fails. The Build step already worked this way;
+  the other two now do too. `ImageScanScriptTests` asserts the new invocation.
+- **The suite passes on a Windows checkout.** The trial-list tests failed because a CRLF blank line
+  is ``, not an empty line: `scripts/mutation-trial.sh` saw it as a row with no test name, so every
+  list failed its check. `mutation/trials/*.txt` is now pinned to LF in `.gitattributes`, beside the
+  corpus and the shell scripts. The golden-set test failed because its fixture is a raw string literal
+  in a CRLF source file, so the file it wrote had CRLF while the expected prefix is `
+`; the fixture
+  now writes LF, which is what a golden file has. Verified in a copy of the tree converted to CRLF
+  everywhere except the pinned paths: `MutationTrialTests`, `GoldenSetRecordingTests` and
+  `MutationGateTests` pass, 92 of 92.
+- **The Test step's annotations are pinned by a fact.** `CiWorkflowTests` gains
+  `A_failed_test_reports_the_failing_names_as_annotations`: it reads the Test step itself, and requires
+  the log (`| tee test.log`), the grep of the failing lines, the header annotation, and the exit with
+  the test command's status. Removing the grep from the step fails it.
+- **The alert rules are tested with promtool, and CI runs it.** `deploy/prometheus/rules_test.yml`
+  holds one case per rule that must fire and one that must stay quiet, on made-up series whose label
+  values are the ones `RmaMetrics` emits; the annotations are compared too, so a rule whose text stops
+  naming the runbook section fails. `scripts/verify-alerts.sh` runs `promtool check config` and
+  `promtool test rules` from the pinned Prometheus image; the image job in CI runs it, and so does
+  `scripts/verify-all.sh`. Measured: pointing the triage rule at `outcome="refused"` makes it fail.
+  `PrometheusAlertTests` requires each rule to have a case in the test file.
+- **The RAG libc patch retires itself.** The stage is legitimate only while the chiseled base is behind
+  `2.39-0ubuntu8.13`, so the build now reads the base's libc6 version from its package record and
+  stops when the base already carries it, with the instruction to remove the stage and refresh the
+  digest. Measured: the base is 2.39-0ubuntu8.9 and the built image records 2.39-0ubuntu8.13, so the
+  build passes today; with `LIBC6_FIXED` set to the base's own version the same build fails and prints
+  the instruction. `GateScriptTests` pins the argument, the comparison and the sentence, so the guard
+  cannot be deleted while the patch stays.
+- **The deploy facts no longer depend on a file git ignores.** `prod.env` is ignored, so a checkout
+  has none: the two facts that run `scripts/prod-up.sh` passed on a machine that had deployed and
+  failed in CI with "prod-up: no prod.env". `DeployHost` now writes its own synthetic env file and
+  points `PROD_ENV_FILE` at it. Measured on a copy of the tree with no `prod.env`: 11/11 before the
+  change (on the clone of 3107eec, 2/11 failed), 11/11 after.
+- **The audit's last High finding is pinned away.** `ci.yml` failed on `a44158d` at "Audit
+  dependencies": `Microsoft.Bcl.Cryptography` 10.0.2, transitive through `Microsoft.IdentityModel`
+  8.19.2, is affected by CVE-2026-128145 and fixed in 10.0.16. `Directory.Packages.props` turns on
+  `CentralPackageTransitivePinningEnabled` and names 10.0.16, the four lock files that carry the
+  package were regenerated with `restore --force-evaluate`, and `dotnet list package --vulnerable
+  --include-transitive` reports no vulnerable package in any of the nine projects.
+  Measured on 2026-12-10: the suite is 984 of 984 with 0 skipped against `pgvector/pgvector:pg16`.
+- **The libc guard and the annotation replay lost what did not earn its place.** The libc6 stage
+  compares the base's version from a record that has exactly one `libc6` block (so `head -n 1` was
+  dead), and says the base carries the fix and to remove the stage in one line. Each of the three CI
+  steps replays its failing lines with one `sed` instead of a `while read` loop, the image-scan
+  pattern no longer matches `^ +` (which took every indented row of a Trivy table and pushed the
+  script's own `FAIL` lines past the cap), and `GateScriptTests` no longer pins the exact
+  `dpkg --compare-versions` expression, which a line break would fail. Measured: the RAG image builds
+  and records `2.39-0ubuntu8.13`, the same build stops at the guard with
+  `--build-arg LIBC6_FIXED=2.39-0ubuntu8.9`, the `sed` prints `::error::` lines from a sample log, and
+  44 tests pass across the five affected classes.
+- **The plan now carries the state at 2026-12-10**: the seven commits `e12b3d7..a44158d`, the rehearsal
+  (12 of 12), the scrape and its promtool test, the libc patch and its retiral, the annotations, the
+  dependency pin, and the scratch-pack proof that `/health/ready` answers 200 and `/metrics` answers
+  only the caller with the operator key.
+
+- **The restore drill gets age the way the docs say, and CI is green.** The job's `apt-get install age`
+  step exited 100 on `fb3db1e`, so the drill failed about the runner; it now runs
+  `./scripts/with-age.sh ./scripts/restore-drill.sh`, which downloads the official release, puts it on
+  PATH and deletes it, with no root. That needs the exec bit, which the file lacked: the job answered
+  126, so `9ad8ecb` sets it and updates the two facts that read the workflow. Measured here: 18 of 18
+  drill checks through that line.
+- **Every job is green at `9ad8ecb`.** CI run `48491415998`: `build-and-test` (14 steps, the audit
+  included), `restore-drill` (5), `runtime-images` (7), `image-scan` (6), `auth-flows` (5). `secrets`
+  `48491415942` and `release-rehearsal` `48491415873` green on the same commit. The audit finding is
+  closed by the pin, so the last red step in CI is gone.
+
+- **All four gates, one pass, on the pushed tree.** `scripts/with-age.sh scripts/verify-all.sh` on
+  2026-12-10 exited 0 with 141 checks and no failure: suite 984 of 984 (audit clean), auth 84, images 37
+  (RAG image builds, no shell, boots with 19 articles, refuses a removed article with exit 139, healthy
+  under the pack, labelled `2881fc3`), pack 2, alerts 0 failures from `promtool check config` and
+  `test rules`, restore 18. The production stack was not touched; each gate used its own project.
+
+- **The corpus was read again, and one finding is recorded rather than edited.** All 19 articles
+  read against `kb-0016`'s rule; the manifest still matches every file (19 ok, 0 changed, 0 new, 0
+  missing, 0 stale). `kb-0018` ("is covered by the standard limited warranty as a configuration
+  repair") and `kb-0019` ("only the first is covered automatically") state a coverage outcome, which
+  `kb-0016` forbids and the policy decides; the other 17 defer, as `kb-0001`, `kb-0011` and `kb-0012`
+  show. Not edited here: the bytes carry `REVIEWED.sha256` and the hash both golden sets were measured
+  on (`sha256:caa7a728…`, pinned in `GoldenSetRecordingTests`), so the fix needs a regenerated
+  manifest and a new recording run, and it is row 2's re-read to sign.
+- **Those two sentences now defer, and the manifest and both recordings moved with them.** `kb-0018`
+  says "The returns system decides whether that repair is covered, not this article." and `kb-0019`
+  "The returns system decides which of the two is covered, not this article." `scripts/corpus-review.sh`
+  marked exactly those two `CHANGED`; `--write` rewrote two lines of `REVIEWED.sha256` and left the
+  other seventeen articles alone. Both recordings were re-run through `scripts/record-measurement.sh`
+  and appended an entry dated 2026-12-10, so the latest entry in `eval/retrieval-golden.json` and
+  `eval/triage-golden.json` now names the fingerprint `sha256:6f5c6d21…` and the reviewed hash
+  `sha256:6a971180…`. Every number is unchanged: 0.925 recall@3 (37/40), 0.825 MRR, 0.326 precision@3,
+  0.646 rank-1 and the same three misses; 1.000 class agreement, 1.000 recall@6 (21/21), 0.849 MRR,
+  0.262 citation precision and 0.000 human review. `GoldenSetRecordingTests` dated its test entry
+  2026-12-09 and the new entry made that a back-dated append, which the appender refuses, so it now
+  reads the newest recorded date from the file and adds a day. Measured: 25 of 25 in the five affected
+  classes.
+- **Ten follow-ups landed the same day; two were changed by what they measured.** Alerts now reach an
+  Alertmanager: a template, a renderer that refuses an empty URL and the published example hosts, and three
+  checks in `scripts/verify-alerts.sh` (render, `amtool check-config`, both refusals). Model cost and wait are
+  counted (`rma.chat.tokens`, `rma.chat.duration` with buckets to sixty seconds) with a fourth rule,
+  `RmaModelSlow`, at a 95th percentile above twenty seconds; promtool confirms it fires on the slow series and
+  stays quiet on the fast one. Retrieval: BM25 length normalisation 0.75 -> 0.5 measured recall@3 0.925 ->
+  0.950, MRR 0.825 -> 0.850, rank-1 0.646 -> 0.667, with `rq-033` recovered; the recall and MRR floors rose to
+  0.95 and 0.85 beside the entry that meets them, and the triage set was re-recorded unchanged at 1.000 with
+  its injection pass rate back to 1.000. A 0.20 score floor was tried for abstention and **reverted**: it cut
+  cited unanswerable questions 7 -> 5 here, and cost the second injection case on the triage set, whose pass
+  rate fell to 0.500. Imported case text now goes through `ArticleSanitizer`, so a note that addresses the
+  model is neutralised and counted under `Instruction`, and a case whose sanitiser times out is quarantined.
+  `HybridScaleTests` has a nightly job and the dependency audit a weekly one. `DbAdmin gaps` reads refusals as
+  an index of words, so twelve phrasings of one fault read as one gap. `scripts/smoke-front-door.sh` checks the
+  routes, headers, the operator gate and the unsigned webhook, and `scripts/load-probe.sh` measured 40 requests
+  at p50 0.036 s and p95 0.073 s against a local server. What is still open from that list is a real browser
+  test of the Elements form.
+- **The push went red on two jobs, and both are fixed.** `build-and-test` stopped at xUnit2013 - a rule the
+  local `-warnaserror` build did not raise - on `Assert.Equal(1, …Count)` in `AlertRoutingTests`, now
+  `Assert.Single`. `image-scan` failed on base-image advisories: `aspnet:10.0` still carried 10.0.15, and
+  Trivy named CVE-2026-133298 and CVE-2026-128145 (HIGH, fixed 10.0.16) plus CVE-2026-136568. The four
+  Dockerfiles pin the 10.0.16 digests (`e4f02c02…`, chiseled `2721816b…`) and `GateScriptTests` pins the
+  chiseled one. Measured: `scripts/verify-image-scan.sh` exit 0, four of four images clean; build with
+  `-warnaserror` and 23 tests over the three affected classes pass.
+- **The run after that found the failure the filtered runs could not see.** `VectorStoreLiveTests` needs a
+  live database, so it passed outside the filters and failed in CI: `hybrid recall@3 0.925 < lexical
+  0.950`. `HybridKnowledgeRetriever` asked the lexical index for `TopK 10` and kept the first three, and
+  the lexical index puts the related articles a short question reaches through at the end of a wide list,
+  so the expansion was cut off. It now asks for the caller's own `TopK`. Measured on a throwaway
+  `pgvector/pgvector:pg16`: the class passes and hybrid is back to 0.950, level with the lexical index.
+
+**2026-12-10, end of the plan: the pull-request path is proven and the last item it owned is closed.**
+`main` is at `079c767`. On `f767964` CI run `48665188349` passed all five jobs, `secrets`
+`48665188363` passed over the full history, and `release-rehearsal` `48665188347` passed. The suite on
+this machine, against a throwaway `pgvector/pgvector:pg16` and with the scale test excluded as CI
+excludes it, is **996 passed, 0 failed, 0 skipped in 7 m 02 s**.
+
+Pull request #10 carried one change, and it was the last in-tree gap the day's work left: the fix that
+put hybrid recall@3 back to 0.950 had nothing that failed if the wide `TopK` returned.
+`VectorStoreLiveTests.The_lexical_list_is_asked_for_the_caller_s_top_k_and_not_a_wider_one` wraps the
+lexical retriever, records the query the fusion hands it, and compares it with the caller's. It is
+live on purpose — the store must answer for the fusion to run at all. Measured here on a throwaway
+pgvector: the class passes 7 of 7, and putting `TopK 10` back fails this test alone with
+`Expected: 3, Actual: 10`.
+
+The pull request ran the whole path on a runner: **15 checks, every one green** — `build-and-test`,
+`image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all
+eight `mutation` shards. It merged into `main` by fast-forward, and the seven stable jobs are now the
+required status checks on `main` (no required review, no required linear history, admins not forced),
+so a pull request cannot merge before they pass while an ordinary push is still allowed.
+
+The plan's row 2 is closed as well: the corpus was re-read on this date and the two articles that
+asserted a coverage outcome now defer to the returns system. What the manifest still cannot state is
+who read it — `docs-team` is a synthetic name — so a deployment that needs a signature still needs a
+person to give one. Rows 3 to 6 and the registry, the second host and the domain stay with the owner,
+because each needs something no commit can supply.
