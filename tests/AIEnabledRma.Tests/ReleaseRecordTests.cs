@@ -191,6 +191,222 @@ public sealed class ReleaseRecordTests
         Assert.Contains("tag sha256:d app-web:latest", result.Output);
     }
 
+    /// <summary>
+    /// The deploy path keeps what a build is about to remove. This host's containerd store drops the
+    /// image whose tag a build reuses, so a release recorded a minute earlier is gone after the next
+    /// deploy, and the rollback that needed it stops with exit 3. The second tag is what survives.
+    /// </summary>
+    [Fact]
+    public void A_deploy_keeps_the_running_images_before_it_builds()
+    {
+        using var host = new DeployHost();
+
+        var result = host.Deploy();
+
+        Assert.True(result.ExitCode == 0, result.Error);
+
+        var calls = host.Calls();
+        var build = Array.FindIndex(calls, call => call.Contains(" up -d --build", StringComparison.Ordinal));
+
+        Assert.True(build >= 0, $"the stub never saw the build: {string.Join(" | ", calls)}");
+
+        // Before the build, not after it: the build is what takes the image the tag named.
+        foreach (var service in new[] { "web", "mcp", "rag" })
+        {
+            var tag = Array.FindIndex(
+                calls, call => call.StartsWith($"tag sha256:{service}-image-", StringComparison.Ordinal));
+
+            Assert.True(
+                tag >= 0 && tag < build,
+                $"{service}'s image was not tagged before the build: {string.Join(" | ", calls)}");
+            Assert.Contains($"rma-keep:{service}-", calls[tag], StringComparison.Ordinal);
+        }
+
+        Assert.Contains("kept web's image as rma-keep:web-", result.Output);
+    }
+
+    [Fact]
+    public void A_record_run_keeps_nothing()
+    {
+        using var host = new DeployHost();
+
+        // `record` writes down the pack that is already running. It builds nothing, so it has no
+        // image to replace and nothing to keep.
+        var result = host.Record();
+
+        Assert.True(result.ExitCode == 0, result.Error);
+        Assert.DoesNotContain(host.Calls(), call => call.StartsWith("tag ", StringComparison.Ordinal));
+        Assert.DoesNotContain("rma-keep", result.Output);
+    }
+
+    [Fact]
+    public void A_service_that_is_not_running_is_not_kept()
+    {
+        // The first deploy: there is no image under the tag yet, and `compose ps -q` answers nothing.
+        using var host = new DeployHost(stopped: ["mcp"]);
+
+        var result = host.Deploy();
+
+        // The record that follows the build refuses a pack that is not whole, so this deploy exits
+        // non-zero. The keep step runs before that, and the skip is what this fact is about.
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("the pack is not running mcp", result.Error);
+        Assert.DoesNotContain(host.Calls(), call => call.StartsWith("tag sha256:mcp-image-", StringComparison.Ordinal));
+        Assert.Contains(host.Calls(), call => call.StartsWith("tag sha256:web-image-", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// <c>scripts/prod-release.sh</c> reaches docker two ways: <c>$DOCKER</c> for the keep step that
+    /// runs before the build, and <c>scripts/prod-up.sh</c> calling <c>docker</c> itself for the build.
+    /// One stub answers both — it is on PATH and it is what <c>DOCKER</c> names — and writes down
+    /// every call, so the order in the log is the order the scripts made them.
+    /// </summary>
+    private sealed class DeployHost : IDisposable
+    {
+        private const string Stub = """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            printf '%s\n' "$*" >> "$STUB_LOG"
+
+            case "$1" in
+                compose)
+                    # compose -f FILE --env-file FILE ps -q <service>, then the up that is the deploy.
+                    last=""
+                    for argument in "$@"; do last=$argument; done
+
+                    for argument in "$@"; do
+                        if [ "$argument" = ps ] && ! grep -qx "$last" "$STUB_STOPPED"; then
+                            echo "cid-$last"
+                        fi
+                    done
+                    exit 0
+                    ;;
+                inspect)
+                    # inspect --format <format> cid-<service>: the keep step asks for the image id,
+                    # and the record that follows the build asks for the reference and the label.
+                    format=$3
+                    service=${4#cid-}
+
+                    case $format in
+                        *Config.Labels*) echo "1111111" ;;
+                        *Config.Image*) echo "app-$service:latest" ;;
+                        *Image*) echo "sha256:$service-image-11111111" ;;
+                        *) echo "unexpected format: $format" >&2; exit 9 ;;
+                    esac
+                    ;;
+                tag)
+                    exit 0
+                    ;;
+                *)
+                    echo "unexpected command: $1" >&2
+                    exit 9
+                    ;;
+            esac
+            """;
+
+        private readonly string _root = Path.Combine(
+            Path.GetTempPath(), "rma-deploy-" + Guid.NewGuid().ToString("N"));
+
+        private readonly string _log;
+        private readonly string _stopped;
+        private readonly string _releases;
+
+        public DeployHost(IEnumerable<string>? stopped = null)
+        {
+            Directory.CreateDirectory(_root);
+            _log = Path.Combine(_root, "calls");
+            _stopped = Path.Combine(_root, "stopped");
+            _releases = Path.Combine(_root, "releases.log");
+
+            File.WriteAllText(_log, string.Empty);
+            File.WriteAllText(_stopped, string.Concat((stopped ?? []).Select(name => name + "\n")));
+
+            var bin = Path.Combine(_root, "bin");
+            Directory.CreateDirectory(bin);
+
+            var docker = Path.Combine(bin, "docker");
+            File.WriteAllText(docker, Stub.ReplaceLineEndings("\n"));
+            Chmod(docker);
+
+            Bin = bin;
+        }
+
+        public string Bin { get; }
+
+        public string[] Calls() => File.ReadAllLines(_log);
+
+        public (int ExitCode, string Output, string Error) Deploy() => Run([]);
+
+        public (int ExitCode, string Output, string Error) Record() => Run(["record"]);
+
+        private (int ExitCode, string Output, string Error) Run(string[] arguments)
+        {
+            var start = new ProcessStartInfo("bash")
+            {
+                WorkingDirectory = RepositoryRoot(),
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+
+            start.ArgumentList.Add("scripts/prod-release.sh");
+            foreach (var argument in arguments)
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            // prod-up.sh refuses a checkout git cannot name, and a test run may have no commit to
+            // name; the value is what the images would carry, and nothing here reads it.
+            start.Environment["GIT_REVISION"] = "1111111";
+            start.Environment["PROD_ENV_FILE"] = "prod.env";
+            start.Environment["RMA_RELEASES_FILE"] = _releases;
+            start.Environment["DOCKER"] = Path.Combine(Bin, "docker");
+            start.Environment["STUB_LOG"] = _log;
+            start.Environment["STUB_STOPPED"] = _stopped;
+            start.Environment["PATH"] = Bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+
+            using var process = Process.Start(start)
+                ?? throw new InvalidOperationException("bash could not be started.");
+
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            return (process.ExitCode, output, error);
+        }
+
+        private static void Chmod(string path)
+        {
+            var start = new ProcessStartInfo("bash")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("chmod +x \"$1\"");
+            start.ArgumentList.Add("bash");
+            start.ArgumentList.Add(path);
+
+            using var process = Process.Start(start)
+                ?? throw new InvalidOperationException("bash could not be started.");
+
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp directory is not a test result.
+            }
+        }
+    }
+
     private sealed class ReleaseHost : IDisposable
     {
         private readonly string _root = Path.Combine(

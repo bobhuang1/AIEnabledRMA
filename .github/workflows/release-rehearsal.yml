@@ -1,0 +1,48 @@
+name: release-rehearsal
+
+# The rollback path is the one part of a deployment nothing else in this repository exercises. The
+# tests read the record's decisions, the image gate builds and boots the pack, and neither deploys
+# twice or rolls back. The property those steps cannot see was found by running it: on a host with
+# the containerd image store a build that reuses a service's tag removes the previous image, so the
+# deploy that follows a release is what makes it unrollable, and the fix is a second tag on the
+# running images before every deploy. That is a fact about Docker and about this pack, so it is
+# rehearsed rather than asserted in a document.
+#
+# This runs scripts/release-rehearsal.sh: two deploys of one commit on a project of its own, a
+# rollback, and a second rollback. It needs no credentials, no domain and no registry, and it never
+# touches a stack already running on the machine — the project name is its own and the proxy
+# publishes no port, which is what lets it run on a runner and on a workstation alike.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A pull request is superseded by its next push; a commit on main keeps its run, because its run
+  # is the only evidence that commit has.
+  group: release-rehearsal-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release-rehearsal:
+    runs-on: ubuntu-latest
+    # Two builds of the same commit, four compose ups and two rollbacks. The second build is served
+    # from the cache the first one filled, so the cost is the first build plus the restarts.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Deploy twice, roll back twice, and check what the rollback promised
+        run: ./scripts/release-rehearsal.sh
