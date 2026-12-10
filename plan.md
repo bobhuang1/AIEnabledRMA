@@ -1436,6 +1436,17 @@ they measured.**
   `scripts/load-probe.sh` prints p50, p95, the maximum, the statuses and the 429 count for a burst;
   measured against a local server: 40 requests, p50 0.036 s, p95 0.073 s, all 200.
 
+**The push found two red jobs, and both are fixed at `main`.** The build failed on an analyzer rule
+(xUnit2013) that the local `-warnaserror` build did not raise: `Assert.Equal(1, …Count)` in the new
+`AlertRoutingTests`, now `Assert.Single`. The image scan failed for a reason outside this tree: the
+`aspnet:10.0` tag had moved to a base that still carried 10.0.15, and Trivy found
+CVE-2026-133298/CVE-2026-128145 (HIGH, fixed in 10.0.16) plus CVE-2026-136568. The four Dockerfiles now
+pin the digests that carry **10.0.16** - `aspnet:10.0@sha256:e4f02c02…` and
+`aspnet:10.0-noble-chiseled@sha256:2721816b…` - and `GateScriptTests` pins the chiseled digest with
+them. Measured: `scripts/verify-image-scan.sh` exit 0, all four images build and carry no HIGH or
+CRITICAL finding with a published fix; the build with `-warnaserror` and 23 tests over the three
+affected classes pass.
+
 One test could not survive the new entry: `GoldenSetRecordingTests` dates its test entry 2026-12-09 and
 checks that the committed file accepts it, and an entry with a date older than the newest is refused as
 back-dated — which the 2026-12-10 recording made it. It now reads the newest recorded date out of the

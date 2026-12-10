@@ -170,7 +170,7 @@ public sealed class GateScriptTests
             Path.Combine(RepositoryRoot(), "src", "AIEnabledRma.Rag", "Dockerfile"));
 
         Assert.Contains(
-            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1",
+            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:2721816bf06e13da5a162a9e3ee759ae475697f75730e25cca647976034896e0",
             dockerfile,
             StringComparison.Ordinal);
 

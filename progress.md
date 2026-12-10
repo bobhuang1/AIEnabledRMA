@@ -5268,3 +5268,10 @@ outside every check in the repository.
   routes, headers, the operator gate and the unsigned webhook, and `scripts/load-probe.sh` measured 40 requests
   at p50 0.036 s and p95 0.073 s against a local server. What is still open from that list is a real browser
   test of the Elements form.
+- **The push went red on two jobs, and both are fixed.** `build-and-test` stopped at xUnit2013 - a rule the
+  local `-warnaserror` build did not raise - on `Assert.Equal(1, …Count)` in `AlertRoutingTests`, now
+  `Assert.Single`. `image-scan` failed on base-image advisories: `aspnet:10.0` still carried 10.0.15, and
+  Trivy named CVE-2026-133298 and CVE-2026-128145 (HIGH, fixed 10.0.16) plus CVE-2026-136568. The four
+  Dockerfiles pin the 10.0.16 digests (`e4f02c02…`, chiseled `2721816b…`) and `GateScriptTests` pins the
+  chiseled one. Measured: `scripts/verify-image-scan.sh` exit 0, four of four images clean; build with
+  `-warnaserror` and 23 tests over the three affected classes pass.

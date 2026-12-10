@@ -59,7 +59,7 @@ public sealed class AlertRoutingTests
 
         // One placeholder, substituted by the renderer. A second one, or a literal URL, is an address
         // somebody pasted, which is the copy no deployment meant to keep.
-        Assert.Equal(1, Regex.Matches(template, Regex.Escape("${RMA_ALERT_WEBHOOK_URL}")).Count);
+        Assert.Single(Regex.Matches(template, Regex.Escape("${RMA_ALERT_WEBHOOK_URL}")));
 
         // The default route, and every route below it, names a receiver that exists: a route to a name
         // the `receivers:` list does not hold is a configuration Alertmanager refuses at startup.
