@@ -67,7 +67,10 @@ public sealed class GateScriptTests
         Assert.Contains("./scripts/restore-drill.sh", script, StringComparison.Ordinal);
         Assert.Contains("set -- suite auth images restore", script, StringComparison.Ordinal);
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // CI has no age on the image, so it runs the drill through the script the docs give a machine
+        // without it. The drill itself is still the command both gates run.
+        Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
 
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
