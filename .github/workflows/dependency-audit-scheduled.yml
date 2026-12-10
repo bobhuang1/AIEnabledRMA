@@ -1,0 +1,70 @@
+name: dependency-audit-scheduled
+
+# The vulnerability audit re-run when nobody pushed.
+#
+# ci.yml audits on every push, which answers "is the tree vulnerable on the day it changed". It does
+# not answer "did an advisory publish since", and that is how the last one arrived: on 2026-12-10 a
+# transitive `Microsoft.Bcl.Cryptography` 10.0.2 turned a green build red without a commit in between,
+# because CVE-2026-128145 was published after the pin was chosen. GitHub's own advisory database moves
+# with the world, so the check has to run on a clock rather than on a commit.
+#
+# It restores from the committed lock files, so the package graph audited is the graph that ships, not
+# whatever a floating version resolves to tonight.
+
+on:
+  schedule:
+    # Mondays at 03:47 UTC. Weekly rather than nightly: an advisory is not a nightly event, and a red
+    # run every day for a finding nobody has patched yet is a check people learn to ignore.
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-scheduled
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      # The same command ci.yml runs, with the same failure rule, so the two cannot disagree about
+      # what "vulnerable" means. It needs restore only: no build, no database.
+      - name: Audit every project, transitive packages included
+        run: |
+          set -euo pipefail
+          dotnet restore AIEnabledRma.slnx --locked-mode
+          dotnet list AIEnabledRma.slnx package --vulnerable --include-transitive | tee vulnerable.log
+          if grep -q "has the following vulnerable packages" vulnerable.log; then
+            echo "::error::A dependency has a known vulnerability. Raise or pin the fixed version in Directory.Packages.props, then regenerate the lock files."
+            exit 1
+          fi
+
+      - name: Record the outcome on the run page
+        if: always()
+        run: |
+          {
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "## No known vulnerable package"
+              echo
+              echo "Every project, transitive packages included, resolves from the committed lock files to"
+              echo "versions with no advisory against them today."
+            else
+              echo "## A dependency has an advisory"
+              echo
+              echo "An advisory published since the last push names a package in this tree. The failing"
+              echo "step above lists it; pin the fixed version in \`Directory.Packages.props\` and regenerate"
+              echo "the lock files, the way the 2026-12-10 audit fix did."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

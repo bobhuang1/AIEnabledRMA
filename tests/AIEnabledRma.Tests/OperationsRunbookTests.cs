@@ -23,6 +23,7 @@ public sealed class OperationsRunbookTests
     private const string RunbookPath = "docs/operations.md";
     private const string PackPath = "docker-compose.prod.yml";
     private const string ExamplePath = "deploy/prod.env.example";
+    private const string RulesPath = "deploy/prometheus/rules.yml";
 
     /// <summary>
     /// The four upper-case names the runbook sets for itself: an operator's own key value, the two
@@ -100,9 +101,13 @@ public sealed class OperationsRunbookTests
                 continue;
             }
 
+            // A directory as well as a file: the scrape configuration lives under deploy/prometheus/,
+            // and the runbook names the directory rather than each file in it.
+            var existing = Path.Combine(RepositoryRoot(), path);
+
             Assert.True(
-                File.Exists(Path.Combine(RepositoryRoot(), path)),
-                $"{RunbookPath} names {path}, which does not exist.");
+                File.Exists(existing) || Directory.Exists(existing),
+                $"{RunbookPath} names {path}, which is neither a file nor a directory.");
         }
 
         foreach (var path in Matches(doc, @"src/[A-Za-z0-9./*_-]+").Select(p => p.TrimEnd('*', '/')))
@@ -345,6 +350,31 @@ public sealed class OperationsRunbookTests
         {
             Assert.Equal(header, sent);
         }
+    }
+
+    /// <summary>
+    /// The runbook says how many alerts <c>rules.yml</c> carries, in the sentence that names the
+    /// file. The number is the file's, not a writer's memory: a rule deleted from <c>rules.yml</c>
+    /// leaves the document promising an alert that no longer fires, and a number left behind after a
+    /// rule was added says nothing watches a counter that is.
+    /// </summary>
+    [Fact]
+    public void The_runbook_names_as_many_alert_rules_as_the_rules_file_holds()
+    {
+        var alerts = Regex.Matches(RepositoryFile(RulesPath), @"(?m)^ *- alert: ").Count;
+
+        // A count below eleven is written as a word, and the sentence wraps at eighty columns, so
+        // the line breaks go and the word is what is looked for.
+        string[] words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+        Assert.InRange(alerts, 1, words.Length);
+
+        var sentence = Regex.Match(Regex.Replace(Runbook(), @"\s+", " "), @"[^.]*rules\.yml[^.]*\.");
+        var word = words[alerts - 1];
+
+        Assert.True(
+            Regex.IsMatch(sentence.Value, $@"\b{word}\b"),
+            $"{RunbookPath} names {RulesPath} without saying it holds {word} alert rules: {sentence.Value}");
     }
 
     private static string Default(string script, string name)
