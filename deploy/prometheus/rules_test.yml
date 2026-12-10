@@ -1,0 +1,192 @@
+# The alert rules, tested against made-up series: one case per rule that must fire, and one that
+# must stay quiet. The names and label values are the ones the hosts emit
+# (src/AIEnabledRma.Domain/Observability/RmaMetrics.cs), so a rule that reads a series nothing writes,
+# or watches a label value nobody emits, fails here instead of staying silent for ever.
+#
+# promtool compares the annotations too, so the wording below is the wording in rules.yml with the
+# label templates filled in. A rule whose text stops naming the runbook section fails here.
+#
+# Run it from this directory: `promtool test rules rules_test.yml`.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---- rma.triage.outcomes{outcome="failed"}: fails closed. -------------------------------------
+  - name: a triage failure fires
+    interval: 1m
+    input_series:
+      - series: 'rma_triage_outcomes_total{outcome="failed",reason=""}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaTriageFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Triage is failing closed
+              description: >-
+                At least one triage result per minute on average over 15 minutes was `failed`. The
+                model provider, the embedding provider or the output schema is refusing. Read "Signs
+                that the pack is healthy" in docs/operations.md and check
+                `docker compose logs web --tail 50`.
+
+  # A refusal is not a failure. The counter moves, on outcomes the host emits, and the rule must not
+  # fire: a rule that watched the whole counter would page on a working scope guard.
+  - name: a refusal does not fire the triage rule
+    interval: 1m
+    input_series:
+      - series: 'rma_triage_outcomes_total{outcome="refused",reason="no-devices-in-session"}'
+        values: '0+1x45'
+      - series: 'rma_triage_outcomes_total{outcome="guided",reason=""}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaTriageFailing
+        exp_alerts: []
+
+  # ---- rma.retrieval.fallbacks{reason=...}: the store did not answer. ----------------------------
+  - name: a retrieval fallback fires, with the reason it carries
+    interval: 1m
+    input_series:
+      - series: 'rma_retrieval_fallbacks_total{reason="embedding"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaRetrievalFallingBack
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: embedding
+            exp_annotations:
+              summary: Retrieval is falling back to the lexical index (embedding)
+              description: >-
+                The vector store did not answer for ten minutes. With RAG_VECTOR_STORE off this is
+                expected and this rule should be silenced; with it on, read "Signs that the pack is
+                healthy" in docs/operations.md and start the embedding server the way the host's own
+                warning line says.
+
+  # A fallback counter that stays at zero is a store that answered.
+  - name: a flat fallback counter does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_retrieval_fallbacks_total{reason="embedding"}'
+        values: '0x45'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaRetrievalFallingBack
+        exp_alerts: []
+
+  # ---- rma.payments.failures{stage=...}: a payment attempt did not complete. --------------------
+  - name: a payment failure fires, with the stage it carries
+    interval: 1m
+    input_series:
+      - series: 'rma_payments_failures_total{stage="capture"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: RmaPaymentFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              stage: capture
+            exp_annotations:
+              summary: A payment attempt did not complete (capture)
+              description: >-
+                Stage capture refused a payment in the last fifteen minutes. authorize, capture,
+                void and lookup are the deployment's own failures and are money; declined is the
+                customer's card. Read "Signs that the pack is healthy" in docs/operations.md first,
+                "5. Rotate a key" when STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET was changed today,
+                and "3. Restore the database" only if the database is also in question.
+
+  # ---- rma.chat.duration: how long the provider took. ------------------------------------------
+  # Every observation lands in the forty-five second bucket, so the 95th percentile is forty-five
+  # and the rule fires. The buckets are the ones RmaMetrics declares, and they reach sixty seconds on
+  # purpose: a rule over the default boundaries, which stop at ten, sees a twenty-five second call as
+  # ten and never fires.
+  - name: a slow provider fires
+    interval: 1m
+    input_series:
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="0.5"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="1"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="2"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="5"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="10"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="15"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="20"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="30"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="45"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="60"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="+Inf"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: RmaModelSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The model provider is answering slowly
+              description: >-
+                The 95th percentile of the model call took more than twenty seconds over the last
+                fifteen minutes, against a thirty-second timeout. Read "Signs that the pack is
+                healthy" in docs/operations.md, then check the provider's own status page: a slow
+                provider becomes `RmaTriageFailing` when calls start to time out, and
+                rma.chat.tokens shows what the slow calls are costing.
+
+  # A fast provider: every observation is inside the half-second bucket, so the percentile is well
+  # below the threshold and the rule must not fire. This is the case a rule with a typo in its
+  # selector would fail, because an empty series answers with no alert.
+  - name: a fast provider does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="0.5"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="1"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="2"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="5"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="10"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="15"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="20"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="30"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="45"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="60"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="+Inf"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: RmaModelSlow
+        exp_alerts: []
+
+  # One attempt that failed is a sample, not a pattern: the counter moved once, and the rule waits
+  # fifteen minutes before it reports, so the state is pending here and no alert has been sent.
+  - name: one payment failure is not yet an alert
+    interval: 1m
+    input_series:
+      - series: 'rma_payments_failures_total{stage="capture"}'
+        values: '0x20 1x20'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaPaymentFailing
+        exp_alerts: []

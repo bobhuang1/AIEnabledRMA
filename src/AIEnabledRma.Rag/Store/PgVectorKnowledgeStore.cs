@@ -83,6 +83,17 @@ public sealed record KbChunkHit
     public required string Text { get; init; }
 
     public double Score { get; init; }
+
+    /// <summary>
+    /// Cosine similarity of this chunk to the query, 0..1. Set by the vector list, which is the only
+    /// one that has a vector to compare; a chunk the full-text list alone found carries 0.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Score"/> is a reciprocal rank, not a similarity: it says where a chunk placed, not
+    /// how close it is. A rank fusion always returns its nearest candidates, however far away they
+    /// are, so a caller that must refuse an unrelated question needs this number as well.
+    /// </remarks>
+    public double Similarity { get; init; }
 }
 
 /// <summary>
@@ -440,7 +451,7 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
 
         var semantic = new List<KbChunkHit>();
         await using (var cmd = new NpgsqlCommand($"""
-            SELECT {columns}
+            SELECT {columns}, 1 - (c.embedding <=> @vector::vector) AS similarity
             {scoped} AND c.embedding_status = 'ok' AND c.embedding_model = @model
             ORDER BY c.embedding <=> @vector::vector, d.source_id, c.ordinal
             LIMIT {CandidatesPerList}
@@ -449,7 +460,7 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
             cmd.Parameters.AddWithValue("allowed", allowedScopes.Select(NormaliseScope).ToArray());
             cmd.Parameters.AddWithValue("vector", VectorLiteral(vector));
             cmd.Parameters.AddWithValue("model", embedder.Name);
-            semantic.AddRange(await ReadHitsAsync(cmd, cancellationToken));
+            semantic.AddRange(await ReadHitsAsync(cmd, cancellationToken, withSimilarity: true));
         }
 
         var fused = new Dictionary<(string, string, int), (KbChunkHit Hit, double Score)>();
@@ -460,7 +471,11 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
                 var hit = list[rank];
                 var key = (hit.Kind, hit.SourceId, hit.Ordinal);
                 var add = 1d / (RrfK + rank + 1);
-                fused[key] = fused.TryGetValue(key, out var existing) ? (existing.Hit, existing.Score + add) : (hit, add);
+                // The similarity travels with the fused hit whichever list comes first: a chunk both
+                // lists found is the closest one, and the floor is about closeness.
+                fused[key] = fused.TryGetValue(key, out var existing)
+                    ? (existing.Hit with { Similarity = Math.Max(existing.Hit.Similarity, hit.Similarity) }, existing.Score + add)
+                    : (hit, add);
             }
         }
 
@@ -596,7 +611,10 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
 
     private static string ActiveKey(string kind) => "active_generation:" + kind;
 
-    private static async Task<List<KbChunkHit>> ReadHitsAsync(NpgsqlCommand cmd, CancellationToken cancellationToken)
+    private static async Task<List<KbChunkHit>> ReadHitsAsync(
+        NpgsqlCommand cmd,
+        CancellationToken cancellationToken,
+        bool withSimilarity = false)
     {
         var hits = new List<KbChunkHit>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -612,6 +630,7 @@ public sealed partial class PgVectorKnowledgeStore(NpgsqlDataSource dataSource, 
                 Ordinal = reader.GetInt32(5),
                 HeadingPath = reader.GetString(6),
                 Text = reader.GetString(7),
+                Similarity = withSimilarity ? reader.GetDouble(8) : 0,
             });
         }
 

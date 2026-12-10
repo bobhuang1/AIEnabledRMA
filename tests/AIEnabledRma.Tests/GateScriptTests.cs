@@ -67,7 +67,10 @@ public sealed class GateScriptTests
         Assert.Contains("./scripts/restore-drill.sh", script, StringComparison.Ordinal);
         Assert.Contains("set -- suite auth images restore", script, StringComparison.Ordinal);
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // CI has no age on the image, so it runs the drill through the script the docs give a machine
+        // without it. The drill itself is still the command both gates run.
+        Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
 
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
@@ -167,7 +170,7 @@ public sealed class GateScriptTests
             Path.Combine(RepositoryRoot(), "src", "AIEnabledRma.Rag", "Dockerfile"));
 
         Assert.Contains(
-            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1",
+            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:2721816bf06e13da5a162a9e3ee759ae475697f75730e25cca647976034896e0",
             dockerfile,
             StringComparison.Ordinal);
 
@@ -179,6 +182,12 @@ public sealed class GateScriptTests
 
         // The absence of a shell is checked against the built image rather than assumed from the digest.
         Assert.Contains("check_no_shell \"RAG\"", Script("verify-images.sh"), StringComparison.Ordinal);
+
+        // The libc6 patch stage retires itself: once the chiseled base carries the version the patch
+        // installs, the build stops and says to remove the stage. A guard a later edit can delete is
+        // a patch that stays in place, copying a package over a base that already has it.
+        Assert.Contains("ARG LIBC6_FIXED=", dockerfile, StringComparison.Ordinal);
+        Assert.Contains("Remove the libc6 stage from this Dockerfile", dockerfile, StringComparison.Ordinal);
     }
 
     /// <summary>

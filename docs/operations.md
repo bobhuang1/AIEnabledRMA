@@ -48,6 +48,72 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$RMA_MCP_HOST/mcp" \
 `RMA_OPERATIONS_KEY`. The MCP request answers `401`, because it carries no token. `/health` alone
 does not check the database. Read `/health/ready` for that.
 
+### The counters have a scraper
+
+`/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml` scrapes the
+web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
+`rules.yml` holds four alert rules: a triage failure, a retrieval fallback, a failed payment, and a
+model that answers slower than twenty seconds. Each one names the section of this runbook to read
+next. The fourth reads the histogram beside the counters: `rma.chat.duration` is how long the model
+call took, and `rma.chat.tokens` is what the provider said it used, so the cost and the wait of a real
+provider are numbers rather than a guess.
+Without that scraper the counters are written and nobody sees them.
+
+### A smoke of the front door
+
+```bash
+RMA_BASE_URL=https://$RMA_WEB_HOST RMA_OPERATIONS_KEY=$OPERATOR_KEY scripts/smoke-front-door.sh
+```
+
+It runs no JavaScript, so it is not a browser: the Stripe Elements form, the wizard's own validation
+and every script the Content-Security-Policy allows are outside it. What it checks is the layer a
+browser fails on first - the customer page answers 200, the four security headers are on the
+response, `/metrics` is 404 without the key and 200 with it, and an unsigned payment webhook is
+refused. Each check is guarded on the page answering 200, because a host that answers 404 to every
+path would otherwise pass the refusal checks for the wrong reason.
+
+### A load probe
+
+```bash
+scripts/load-probe.sh --url "https://$RMA_WEB_HOST/health/ready" --requests 200 --concurrency 20
+```
+
+It prints p50, p95 and the maximum latency, the statuses it saw, and how many requests the write
+limiter answered with 429. A burst of GETs measures the read path; a burst of POSTs measures the
+limiter as much as the server, and both are worth knowing before a launch. It exits non-zero only when
+a request got a 5xx: a 429 is the limiter working.
+
+### Route an alert
+
+A rule that fires with no Alertmanager behind it is a red row on a page nobody has open. `alerting:`
+in `prometheus.yml` sends the alerts to an Alertmanager on `alertmanager:9093`, and that Alertmanager
+loads a file this repository does not commit, because the receiver's address differs per deployment.
+Render it from the template on the monitoring host:
+
+```bash
+RMA_ALERT_WEBHOOK_URL=https://alerts.internal.example/rma \
+  scripts/render-alertmanager-config.sh /etc/alertmanager/alertmanager.yml
+amtool check-config /etc/alertmanager/alertmanager.yml
+```
+
+The renderer refuses an empty URL and the published example hosts. Both would produce a file that
+looks configured and drops every alert: an empty one sends nothing, and the example address belongs
+to whoever registered the name, not to you. The file is not committed, because it carries your
+deployment's own address.
+
+The receiver is a webhook, which is what a chat service, a ticket system or a small endpoint of your
+own all accept. Change `webhook_configs` to `slack_configs` or `email_configs` in the rendered file if
+you have one of those; what must stay is that every alert reaches a person.
+
+Prove the path once, with a test alert rather than a real incident:
+
+```bash
+amtool --alertmanager.url=http://alertmanager:9093 alert add alertname=RmaRouteTest severity=warning
+```
+
+The receiver answers, and the message names `RmaRouteTest`. Resolve it afterwards, and read the
+Alertmanager log if nothing arrives: its configuration is the file above.
+
 ## 1. Deploy
 
 ### Before you deploy
@@ -83,32 +149,9 @@ scripts/prod-release.sh record
 
 ### Keep the images a rollback needs
 
-The record names an image id. It does not keep the image. This host stores images in the containerd
-store, and a build that reuses a service's own tag removes the image that tag named: no untagged
-copy stays behind. The deploy therefore takes the images a rollback needs, and the rollback then
-stops with exit 3. Keep the running images under a second tag before every deploy:
-
-```bash
-keep_running() {
-  for service in web mcp rag; do
-    id=$(docker inspect --format '{{.Image}}' "$($COMPOSE ps -q "$service")")
-    docker tag "$id" "rma-keep:$service-$(printf '%s' "${id#sha256:}" | cut -c1-12)"
-  done
-}
-keep_running                     # before the build, not after it
-```
-
-Two tags now name each image: the reference compose looks up, and `rma-keep:<service>-<id>`. The
-build replaces the first and cannot take the second, so the release stays rollable back to. Without
-the step, the next deploy removes the earlier release's images, and `scripts/prod-rollback.sh`
-reports that it cannot find one of them.
-
-The sets add up, one per release. A prune takes them, because no container uses them, and the way
-back goes with them:
-
-```bash
-docker image prune -a
-```
+`scripts/prod-release.sh` tags each running `web`, `mcp` and `rag` image as
+`rma-keep:<service>-<id>` before it builds, so the deploy cannot remove the release a rollback
+needs, but `docker image prune -a` removes those tags, and the way back with them.
 
 ### After you deploy
 
@@ -180,6 +223,13 @@ After a rollback, run the health checks again, and record the outcome in the inc
 - No write-ahead-log archiving. The newest dump is the only recovery point. The recovery point
   objective is therefore up to 24 hours, and the recovery time objective is the length of the
   restore.
+
+**Decision: 24 hours is the accepted recovery point.** Write-ahead-log archiving would make it
+minutes, and it is not enabled. The deployment has one database, one nightly timer and a restore
+path that is rehearsed end to end; a log archive adds a second moving part that nothing here
+checks, and an archive that stopped shipping looks the same as one that works. Revisit this when a
+customer contract names a shorter window, or when a night of lost writes costs more than the
+archive does.
 - `deploy/rma-backup.timer` has `Persistent=true`, so a night missed during downtime runs at boot.
 - A dump needs `backup.age.key`. Without that key there is no restore. Keep a copy of the key on a
   different host from the destination.
@@ -219,6 +269,10 @@ scripts/with-age.sh scripts/restore-drill.sh
    `scripts/backup.sh list` shows what the destination holds, oldest first. If the newest object is
    older than expected, read `journalctl -u rma-backup.service` before you restore.
 
+   `scripts/backup.sh` reads `BACKUP_REMOTE` from the environment, so run steps 2 to 5 in one shell
+   or repeat `set -a; . ./prod.env; set +a` before this command. A new shell has no destination and
+   the fetch stops with "BACKUP_REMOTE is not set".
+
 4. Put the dump into the database container and restore it into the live database.
 
    ```bash
@@ -229,6 +283,12 @@ scripts/with-age.sh scripts/restore-drill.sh
 
    `--exit-on-error` is required. Without it `pg_restore` reports errors and exits zero, and a
    restore that skipped half the tables looks like a success.
+
+   `--clean --if-exists` drops and recreates only what the dump holds. A table or a column added
+   after the dump is not in it, and it stays after the restore: check for what the application
+   wrote since the dump, and drop it by hand if the database must be exactly the dump. This was
+   measured on a throwaway project: a table created after the dump survived the restore, and the
+   rows the dump held came back.
 
 5. Migrate the restored database, and prove that nothing is pending.
 
