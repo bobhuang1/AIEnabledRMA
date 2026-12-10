@@ -1257,3 +1257,10 @@ latest one, so a green acceptance test always means the comparison ran.
 **What "done" already means here.** §8's four bullets hold on today's tree, with the tests named in §2 and §5. The
 list above is what separates "the product works" from "the product is operated": a reviewed corpus, retrieval
 measured against a real model, and credentials.
+**Where the twelve follow-ups stand at 2026-12-09.** Eight of them are in the tree: the deploy keeps the
+images a rollback needs, the restore section has been rehearsed rather than read, the vector store has a
+similarity floor with the measurement behind it, the counters have a scrape job and an alert for each of the three, the recovery
+point is decided at 24 hours in writing, the rollback rehearsal runs as its own workflow, and the scale
+measurement has left the default suite. The four that remain need something this checkout cannot supply: the
+corpus re-read, a provider key, the Dataverse tenant and the Stripe account for rows 2-5; a registry for the
+release images; a second host for a key-rotation rehearsal; and a real domain for certificate renewal.
