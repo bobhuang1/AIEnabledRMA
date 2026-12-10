@@ -5307,3 +5307,24 @@ asserted a coverage outcome now defer to the returns system. What the manifest s
 who read it — `docs-team` is a synthetic name — so a deployment that needs a signature still needs a
 person to give one. Rows 3 to 6 and the registry, the second host and the domain stay with the owner,
 because each needs something no commit can supply.
+
+**The eight Dependabot pull requests were all merged, and the tip is green.** Each branch was first
+brought up to `main` with the update-branch call, because every one had been opened before the day's
+fixes and carried their red checks. Three then failed for reasons of their own, and each was fixed on
+its own branch rather than merged red:
+
+- **#4, `upload-artifact` 4.6.2 to 7.0.2.** `MutationGateTests` names the uploader's release commit on
+  purpose, so the pin moved to `cf430e0… # v7.0.2` with the action. Measured: 76 tests over
+  `MutationGateTests`, `ImageScanScriptTests`, `CiWorkflowTests` and `DependabotConfigTests` pass.
+- **#8 and #9, `JwtBearer` and `OpenIdConnect` 10.0.16.** Both stopped at `Restore`: the branch held the
+  bumped package beside the transitive pin for `Microsoft.Bcl.Cryptography` 10.0.16, and locked mode
+  refused the pair. Both lock sets were regenerated with `--force-evaluate`, and
+  `dotnet restore --locked-mode` then passed on each branch.
+
+Merged by the API as merge commits, so the record keeps Dependabot's own commits under their own names:
+`checkout` 7.0.1 (#2), `setup-dotnet` 6.1.0 (#3), `upload-artifact` 7.0.2 (#4), `coverlet.collector`
+10.1.1 (#5), `dotnet-ef` 11.0.1 (#6), `dotnet-stryker` 5.2.0 (#7), and the two authentication
+packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged. `main` is at
+`f4436e2`: CI run `48674020695` passed `build-and-test`, `image-scan`, `auth-flows`,
+`runtime-images` and `restore-drill`, `secrets` `48674020653` passed over the history, and
+`release-rehearsal` `48674020752` passed. No pull request is open.

@@ -1494,6 +1494,16 @@ on `main`. Nothing in the repository now reports a step this plan can run and ha
 | Certificate renewal | A real domain pointed at the proxy. |
 | The corpus's named reviewer | A person who signs the re-read under their own name, which the synthetic `docs-team` provenance does not do. |
 
+**The eight Dependabot pull requests were merged on 2026-12-10.** They are rows the owner did not have to
+supply, and three needed a change before the gate would pass them: the uploader pin in
+`MutationGateTests` moved to `v7.0.2` with the action, and the two authentication bumps needed their
+lock files regenerated because the transitive pin for `Microsoft.Bcl.Cryptography` 10.0.16 met them in
+locked mode. The rest passed as Dependabot opened them. Merged: `checkout` 7.0.1, `setup-dotnet`
+6.1.0, `upload-artifact` 7.0.2, `coverlet.collector` 10.1.1, `dotnet-ef` 11.0.1, `dotnet-stryker`
+5.2.0, and `Microsoft.AspNetCore.Authentication.JwtBearer` and `OpenIdConnect` 10.0.16. Every one ran
+the full pull-request path before it merged, and the tip `f4436e2` is green on CI run `48674020695`
+while `secrets` `48674020653` passed over the history.
+
 **How to read this file from here.** Sections 1 to 7 describe the design and stay as they are.
 Section 5's status lines say what each workstream is proven by; section 8 is the definition of done
 and it holds. Section 9's table is now all `done` except rows 3 to 6, and each of those names the
