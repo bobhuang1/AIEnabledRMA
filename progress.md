@@ -5275,3 +5275,9 @@ outside every check in the repository.
   Dockerfiles pin the 10.0.16 digests (`e4f02c02…`, chiseled `2721816b…`) and `GateScriptTests` pins the
   chiseled one. Measured: `scripts/verify-image-scan.sh` exit 0, four of four images clean; build with
   `-warnaserror` and 23 tests over the three affected classes pass.
+- **The run after that found the failure the filtered runs could not see.** `VectorStoreLiveTests` needs a
+  live database, so it passed outside the filters and failed in CI: `hybrid recall@3 0.925 < lexical
+  0.950`. `HybridKnowledgeRetriever` asked the lexical index for `TopK 10` and kept the first three, and
+  the lexical index puts the related articles a short question reaches through at the end of a wide list,
+  so the expansion was cut off. It now asks for the caller's own `TopK`. Measured on a throwaway
+  `pgvector/pgvector:pg16`: the class passes and hybrid is back to 0.950, level with the lexical index.

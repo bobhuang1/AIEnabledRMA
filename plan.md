@@ -1447,6 +1447,14 @@ them. Measured: `scripts/verify-image-scan.sh` exit 0, all four images build and
 CRITICAL finding with a published fix; the build with `-warnaserror` and 23 tests over the three
 affected classes pass.
 
+**The next run found the one test the filtered runs could not see.** `VectorStoreLiveTests` failed on
+`hybrid recall@3 0.925 < lexical 0.950`, which is the property the hybrid path exists to keep. The
+cause was in `HybridKnowledgeRetriever`: it asked the lexical index for `TopK 10` before fusing and kept
+the first three, and the lexical index reserves part of a wider list for the related articles a short
+question reaches through - at TopK 10 those land at positions nine and ten, so the expansion that puts
+`rq-033` at rank 1 was cut off. It now asks for the caller's own `TopK`. Measured on a throwaway
+`pgvector/pgvector:pg16`: the class passes, hybrid back to 0.950 and level with the lexical index.
+
 One test could not survive the new entry: `GoldenSetRecordingTests` dates its test entry 2026-12-09 and
 checks that the committed file accepts it, and an entry with a date older than the newest is refused as
 back-dated — which the 2026-12-10 recording made it. It now reads the newest recorded date out of the
