@@ -5281,3 +5281,29 @@ outside every check in the repository.
   the lexical index puts the related articles a short question reaches through at the end of a wide list,
   so the expansion was cut off. It now asks for the caller's own `TopK`. Measured on a throwaway
   `pgvector/pgvector:pg16`: the class passes and hybrid is back to 0.950, level with the lexical index.
+
+**2026-12-10, end of the plan: the pull-request path is proven and the last item it owned is closed.**
+`main` is at `079c767`. On `f767964` CI run `48665188349` passed all five jobs, `secrets`
+`48665188363` passed over the full history, and `release-rehearsal` `48665188347` passed. The suite on
+this machine, against a throwaway `pgvector/pgvector:pg16` and with the scale test excluded as CI
+excludes it, is **996 passed, 0 failed, 0 skipped in 7 m 02 s**.
+
+Pull request #10 carried one change, and it was the last in-tree gap the day's work left: the fix that
+put hybrid recall@3 back to 0.950 had nothing that failed if the wide `TopK` returned.
+`VectorStoreLiveTests.The_lexical_list_is_asked_for_the_caller_s_top_k_and_not_a_wider_one` wraps the
+lexical retriever, records the query the fusion hands it, and compares it with the caller's. It is
+live on purpose — the store must answer for the fusion to run at all. Measured here on a throwaway
+pgvector: the class passes 7 of 7, and putting `TopK 10` back fails this test alone with
+`Expected: 3, Actual: 10`.
+
+The pull request ran the whole path on a runner: **15 checks, every one green** — `build-and-test`,
+`image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all
+eight `mutation` shards. It merged into `main` by fast-forward, and the seven stable jobs are now the
+required status checks on `main` (no required review, no required linear history, admins not forced),
+so a pull request cannot merge before they pass while an ordinary push is still allowed.
+
+The plan's row 2 is closed as well: the corpus was re-read on this date and the two articles that
+asserted a coverage outcome now defer to the returns system. What the manifest still cannot state is
+who read it — `docs-team` is a synthetic name — so a deployment that needs a signature still needs a
+person to give one. Rows 3 to 6 and the registry, the second host and the domain stay with the owner,
+because each needs something no commit can supply.
