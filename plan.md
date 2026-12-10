@@ -1367,7 +1367,28 @@ wizard decides. The fix is two sentences that defer the way their siblings do.
 
 It was not made here, because the bytes are what two things are keyed on: `REVIEWED.sha256`, which the
 loader verifies wherever provenance is required, and the corpus hash the two golden sets were measured
-on (`sha256:caa7a728…`, pinned with the reviewed hash `sha256:847edb59…` in
-`GoldenSetRecordingTests`). Editing either article moves both, so it needs a regenerated manifest, a
-new recording run for each set, and a re-read that is signed rather than implied. That is row 2, and
-it is the owner's.
+on (`sha256:caa7a728…`, pinned with the reviewed hash `sha256:847edb59…` in the latest entry of
+`eval/retrieval-golden.json` and `eval/triage-golden.json`). Editing either article moves both, so it
+needs a regenerated manifest, a new recording run for each set, and a re-read that is signed rather
+than implied. That is row 2, and it is the owner's.
+
+**The two sentences were changed on 2026-12-10, and the manifest and both recordings moved with them.**
+`kb-0018` now ends its second section "…rather than a cradle fault. The returns system decides whether
+that repair is covered, not this article.", and `kb-0019` "…on an idle dock. The returns system decides
+which of the two is covered, not this article." — the wording `kb-0001`, `kb-0011` and `kb-0016` use.
+`scripts/corpus-review.sh` marked exactly those two files `CHANGED` and `--write` rewrote two lines of
+`REVIEWED.sha256`; the other seventeen articles are byte-identical, so the manifest diff is two lines
+and not a re-review of the corpus. `scripts/record-measurement.sh` then appended an entry dated
+2026-12-10 to each set, and the latest entry now records the corpus fingerprint
+`sha256:6f5c6d21…` with the reviewed hash `sha256:6a971180…` in both files. No number moved: recall@3
+0.925 (37/40), MRR 0.825, precision@3 0.326, rank-1 0.646 and the same three misses on the retrieval
+set; class agreement 1.000, recall@6 1.000 (21/21), MRR 0.849, citation validity 1.000, citation
+precision 0.262 and human-review rate 0.000 on the triage set. The movement is the articles' wording,
+not the retriever's ranking.
+
+One test could not survive the new entry: `GoldenSetRecordingTests` dates its test entry 2026-12-09 and
+checks that the committed file accepts it, and an entry with a date older than the newest is refused as
+back-dated — which the 2026-12-10 recording made it. It now reads the newest recorded date out of the
+file and adds a day, so the test checks the insertion rather than the calendar. Measured: the five
+affected classes pass **25 of 25**, including `The_latest_measurement_names_the_corpus_it_was_taken_on`
+and both acceptance tests, which compare against the entries the recordings wrote.

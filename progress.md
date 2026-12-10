@@ -5238,3 +5238,16 @@ outside every check in the repository.
   show. Not edited here: the bytes carry `REVIEWED.sha256` and the hash both golden sets were measured
   on (`sha256:caa7a728…`, pinned in `GoldenSetRecordingTests`), so the fix needs a regenerated
   manifest and a new recording run, and it is row 2's re-read to sign.
+- **Those two sentences now defer, and the manifest and both recordings moved with them.** `kb-0018`
+  says "The returns system decides whether that repair is covered, not this article." and `kb-0019`
+  "The returns system decides which of the two is covered, not this article." `scripts/corpus-review.sh`
+  marked exactly those two `CHANGED`; `--write` rewrote two lines of `REVIEWED.sha256` and left the
+  other seventeen articles alone. Both recordings were re-run through `scripts/record-measurement.sh`
+  and appended an entry dated 2026-12-10, so the latest entry in `eval/retrieval-golden.json` and
+  `eval/triage-golden.json` now names the fingerprint `sha256:6f5c6d21…` and the reviewed hash
+  `sha256:6a971180…`. Every number is unchanged: 0.925 recall@3 (37/40), 0.825 MRR, 0.326 precision@3,
+  0.646 rank-1 and the same three misses; 1.000 class agreement, 1.000 recall@6 (21/21), 0.849 MRR,
+  0.262 citation precision and 0.000 human review. `GoldenSetRecordingTests` dated its test entry
+  2026-12-09 and the new entry made that a back-dated append, which the appender refuses, so it now
+  reads the newest recorded date from the file and adds a day. Measured: 25 of 25 in the five affected
+  classes.
