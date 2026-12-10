@@ -32,8 +32,16 @@ RUN dotnet publish src/AIEnabledRma.Mcp -c Release -o /app --no-restore -p:GitRe
 # The ASP.NET runtime, not the plain one: the same binary serves the streamable HTTP transport,
 # which needs the shared framework the stdio path never touches. stdio on this image behaves
 # exactly as before — it simply carries a framework it does not use.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:12b1135f5f8b3c0a214f2a680ff2033dff4f684f445d6c697d9524ceeb303586 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 WORKDIR /app
+
+# The Ubuntu base image lags the security archive: it shipped libc6 and libc-bin 2.39-0ubuntu8.12
+# while 2.39-0ubuntu8.13 was published for CVE-2026-136270. Only the packages that already have a
+# fix are upgraded, so this stays a security patch rather than a rebuild of the base's content.
+RUN apt-get update \
+ && apt-get install -y --only-upgrade libc6 libc-bin \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app ./
 
 # The commit this image was built from. scripts/verify-images.sh passes it and compares the label
