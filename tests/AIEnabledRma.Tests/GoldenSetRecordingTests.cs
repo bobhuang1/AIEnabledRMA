@@ -361,7 +361,11 @@ public sealed class GoldenSetRecordingTests
         {
             Directory.CreateDirectory(_directory);
             Path = System.IO.Path.Combine(_directory, "golden.json");
-            File.WriteAllText(Path, content);
+
+            // A golden file is JSON with LF endings, and the append is asserted byte for byte. The
+            // content arrives as a raw string literal, which carries the line endings of this source
+            // file: a Windows checkout would hand the fixture CRLF and fail the expected "\n".
+            File.WriteAllText(Path, content.ReplaceLineEndings("\n"));
         }
 
         public string Path { get; }
