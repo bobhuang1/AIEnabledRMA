@@ -144,7 +144,10 @@ public sealed class CiWorkflowTests
 
         Assert.Contains("-bl:build.binlog", workflow, StringComparison.Ordinal);
         Assert.Contains("| tee build.log", workflow, StringComparison.Ordinal);
-        Assert.Contains("::error::$(printf '%s' \"$line\"", workflow, StringComparison.Ordinal);
+
+        // The replay is one sed, not a loop that prints each line: the annotation prefix and the cap
+        // live in the same expression, and a line longer than the cap cannot swallow the next one.
+        Assert.Contains("sed 's/^\\(.\\{0,400\\}\\).*/::error::\\1/'", workflow, StringComparison.Ordinal);
     }
 
     /// <summary>

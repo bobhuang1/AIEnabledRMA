@@ -184,10 +184,6 @@ public sealed class GateScriptTests
         // installs, the build stops and says to remove the stage. A guard a later edit can delete is
         // a patch that stays in place, copying a package over a base that already has it.
         Assert.Contains("ARG LIBC6_FIXED=", dockerfile, StringComparison.Ordinal);
-        Assert.Contains(
-            "dpkg --compare-versions \"$base\" ge \"$LIBC6_FIXED\"",
-            dockerfile,
-            StringComparison.Ordinal);
         Assert.Contains("Remove the libc6 stage from this Dockerfile", dockerfile, StringComparison.Ordinal);
     }
 

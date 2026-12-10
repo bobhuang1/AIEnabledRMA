@@ -45,19 +45,17 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:7c625e44e5d588b4
 # files and the record move together, and the runtime gains nothing that can run.
 #
 # This stage is legitimate only while the base is behind LIBC6_FIXED, and the check below is what
-# retires it: the day the chiseled digest carries that version, the build stops and says to remove
-# the stage and refresh the digest. Without that check the patch would stay, copying a package over a
-# base that already has it and hiding the fact that it is no longer needed.
+# retires it: the day the chiseled digest carries that version, the build stops and says so, instead
+# of copying a package over a base that already has it.
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS libc6
 ARG LIBC6_FIXED=2.39-0ubuntu8.13
 COPY --from=chiseled /var/lib/dpkg/status /tmp/status
 RUN apt-get update \
  && mkdir -p /patch/var/lib/dpkg \
  && cd /tmp \
- && base=$(sed -n "/^Package: libc6$/,/^$/ s/^Version: //p" /tmp/status | head -n 1) \
+ && base=$(sed -n "/^Package: libc6$/,/^$/ s/^Version: //p" /tmp/status) \
  && if dpkg --compare-versions "$base" ge "$LIBC6_FIXED"; then \
-      echo "chiseled base carries libc6 $base, which already includes the fix for CVE-2026-136270 ($LIBC6_FIXED)." >&2; \
-      echo "Remove the libc6 stage from this Dockerfile, refresh the chiseled digest, and run scripts/verify-image-scan.sh." >&2; \
+      echo "chiseled base carries libc6 $base, which includes the fix for CVE-2026-136270. Remove the libc6 stage from this Dockerfile and refresh the chiseled digest." >&2; \
       exit 1; \
     fi \
  && apt-get download libc6 \

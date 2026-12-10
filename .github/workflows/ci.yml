@@ -104,9 +104,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::error::dotnet build failed with exit code $status; the diagnostics follow."
             grep -E '(: error |: warning |^Build FAILED)' build.log | sort -u | head -40 |
-              while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-              done
+              sed 's/^\(.\{0,400\}\).*/::error::\1/'
           fi
           exit "$status"
 
@@ -137,9 +135,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::error::dotnet test failed with exit code $status; the failing tests follow."
             grep -E '^  Failed ' test.log | sed 's/^ *//' | sort -u | head -40 |
-              while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-              done
+              sed 's/^\(.\{0,400\}\).*/::error::\1/'
           fi
           exit "$status"
 
@@ -241,10 +237,8 @@ jobs:
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             echo "::error::verify-image-scan.sh failed with exit code $status; the failures follow."
-            grep -E '^FAIL |^ +|CVE-[0-9]{4}-|GHSA-' image-scan.log | sed 's/^ *//' | head -40 |
-              while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-              done
+            grep -E '^FAIL |CVE-[0-9]{4}-|GHSA-' image-scan.log | sed 's/^ *//' | head -40 |
+              sed 's/^\(.\{0,400\}\).*/::error::\1/'
           fi
           exit "$status"
 
