@@ -29,6 +29,30 @@ public sealed class VectorStoreOptions
     /// (a case at the top of both store lists scores 2/61; the top article scores LexicalWeight/61).
     /// </summary>
     public double LexicalWeight { get; set; } = 1;
+
+    /// <summary>
+    /// The cosine similarity a document needs before the store may add it on its own. A document
+    /// that only the store found is dropped when its best chunk is below this value, and 0 disables
+    /// the check. Lexical hits are never subject to it: the lexical index is the reviewed, measured
+    /// baseline, and a document it chose is an answer even when the store ranks its chunk poorly.
+    /// </summary>
+    /// <remarks>
+    /// Reciprocal-rank fusion always returns its nearest candidates, so a question about shipping
+    /// costs gets the three chunks that are nearest to it, however far away those are. Without a
+    /// floor the store therefore cites something for every question, which is the false-citation
+    /// rate <c>HybridScaleTests</c> measures.
+    /// <para>
+    /// The default is measured, not chosen: on 2026-12-09, over 1,200 synthetic articles with the
+    /// hashing embedding model, the best chunk of a question the corpus answers scored 0.359 at its
+    /// lowest (p50 0.617, max 0.760), and the best chunk of a question it cannot answer scored
+    /// 0.186 at its highest (p50 0.035). 0.30 sits in that gap, nearer the middle (0.27) than the
+    /// edge, so a corpus whose answered questions score a little lower than this one still keeps its
+    /// store-only documents. With it, both retrievers rank every answerable question the same and no
+    /// unanswerable one is cited; with 0, all twelve were. Re-run <c>HybridScaleTests</c> before
+    /// changing it, and measure on the deployment's own embedding model before turning the store on.
+    /// </para>
+    /// </remarks>
+    public double SimilarityFloor { get; set; } = 0.30;
 }
 
 /// <summary>
@@ -104,7 +128,8 @@ public sealed class HybridKnowledgeRetriever(
 
         var hints = query.CategoryHints.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var fused = new Dictionary<(string Kind, string Id), (RetrievedArticle Article, double Score)>();
-        var storeDocuments = new Dictionary<(string Kind, string Id), (RetrievedArticle Article, double Score)>();
+        var storeDocuments = new Dictionary<(string Kind, string Id), (RetrievedArticle Article, double Score, double Similarity)>();
+        var floor = options.Value.SimilarityFloor;
 
         foreach (var group in hits.GroupBy(h => (h.Kind, h.SourceId)))
         {
@@ -123,7 +148,7 @@ public sealed class HybridKnowledgeRetriever(
                 SourceKind = best[0].Kind,
                 ChunkRef = string.Join(",", best.OrderBy(h => h.Ordinal).Select(h => $"{h.SourceId}#{h.Ordinal}")),
                 CitationLabel = best[0].CitationLabel,
-            }, best[0].Score + boost);
+            }, best[0].Score + boost, group.Max(h => h.Similarity));
         }
 
         // Articles keep the lexical ranking: it is reviewed, tuned and measured on the golden set,
@@ -140,17 +165,25 @@ public sealed class HybridKnowledgeRetriever(
         }
 
         // The store adds what the lexical index cannot see. Redacted CRM cases compete on their own
-        // fused score; an article only the store found is appended after the lexical ones.
+        // fused score; an article only the store found is appended after the lexical ones. Both are
+        // dropped below the floor: a fused rank says "nearest", not "related", so without the check
+        // every question is answered by something, including the ones the corpus cannot answer.
         foreach (var (key, document) in storeDocuments)
         {
             if (fused.ContainsKey(key))
+            {
+                // The lexical index chose it, so it is an answer whatever the store thinks of it.
+                continue;
+            }
+
+            if (document.Similarity < floor)
             {
                 continue;
             }
 
             fused[key] = key.Kind == KbKinds.Article
                 ? (document.Article, document.Score * StoreOnlyArticleWeight)
-                : document;
+                : (document.Article, document.Score);
         }
 
         return new KnowledgeRetrievalResult

@@ -193,7 +193,11 @@ public sealed class CaseLeakLiveTests : IAsyncLifetime
             {
                 Current = new KnowledgeIndex(new Rag.Knowledge.KnowledgeBaseLoadResult(), Options.Create(new RagRetrievalOptions()), Options.Create(new RagOptions())),
             }),
-            Options.Create(new VectorStoreOptions()),
+            // No similarity floor: this test is about what a redacted case carries, not about what
+            // the floor keeps out. With the floor at its measured default, the off-topic citations
+            // that used to carry the resolution chunk are gone, and the assertion below would be
+            // asking retrieval a relevance question it was never meant to answer.
+            Options.Create(new VectorStoreOptions { SimilarityFloor = 0 }),
             Options.Create(new RagOptions { EnabledProductFamilies = ["AX-200", "AX-400", "BX-100"] }),
             NullLogger<HybridKnowledgeRetriever>.Instance);
 
