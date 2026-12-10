@@ -929,7 +929,7 @@ public sealed class MutationGateTests
         // Pinned to a release commit like every other action here, so the uploader cannot change under
         // the file that names it.
         Assert.Contains(
-            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
             workflow,
             StringComparison.Ordinal);
 
