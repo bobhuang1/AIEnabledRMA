@@ -52,9 +52,67 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml` scrapes the
 web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds one alert for each of the three counters: a triage failure, a retrieval fallback
-and a failed payment. Each one names the section of this runbook to read next.
+`rules.yml` holds four alert rules: a triage failure, a retrieval fallback, a failed payment, and a
+model that answers slower than twenty seconds. Each one names the section of this runbook to read
+next. The fourth reads the histogram beside the counters: `rma.chat.duration` is how long the model
+call took, and `rma.chat.tokens` is what the provider said it used, so the cost and the wait of a real
+provider are numbers rather than a guess.
 Without that scraper the counters are written and nobody sees them.
+
+### A smoke of the front door
+
+```bash
+RMA_BASE_URL=https://$RMA_WEB_HOST RMA_OPERATIONS_KEY=$OPERATOR_KEY scripts/smoke-front-door.sh
+```
+
+It runs no JavaScript, so it is not a browser: the Stripe Elements form, the wizard's own validation
+and every script the Content-Security-Policy allows are outside it. What it checks is the layer a
+browser fails on first - the customer page answers 200, the four security headers are on the
+response, `/metrics` is 404 without the key and 200 with it, and an unsigned payment webhook is
+refused. Each check is guarded on the page answering 200, because a host that answers 404 to every
+path would otherwise pass the refusal checks for the wrong reason.
+
+### A load probe
+
+```bash
+scripts/load-probe.sh --url "https://$RMA_WEB_HOST/health/ready" --requests 200 --concurrency 20
+```
+
+It prints p50, p95 and the maximum latency, the statuses it saw, and how many requests the write
+limiter answered with 429. A burst of GETs measures the read path; a burst of POSTs measures the
+limiter as much as the server, and both are worth knowing before a launch. It exits non-zero only when
+a request got a 5xx: a 429 is the limiter working.
+
+### Route an alert
+
+A rule that fires with no Alertmanager behind it is a red row on a page nobody has open. `alerting:`
+in `prometheus.yml` sends the alerts to an Alertmanager on `alertmanager:9093`, and that Alertmanager
+loads a file this repository does not commit, because the receiver's address differs per deployment.
+Render it from the template on the monitoring host:
+
+```bash
+RMA_ALERT_WEBHOOK_URL=https://alerts.internal.example/rma \
+  scripts/render-alertmanager-config.sh /etc/alertmanager/alertmanager.yml
+amtool check-config /etc/alertmanager/alertmanager.yml
+```
+
+The renderer refuses an empty URL and the published example hosts. Both would produce a file that
+looks configured and drops every alert: an empty one sends nothing, and the example address belongs
+to whoever registered the name, not to you. The file is not committed, because it carries your
+deployment's own address.
+
+The receiver is a webhook, which is what a chat service, a ticket system or a small endpoint of your
+own all accept. Change `webhook_configs` to `slack_configs` or `email_configs` in the rendered file if
+you have one of those; what must stay is that every alert reaches a person.
+
+Prove the path once, with a test alert rather than a real incident:
+
+```bash
+amtool --alertmanager.url=http://alertmanager:9093 alert add alertname=RmaRouteTest severity=warning
+```
+
+The receiver answers, and the message names `RmaRouteTest`. Resolve it afterwards, and read the
+Alertmanager log if nothing arrives: its configuration is the file above.
 
 ## 1. Deploy
 

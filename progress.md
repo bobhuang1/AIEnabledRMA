@@ -5212,3 +5212,98 @@ outside every check in the repository.
   (12 of 12), the scrape and its promtool test, the libc patch and its retiral, the annotations, the
   dependency pin, and the scratch-pack proof that `/health/ready` answers 200 and `/metrics` answers
   only the caller with the operator key.
+
+- **The restore drill gets age the way the docs say, and CI is green.** The job's `apt-get install age`
+  step exited 100 on `fb3db1e`, so the drill failed about the runner; it now runs
+  `./scripts/with-age.sh ./scripts/restore-drill.sh`, which downloads the official release, puts it on
+  PATH and deletes it, with no root. That needs the exec bit, which the file lacked: the job answered
+  126, so `9ad8ecb` sets it and updates the two facts that read the workflow. Measured here: 18 of 18
+  drill checks through that line.
+- **Every job is green at `9ad8ecb`.** CI run `48491415998`: `build-and-test` (14 steps, the audit
+  included), `restore-drill` (5), `runtime-images` (7), `image-scan` (6), `auth-flows` (5). `secrets`
+  `48491415942` and `release-rehearsal` `48491415873` green on the same commit. The audit finding is
+  closed by the pin, so the last red step in CI is gone.
+
+- **All four gates, one pass, on the pushed tree.** `scripts/with-age.sh scripts/verify-all.sh` on
+  2026-12-10 exited 0 with 141 checks and no failure: suite 984 of 984 (audit clean), auth 84, images 37
+  (RAG image builds, no shell, boots with 19 articles, refuses a removed article with exit 139, healthy
+  under the pack, labelled `2881fc3`), pack 2, alerts 0 failures from `promtool check config` and
+  `test rules`, restore 18. The production stack was not touched; each gate used its own project.
+
+- **The corpus was read again, and one finding is recorded rather than edited.** All 19 articles
+  read against `kb-0016`'s rule; the manifest still matches every file (19 ok, 0 changed, 0 new, 0
+  missing, 0 stale). `kb-0018` ("is covered by the standard limited warranty as a configuration
+  repair") and `kb-0019` ("only the first is covered automatically") state a coverage outcome, which
+  `kb-0016` forbids and the policy decides; the other 17 defer, as `kb-0001`, `kb-0011` and `kb-0012`
+  show. Not edited here: the bytes carry `REVIEWED.sha256` and the hash both golden sets were measured
+  on (`sha256:caa7a728…`, pinned in `GoldenSetRecordingTests`), so the fix needs a regenerated
+  manifest and a new recording run, and it is row 2's re-read to sign.
+- **Those two sentences now defer, and the manifest and both recordings moved with them.** `kb-0018`
+  says "The returns system decides whether that repair is covered, not this article." and `kb-0019`
+  "The returns system decides which of the two is covered, not this article." `scripts/corpus-review.sh`
+  marked exactly those two `CHANGED`; `--write` rewrote two lines of `REVIEWED.sha256` and left the
+  other seventeen articles alone. Both recordings were re-run through `scripts/record-measurement.sh`
+  and appended an entry dated 2026-12-10, so the latest entry in `eval/retrieval-golden.json` and
+  `eval/triage-golden.json` now names the fingerprint `sha256:6f5c6d21…` and the reviewed hash
+  `sha256:6a971180…`. Every number is unchanged: 0.925 recall@3 (37/40), 0.825 MRR, 0.326 precision@3,
+  0.646 rank-1 and the same three misses; 1.000 class agreement, 1.000 recall@6 (21/21), 0.849 MRR,
+  0.262 citation precision and 0.000 human review. `GoldenSetRecordingTests` dated its test entry
+  2026-12-09 and the new entry made that a back-dated append, which the appender refuses, so it now
+  reads the newest recorded date from the file and adds a day. Measured: 25 of 25 in the five affected
+  classes.
+- **Ten follow-ups landed the same day; two were changed by what they measured.** Alerts now reach an
+  Alertmanager: a template, a renderer that refuses an empty URL and the published example hosts, and three
+  checks in `scripts/verify-alerts.sh` (render, `amtool check-config`, both refusals). Model cost and wait are
+  counted (`rma.chat.tokens`, `rma.chat.duration` with buckets to sixty seconds) with a fourth rule,
+  `RmaModelSlow`, at a 95th percentile above twenty seconds; promtool confirms it fires on the slow series and
+  stays quiet on the fast one. Retrieval: BM25 length normalisation 0.75 -> 0.5 measured recall@3 0.925 ->
+  0.950, MRR 0.825 -> 0.850, rank-1 0.646 -> 0.667, with `rq-033` recovered; the recall and MRR floors rose to
+  0.95 and 0.85 beside the entry that meets them, and the triage set was re-recorded unchanged at 1.000 with
+  its injection pass rate back to 1.000. A 0.20 score floor was tried for abstention and **reverted**: it cut
+  cited unanswerable questions 7 -> 5 here, and cost the second injection case on the triage set, whose pass
+  rate fell to 0.500. Imported case text now goes through `ArticleSanitizer`, so a note that addresses the
+  model is neutralised and counted under `Instruction`, and a case whose sanitiser times out is quarantined.
+  `HybridScaleTests` has a nightly job and the dependency audit a weekly one. `DbAdmin gaps` reads refusals as
+  an index of words, so twelve phrasings of one fault read as one gap. `scripts/smoke-front-door.sh` checks the
+  routes, headers, the operator gate and the unsigned webhook, and `scripts/load-probe.sh` measured 40 requests
+  at p50 0.036 s and p95 0.073 s against a local server. What is still open from that list is a real browser
+  test of the Elements form.
+- **The push went red on two jobs, and both are fixed.** `build-and-test` stopped at xUnit2013 - a rule the
+  local `-warnaserror` build did not raise - on `Assert.Equal(1, …Count)` in `AlertRoutingTests`, now
+  `Assert.Single`. `image-scan` failed on base-image advisories: `aspnet:10.0` still carried 10.0.15, and
+  Trivy named CVE-2026-133298 and CVE-2026-128145 (HIGH, fixed 10.0.16) plus CVE-2026-136568. The four
+  Dockerfiles pin the 10.0.16 digests (`e4f02c02…`, chiseled `2721816b…`) and `GateScriptTests` pins the
+  chiseled one. Measured: `scripts/verify-image-scan.sh` exit 0, four of four images clean; build with
+  `-warnaserror` and 23 tests over the three affected classes pass.
+- **The run after that found the failure the filtered runs could not see.** `VectorStoreLiveTests` needs a
+  live database, so it passed outside the filters and failed in CI: `hybrid recall@3 0.925 < lexical
+  0.950`. `HybridKnowledgeRetriever` asked the lexical index for `TopK 10` and kept the first three, and
+  the lexical index puts the related articles a short question reaches through at the end of a wide list,
+  so the expansion was cut off. It now asks for the caller's own `TopK`. Measured on a throwaway
+  `pgvector/pgvector:pg16`: the class passes and hybrid is back to 0.950, level with the lexical index.
+
+**2026-12-10, end of the plan: the pull-request path is proven and the last item it owned is closed.**
+`main` is at `079c767`. On `f767964` CI run `48665188349` passed all five jobs, `secrets`
+`48665188363` passed over the full history, and `release-rehearsal` `48665188347` passed. The suite on
+this machine, against a throwaway `pgvector/pgvector:pg16` and with the scale test excluded as CI
+excludes it, is **996 passed, 0 failed, 0 skipped in 7 m 02 s**.
+
+Pull request #10 carried one change, and it was the last in-tree gap the day's work left: the fix that
+put hybrid recall@3 back to 0.950 had nothing that failed if the wide `TopK` returned.
+`VectorStoreLiveTests.The_lexical_list_is_asked_for_the_caller_s_top_k_and_not_a_wider_one` wraps the
+lexical retriever, records the query the fusion hands it, and compares it with the caller's. It is
+live on purpose — the store must answer for the fusion to run at all. Measured here on a throwaway
+pgvector: the class passes 7 of 7, and putting `TopK 10` back fails this test alone with
+`Expected: 3, Actual: 10`.
+
+The pull request ran the whole path on a runner: **15 checks, every one green** — `build-and-test`,
+`image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all
+eight `mutation` shards. It merged into `main` by fast-forward, and the seven stable jobs are now the
+required status checks on `main` (no required review, no required linear history, admins not forced),
+so a pull request cannot merge before they pass while an ordinary push is still allowed.
+
+The plan's row 2 is closed as well: the corpus was re-read on this date and the two articles that
+asserted a coverage outcome now defer to the returns system. What the manifest still cannot state is
+who read it — `docs-team` is a synthetic name — so a deployment that needs a signature still needs a
+person to give one. Rows 3 to 6 and the registry, the second host and the domain stay with the owner,
+because each needs something no commit can supply.

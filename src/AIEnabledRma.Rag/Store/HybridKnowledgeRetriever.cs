@@ -113,9 +113,14 @@ public sealed class HybridKnowledgeRetriever(
         // articles) is the third ranked list. Its ranking of reviewed articles is the measured
         // baseline, so fusing it in means the store adds recall (redacted cases, chunk-level
         // matches) without demoting what the lexical index already gets right.
-        var lexical = await fallback.RetrieveAsync(
-            query with { TopK = Math.Max(query.TopK * 3, 10) },
-            cancellationToken);
+        //
+        // Asked for the caller's own TopK, not a wider one. A wider list looks like more room for
+        // fusion and is not: the lexical index reserves part of the list for the related articles a
+        // short question reaches through, and with TopK 10 those land at positions nine and ten, so
+        // a fusion that keeps the first three keeps the direct matches and drops the expansion the
+        // question needed. Measured on 2026-12-10: asking for ten made hybrid recall@3 0.925 against
+        // the lexical index's 0.950, and asking for three puts rq-033 back at rank 1.
+        var lexical = await fallback.RetrieveAsync(query, cancellationToken);
 
         if (hits.Count == 0 && lexical.Articles.Count == 0)
         {

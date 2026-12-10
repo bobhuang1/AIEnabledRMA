@@ -34,7 +34,7 @@ RUN test -f /app/knowledge-base/REVIEWED.sha256 \
     && find /app/knowledge-base -name '*.md' | grep -q . \
     || (echo "knowledge-base is missing from /app: the publish output carried no corpus" >&2; exit 1)
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:12b1135f5f8b3c0a214f2a680ff2033dff4f684f445d6c697d9524ceeb303586 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 WORKDIR /app
 
 # The Ubuntu base image lags the security archive. On 2026-12-10 it shipped libc6 and libc-bin

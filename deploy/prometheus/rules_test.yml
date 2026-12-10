@@ -101,6 +101,84 @@ tests:
                 "5. Rotate a key" when STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET was changed today,
                 and "3. Restore the database" only if the database is also in question.
 
+  # ---- rma.chat.duration: how long the provider took. ------------------------------------------
+  # Every observation lands in the forty-five second bucket, so the 95th percentile is forty-five
+  # and the rule fires. The buckets are the ones RmaMetrics declares, and they reach sixty seconds on
+  # purpose: a rule over the default boundaries, which stop at ten, sees a twenty-five second call as
+  # ten and never fires.
+  - name: a slow provider fires
+    interval: 1m
+    input_series:
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="0.5"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="1"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="2"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="5"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="10"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="15"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="20"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="30"}'
+        values: '0'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="45"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="60"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="+Inf"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: RmaModelSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The model provider is answering slowly
+              description: >-
+                The 95th percentile of the model call took more than twenty seconds over the last
+                fifteen minutes, against a thirty-second timeout. Read "Signs that the pack is
+                healthy" in docs/operations.md, then check the provider's own status page: a slow
+                provider becomes `RmaTriageFailing` when calls start to time out, and
+                rma.chat.tokens shows what the slow calls are costing.
+
+  # A fast provider: every observation is inside the half-second bucket, so the percentile is well
+  # below the threshold and the rule must not fire. This is the case a rule with a typo in its
+  # selector would fail, because an empty series answers with no alert.
+  - name: a fast provider does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="0.5"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="1"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="2"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="5"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="10"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="15"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="20"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="30"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="45"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="60"}'
+        values: '0+1x45'
+      - series: 'rma_chat_duration_seconds_bucket{provider="openai-compatible",result="ok",le="+Inf"}'
+        values: '0+1x45'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: RmaModelSlow
+        exp_alerts: []
+
   # One attempt that failed is a sample, not a pattern: the counter moved once, and the rule waits
   # fifteen minutes before it reports, so the state is pending here and no alert has been sent.
   - name: one payment failure is not yet an alert

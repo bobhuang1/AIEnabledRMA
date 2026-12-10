@@ -93,7 +93,10 @@ public sealed class CiWorkflowTests
         var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
 
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // Through the script the docs give a machine without age: the runner image carries none, and
+        // an apt step for it failed the job about the runner instead of about the backup.
+        Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
         Assert.Contains("timeout-minutes: 20", workflow, StringComparison.Ordinal);
     }
 

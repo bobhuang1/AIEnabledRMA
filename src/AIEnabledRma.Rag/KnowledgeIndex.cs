@@ -75,7 +75,10 @@ public sealed class KnowledgeIndex
                 Article = article,
                 Score = Score(article, queryTokens, categoryHints),
             })
-            .Where(x => x.Score > 0d)
+            // The floor is what abstains: below it an article shares too little with the question to
+            // be a candidate, and returning three of them is how an unanswerable question gets
+            // citations that read as an answer. At 0 nothing changes from before the setting existed.
+            .Where(x => x.Score > 0d && x.Score >= _options.ScoreFloor)
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.Article.Id, StringComparer.Ordinal)
             .ToList();
@@ -177,7 +180,7 @@ public sealed class KnowledgeIndex
         }
 
         const double k1 = 1.5;
-        const double b = 0.75;
+        var b = _options.LengthNormalisation;
 
         var totalArticles = Math.Max(1, _loaded.Articles.Count);
         var articleLength = Math.Max(1, article.Tokens.Count);
@@ -369,4 +372,33 @@ public sealed class RagRetrievalOptions
     /// no lexical overlap of its own still scores above the scope guard's rejection bar.
     /// </summary>
     public double RelatedArticleFloor { get; set; } = 0.05;
+
+    /// <summary>
+    /// The BM25 length-normalisation strength, <c>b</c>. 0.75 is the usual value; lowering it
+    /// favours long articles, raising it favours short ones.
+    /// </summary>
+    /// <remarks>
+    /// It is a setting rather than a constant because it is the only lever on the documented
+    /// ranking weakness: three questions in the golden set miss because their article is long and the
+    /// shorter ones beside it win on length normalisation alone. A change here is a scoring change,
+    /// so the retrieval floor may move only in a later commit that cites the measurement.
+    /// </remarks>
+    public double LengthNormalisation { get; set; } = 0.5;
+
+    /// <summary>
+    /// The score below which an article is not a match at all, so a question the corpus cannot
+    /// answer comes back with nothing instead of three weak hits.
+    /// </summary>
+    /// <remarks>
+    /// 0 is the value in service, and the reason is a measurement rather than a preference. A sweep
+    /// from 0.05 to 0.30 on the retrieval set left recall@3 at 0.950 at every step and cut the cited
+    /// unanswerable questions from seven to five at 0.20 - but the triage set measured at the same
+    /// time shows why an absolute floor is the wrong instrument: at 0.20 the second injection case
+    /// lost its only match, the scope guard refused the question, and the injection pass rate fell
+    /// from 1.000 to 0.500. A raw BM25 score is not comparable between corpora, so a value tuned on
+    /// one is a value that breaks another. What abstention needs is a signal that travels - coverage
+    /// of the question, or a floor relative to the best match - and that is a change of its own,
+    /// measured on both sets together.
+    /// </remarks>
+    public double ScoreFloor { get; set; }
 }

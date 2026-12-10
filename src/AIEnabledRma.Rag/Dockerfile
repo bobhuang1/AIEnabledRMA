@@ -36,7 +36,7 @@ RUN test -f /app/knowledge-base/REVIEWED.sha256 \
 #
 # The absence of a shell is why scripts/verify-images.sh reads the corpus with `docker cp` and mounts a
 # damaged one instead of deleting a file inside the image.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1 AS chiseled
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:2721816bf06e13da5a162a9e3ee759ae475697f75730e25cca647976034896e0 AS chiseled
 
 # That chiseled digest ships libc6 2.39-0ubuntu8.9, and 2.39-0ubuntu8.13 is published for
 # CVE-2026-136270, so scripts/verify-image-scan.sh fails this image on a HIGH finding that has a fix.

@@ -245,6 +245,49 @@ public sealed class VectorStoreLiveTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_lexical_list_is_asked_for_the_caller_s_top_k_and_not_a_wider_one()
+    {
+        // The regression this pins, measured on 2026-12-10: asking for ten and keeping three drops
+        // the related article a short question reaches through, because the lexical index puts those
+        // at the end of a wide list. Hybrid recall@3 fell to 0.925 against the lexical 0.950.
+        var store = await StoreAsync();
+        await store.IngestAsync(KbKinds.Article, ArticleDocuments.From(ShippedArticles()), Ct);
+
+        var ragOptions = Options.Create(new RagOptions());
+        var loaded = ShippedArticles();
+        var lexical = new KnowledgeIndexRetriever(new KnowledgeIndexHolder
+        {
+            Current = new KnowledgeIndex(loaded, Options.Create(new RagRetrievalOptions()), ragOptions),
+        });
+        var asked = new RecordingRetriever(lexical);
+        var hybrid = new HybridKnowledgeRetriever(
+            store,
+            asked,
+            Options.Create(new VectorStoreOptions()),
+            ragOptions,
+            NullLogger<HybridKnowledgeRetriever>.Instance);
+
+        await hybrid.RetrieveAsync(
+            new KnowledgeRetrievalQuery { Query = "screen stays black", ScopeTokens = new HashSet<string>(), TopK = 3 },
+            Ct);
+
+        var query = Assert.Single(asked.Queries);
+        Assert.Equal(3, query.TopK);
+    }
+
+    /// <summary>Records what the hybrid retriever asked the lexical list for.</summary>
+    private sealed class RecordingRetriever(IKnowledgeRetriever inner) : IKnowledgeRetriever
+    {
+        public List<KnowledgeRetrievalQuery> Queries { get; } = [];
+
+        public Task<KnowledgeRetrievalResult> RetrieveAsync(KnowledgeRetrievalQuery query, CancellationToken cancellationToken)
+        {
+            Queries.Add(query);
+            return inner.RetrieveAsync(query, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task An_unreachable_store_falls_back_to_the_in_memory_index()
     {
         var loaded = ShippedArticles();

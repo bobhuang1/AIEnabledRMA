@@ -193,9 +193,9 @@ public sealed class PrometheusAlertTests
 
         var alerts = Alerts();
 
-        // One rule per counter, so a counter that stops being alerted on is a missing alert and
-        // not a shorter file: triage, retrieval, payment.
-        Assert.Equal(3, alerts.Count);
+        // One rule per counter, plus one for the model's own wait, so a rule that stops existing is a
+        // missing alert and not a shorter file: triage, retrieval, payment, slow provider.
+        Assert.Equal(4, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {
