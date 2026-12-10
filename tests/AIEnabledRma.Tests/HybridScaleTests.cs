@@ -84,6 +84,16 @@ public sealed class HybridScaleTests : IAsyncLifetime
             Current = new KnowledgeIndex(corpus, Options.Create(new RagRetrievalOptions()), ragOptions),
         });
 
+        // Two hybrids over the same store: the floor off, which is the behaviour the retriever had
+        // before it existed, and the floor at its measured default. Everything the pack would serve
+        // is the second one.
+        var unfenced = new HybridKnowledgeRetriever(
+            store,
+            lexical,
+            Options.Create(new VectorStoreOptions { SimilarityFloor = 0 }),
+            ragOptions,
+            NullLogger<HybridKnowledgeRetriever>.Instance);
+
         var hybrid = new HybridKnowledgeRetriever(
             store,
             lexical,
@@ -95,6 +105,7 @@ public sealed class HybridScaleTests : IAsyncLifetime
         var unanswerable = RefusedQuestions();
 
         var lexicalRun = await ScoreAsync(lexical, answerable, unanswerable);
+        var unfencedRun = await ScoreAsync(unfenced, answerable, unanswerable);
         var hybridRun = await ScoreAsync(hybrid, answerable, unanswerable);
 
         // Both retrievers ran on the same cases; print all of it, because the numbers are the result.
@@ -106,8 +117,11 @@ public sealed class HybridScaleTests : IAsyncLifetime
             + $"p50 {lexicalRun.P50Milliseconds:0.00} ms  p95 {lexicalRun.P95Milliseconds:0.00} ms  "
             + $"cites on {lexicalRun.FalseCitations}/{unanswerable.Count} unanswerable");
         output?.WriteLine(
-            $"hybrid:  recall@3 {hybridRun.RecallAt3:0.000}  MRR {hybridRun.Mrr:0.000}  "
-            + $"p50 {hybridRun.P50Milliseconds:0.00} ms  p95 {hybridRun.P95Milliseconds:0.00} ms  "
+            $"no floor: recall@3 {unfencedRun.RecallAt3:0.000}  MRR {unfencedRun.Mrr:0.000}  "
+            + $"cites on {unfencedRun.FalseCitations}/{unanswerable.Count} unanswerable");
+        output?.WriteLine(
+            $"floor {new VectorStoreOptions().SimilarityFloor:0.00}: recall@3 {hybridRun.RecallAt3:0.000}  "
+            + $"MRR {hybridRun.Mrr:0.000}  p50 {hybridRun.P50Milliseconds:0.00} ms  "
             + $"cites on {hybridRun.FalseCitations}/{unanswerable.Count} unanswerable");
 
         // The store contributed: a fused article carries the chunk reference only the store can set,
@@ -123,9 +137,71 @@ public sealed class HybridScaleTests : IAsyncLifetime
         Assert.Equal(lexicalRun.Mrr, hybridRun.Mrr);
         Assert.Equal(1.000, hybridRun.RecallAt3);
 
-        // The cost: every unanswerable question is answered by something.
+        // The cost without a floor: every unanswerable question is answered by something, which is
+        // the measured reason the store stayed off.
         Assert.Equal(0, lexicalRun.FalseCitations);
-        Assert.Equal(unanswerable.Count, hybridRun.FalseCitations);
+        Assert.Equal(unanswerable.Count, unfencedRun.FalseCitations);
+
+        // With the floor, nothing is cited that the corpus cannot answer -- and no answerable
+        // question lost a citation, because the lexical hits are not subject to the floor.
+        Assert.Equal(0, hybridRun.FalseCitations);
+        Assert.Equal(lexicalRun.RecallAt3, hybridRun.RecallAt3);
+    }
+
+    /// <summary>
+    /// The floor is a number read off these two distributions, not a guess: the best chunk of a
+    /// question the corpus answers is far closer than the best chunk of one it does not, and the
+    /// default sits between the lowest answerable score and the highest refused one.
+    /// </summary>
+    [Fact]
+    public async Task The_similarity_floor_separates_answerable_questions_from_refused_ones()
+    {
+        var corpus = Corpus();
+        var store = new PgVectorKnowledgeStore(_dataSource!, new HashingEmbeddingModel());
+        await store.EnsureSchemaAsync(rebuild: false, Ct);
+        await store.IngestAsync(KbKinds.Article, ArticleDocuments.From(corpus), Ct);
+
+        var answerable = await BestSimilaritiesAsync(store, Questions(corpus, AnswerableQuestions).Select(q => q.Question));
+        var refused = await BestSimilaritiesAsync(store, RefusedQuestions());
+        var floor = new VectorStoreOptions().SimilarityFloor;
+
+        var lowest = answerable.Min();
+        var highest = refused.Max();
+
+        var output = TestContext.Current.TestOutputHelper;
+        output?.WriteLine($"answerable: min {lowest:0.000}  p50 {Median(answerable):0.000}  max {answerable.Max():0.000}");
+        output?.WriteLine($"refused:    min {refused.Min():0.000}  p50 {Median(refused):0.000}  max {highest:0.000}");
+        output?.WriteLine($"floor:      {floor:0.000}");
+
+        // A floor above every refused question and below every answerable one, with room on both
+        // sides: the separation is the property, the midpoint is the choice.
+        Assert.True(
+            lowest > highest + 0.1,
+            $"the two distributions overlap: answerable min {lowest:0.000}, refused max {highest:0.000}");
+        Assert.True(floor > highest && floor < lowest, $"the floor {floor:0.000} is not between the distributions");
+        Assert.True(Math.Abs(floor - (highest + lowest) / 2) < 0.1, $"the floor {floor:0.000} is not the midpoint");
+    }
+
+    /// <summary>The best chunk similarity the store returns for each question, or 0 when it returns none.</summary>
+    private static async Task<IReadOnlyList<double>> BestSimilaritiesAsync(
+        PgVectorKnowledgeStore store,
+        IEnumerable<string> questions)
+    {
+        var scores = new List<double>();
+
+        foreach (var question in questions)
+        {
+            var hits = await store.SearchAsync(question, [], 20, Ct);
+            scores.Add(hits.Count == 0 ? 0 : hits.Max(h => h.Similarity));
+        }
+
+        return scores;
+    }
+
+    private static double Median(IReadOnlyList<double> values)
+    {
+        var sorted = values.OrderBy(v => v).ToArray();
+        return sorted[sorted.Length / 2];
     }
 
     /// <summary>

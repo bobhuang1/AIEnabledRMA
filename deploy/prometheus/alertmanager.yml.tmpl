@@ -1,0 +1,46 @@
+# Where a fired rule goes. Prometheus evaluates the rules in rules.yml; without this file a firing
+# rule is a red row on one page nobody has open.
+#
+# This is a template, not a configuration: the one value that differs per deployment is the URL the
+# operator's receiver answers on, and a committed URL would send every deployment's alerts to
+# whichever address was pasted here first. `scripts/render-alertmanager-config.sh` substitutes it from
+# RMA_ALERT_WEBHOOK_URL and refuses an empty value or one of the published examples, then `amtool
+# check-config` reads the result. docs/operations.md, "Route an alert", is the command an operator
+# types.
+#
+# The receiver is a webhook because it is the one kind that needs nothing from this repository: a chat
+# service, a ticket system or a small endpoint of the operator's own all accept a JSON POST. Change
+# `webhook_configs` to `slack_configs`, `email_configs` or `pagerduty_configs` in the rendered copy if
+# the deployment has one of those; what must not change is that every alert has a receiver.
+
+global:
+  # How long to wait before an alert that stopped firing is reported as resolved. The rules use
+  # `for:` to decide when an alert starts; this is the other end of the same question.
+  resolve_timeout: 5m
+
+route:
+  receiver: operator
+  # One message per rule, so two rules firing at once arrive as two facts rather than one blob.
+  group_by: [alertname]
+  # A rule waits out its own `for:` before it fires, so this adds little; it is here so a storm of
+  # one rule's alerts inside thirty seconds is one message.
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+  routes:
+    # A critical alert is repeated hourly and sent without the group wait. The rules as shipped are
+    # warnings; the route exists so a critical one added later is not held to a warning's cadence.
+    - matchers:
+        - severity = "critical"
+      receiver: operator
+      group_wait: 0s
+      repeat_interval: 1h
+
+receivers:
+  - name: operator
+    webhook_configs:
+      - url: ${RMA_ALERT_WEBHOOK_URL}
+        # A resolved message is the other half of a paging path: without it the person who was told
+        # the pack was failing is never told it recovered.
+        send_resolved: true
