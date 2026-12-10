@@ -1352,3 +1352,22 @@ removed (exit 139) — and the corpus hosts labelled `2881fc3`; `pack` **2 check
 failures** from `promtool check config` and `promtool test rules`; and `restore` **18 checks** through
 `scripts/with-age.sh`. No stack was stopped: the suite, the image gate and the restore drill each ran
 in a project of its own.
+
+**The corpus was read again on 2026-12-10, and one inconsistency came out.** All 19 articles were read
+against the rules the corpus states about itself, and the manifest still matches every one of them
+(`scripts/corpus-review.sh`: 19 ok, 0 changed, 0 new, 0 missing, 0 stale). Eighteen keep the
+discipline the README and `kb-0016` set: coverage is decided by the returns system, and an article
+says what evidence it needs instead of what the decision will be — `kb-0001`, `kb-0011` and `kb-0012`
+say so in as many words. Two do not. `kb-0018` ends its second section with "is covered by the
+standard limited warranty as a configuration repair", and `kb-0019` says "only the first is covered
+automatically". Both assert a coverage outcome for a class of fault, which `kb-0016` says the
+assistant cannot state, and which the deterministic policy decides from the serial number, the
+warranty tier and the return window; a unit outside the window would hear the opposite of what the
+wizard decides. The fix is two sentences that defer the way their siblings do.
+
+It was not made here, because the bytes are what two things are keyed on: `REVIEWED.sha256`, which the
+loader verifies wherever provenance is required, and the corpus hash the two golden sets were measured
+on (`sha256:caa7a728…`, pinned with the reviewed hash `sha256:847edb59…` in
+`GoldenSetRecordingTests`). Editing either article moves both, so it needs a regenerated manifest, a
+new recording run for each set, and a re-read that is signed rather than implied. That is row 2, and
+it is the owner's.

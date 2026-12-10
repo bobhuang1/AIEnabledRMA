@@ -5229,3 +5229,12 @@ outside every check in the repository.
   (RAG image builds, no shell, boots with 19 articles, refuses a removed article with exit 139, healthy
   under the pack, labelled `2881fc3`), pack 2, alerts 0 failures from `promtool check config` and
   `test rules`, restore 18. The production stack was not touched; each gate used its own project.
+
+- **The corpus was read again, and one finding is recorded rather than edited.** All 19 articles
+  read against `kb-0016`'s rule; the manifest still matches every file (19 ok, 0 changed, 0 new, 0
+  missing, 0 stale). `kb-0018` ("is covered by the standard limited warranty as a configuration
+  repair") and `kb-0019` ("only the first is covered automatically") state a coverage outcome, which
+  `kb-0016` forbids and the policy decides; the other 17 defer, as `kb-0001`, `kb-0011` and `kb-0012`
+  show. Not edited here: the bytes carry `REVIEWED.sha256` and the hash both golden sets were measured
+  on (`sha256:caa7a728…`, pinned in `GoldenSetRecordingTests`), so the fix needs a regenerated
+  manifest and a new recording run, and it is row 2's re-read to sign.
