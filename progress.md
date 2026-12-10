@@ -5223,3 +5223,9 @@ outside every check in the repository.
   included), `restore-drill` (5), `runtime-images` (7), `image-scan` (6), `auth-flows` (5). `secrets`
   `48491415942` and `release-rehearsal` `48491415873` green on the same commit. The audit finding is
   closed by the pin, so the last red step in CI is gone.
+
+- **All four gates, one pass, on the pushed tree.** `scripts/with-age.sh scripts/verify-all.sh` on
+  2026-12-10 exited 0 with 141 checks and no failure: suite 984 of 984 (audit clean), auth 84, images 37
+  (RAG image builds, no shell, boots with 19 articles, refuses a removed article with exit 139, healthy
+  under the pack, labelled `2881fc3`), pack 2, alerts 0 failures from `promtool check config` and
+  `test rules`, restore 18. The production stack was not touched; each gate used its own project.

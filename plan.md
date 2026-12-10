@@ -1341,3 +1341,14 @@ re-read with a regenerated `REVIEWED.sha256`, a provider key for one eval run, t
 and field list, the Stripe account with the card form), a registry for the release images, a second
 host for a key-rotation rehearsal, a real domain for certificate renewal, and row 7's pull-request
 half with the required-job setting, which needs a token this checkout does not have.
+
+**All four gates ran on this machine on 2026-12-10, in one pass on the pushed tree, beside the running
+production stack.** `scripts/with-age.sh scripts/verify-all.sh` exited 0 with **141 checks and no
+failure**: the suite **984 of 984** against a throwaway `pgvector/pgvector:pg16`, with the EF model
+comparison and the dependency audit in front of it; `auth` **84 checks** on the realm import and both
+flows; `images` **37 checks**, including the chiseled RAG image — it builds, carries no shell, boots
+with 19 articles, reports healthy under the production pack and refuses to start when an article is
+removed (exit 139) — and the corpus hosts labelled `2881fc3`; `pack` **2 checks**; `alerts` **0
+failures** from `promtool check config` and `promtool test rules`; and `restore` **18 checks** through
+`scripts/with-age.sh`. No stack was stopped: the suite, the image gate and the restore drill each ran
+in a project of its own.
