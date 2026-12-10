@@ -1,0 +1,76 @@
+# What the three counters mean when they move, as alert rules: one rule per counter, so a counter
+# that starts moving is the counter an operator is told about.
+#
+# Every rule here reads a counter the hosts write themselves (src/AIEnabledRma.Domain/Observability/
+# RmaMetrics.cs), so the number cannot disagree with what the process did. The names are the
+# Prometheus form of the instruments: `rma.triage.outcomes` is scraped as
+# `rma_triage_outcomes_total`, and the labels are the instrument's own `outcome`, `reason` and
+# `stage`.
+#
+# A scrape that stops is not one of these rules. It is the target's own health, which Prometheus
+# shows on its targets page and graphs as `up`, and it is a different question from "a counter
+# moved": this file answers the second one.
+#
+# Each threshold says how it was chosen. They are starting points read off the meaning of the
+# counter, not values measured against a real traffic curve: this deployment has no history yet,
+# and a threshold that waits for one is an alert that never fires. Every one of them is a rate over
+# a window rather than a total, because a counter only goes up and a total would fire for ever
+# after the first event.
+
+groups:
+  - name: rma-counters
+    rules:
+      # rma.triage.outcomes{outcome="failed"}: the fail-closed path. The model call, the schema
+      # check or the output scan failed, and the customer was given the safe answer instead. A
+      # working deployment produces none and the golden-set runs produce none, so the threshold is
+      # any rate above zero, held for ten minutes: one failure is a sample, ten minutes of them is
+      # a provider that is refusing.
+      - alert: RmaTriageFailing
+        expr: sum(rate(rma_triage_outcomes_total{outcome="failed"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Triage is failing closed
+          description: >-
+            At least one triage result per minute on average over 15 minutes was `failed`. The
+            model provider, the embedding provider or the output schema is refusing. Read "Signs
+            that the pack is healthy" in docs/operations.md and check
+            `docker compose logs web --tail 50`.
+
+      # rma.retrieval.fallbacks{reason=...}: the store is meant to answer, so a fallback means the
+      # customer got a lexical-only answer and nothing said so. The three reasons are an embedding
+      # outage, a model mismatch and a store error, and none of them is a normal state; the rule
+      # groups by reason, because the reason is what says which one broke.
+      - alert: RmaRetrievalFallingBack
+        expr: sum by (reason) (rate(rma_retrieval_fallbacks_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Retrieval is falling back to the lexical index ({{ $labels.reason }})
+          description: >-
+            The vector store did not answer for ten minutes. With RAG_VECTOR_STORE off this is
+            expected and this rule should be silenced; with it on, read "Signs that the pack is
+            healthy" in docs/operations.md and start the embedding server the way the host's own
+            warning line says.
+
+      # rma.payments.failures{stage=...}: a payment that did not complete. `stage="declined"` is a
+      # customer's card and arrives with normal business; every other stage is the deployment
+      # refusing a payment it could have taken, which is money. Both are reported, and the
+      # annotation says which is which, because a rule that hid declines would also hide a gateway
+      # that started declining everything. Fifteen minutes is long enough that one retried card
+      # does not page anyone.
+      - alert: RmaPaymentFailing
+        expr: sum by (stage) (increase(rma_payments_failures_total[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A payment attempt did not complete ({{ $labels.stage }})
+          description: >-
+            Stage {{ $labels.stage }} refused a payment in the last fifteen minutes. authorize,
+            capture, void and lookup are the deployment's own failures and are money; declined is
+            the customer's card. Read "Signs that the pack is healthy" in docs/operations.md first,
+            "5. Rotate a key" when STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET was changed today, and
+            "3. Restore the database" only if the database is also in question.
