@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AIEnabledRma.Domain.Abstractions;
@@ -118,6 +119,11 @@ public sealed partial class TriagePipeline(
 
         // 3. Call the model with a system prompt that states the contract.
         ChatCompletion completion;
+
+        // What the call costs and how long it took, measured around the one place a provider is
+        // called. A cancelled request is not a provider failure and is not counted; a call that
+        // threw is, because the wait is the number that says a provider is refusing slowly.
+        var started = Stopwatch.GetTimestamp();
         try
         {
             completion = await chatModel.CompleteAsync(
@@ -130,9 +136,12 @@ public sealed partial class TriagePipeline(
         }
         catch (Exception ex)
         {
+            RmaMetrics.RecordChat(chatModel.ProviderName, Stopwatch.GetElapsedTime(started), completion: null);
             logger.LogWarning(ex, "Triage model call failed; using fail-closed fallback.");
             return Fallback("model-call-failed");
         }
+
+        RmaMetrics.RecordChat(chatModel.ProviderName, Stopwatch.GetElapsedTime(started), completion);
 
         // 4. Parse untrusted output against the closed schema.
         var verdict = ParseVerdict(completion.Text);

@@ -270,6 +270,15 @@ public sealed class GoldenSetRecordingTests
         var source = Path.Combine(RepositoryRoot(), "eval", "retrieval-golden.json");
         var original = File.ReadAllText(source);
 
+        // The date is read from the file rather than written here: the appender refuses an entry older
+        // than the newest one, so a fixed date goes stale the first time a measurement is recorded and
+        // the test then fails about the calendar instead of about the insertion it is checking.
+        var newest = JsonNode.Parse(original)!["measurements"]!.AsArray()[^1]!["measuredOn"]!.GetValue<string>();
+        var measuredOn = DateOnly
+            .ParseExact(newest, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            .AddDays(1)
+            .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
         using var file = new ScratchGoldenFile(original);
 
         var entry = RetrievalGoldenSet.ToMeasurement(
@@ -287,7 +296,7 @@ public sealed class GoldenSetRecordingTests
                 MrrFloor = 0.8,
                 PrecisionAt3Floor = 0.32,
             },
-            "2026-12-09",
+            measuredOn,
             "the recording path under test",
             "sha256:caa7a728",
             "sha256:847edb59");
@@ -300,7 +309,7 @@ public sealed class GoldenSetRecordingTests
 
         Assert.Equal(before["measurements"]!.AsArray().Count + 1, measurements.Count);
         Assert.Equal(
-            "2026-12-09",
+            measuredOn,
             measurements[^1]!["measuredOn"]!.GetValue<string>());
 
         // Removing the entry the run added has to give back the committed document exactly: if the
@@ -361,7 +370,11 @@ public sealed class GoldenSetRecordingTests
         {
             Directory.CreateDirectory(_directory);
             Path = System.IO.Path.Combine(_directory, "golden.json");
-            File.WriteAllText(Path, content);
+
+            // A golden file is JSON with LF endings, and the append is asserted byte for byte. The
+            // content arrives as a raw string literal, which carries the line endings of this source
+            // file: a Windows checkout would hand the fixture CRLF and fail the expected "\n".
+            File.WriteAllText(Path, content.ReplaceLineEndings("\n"));
         }
 
         public string Path { get; }

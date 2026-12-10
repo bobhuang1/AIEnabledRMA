@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Triage;
 
 namespace AIEnabledRma.Domain.Observability;
 
 /// <summary>
-/// The three questions an operator asks about this deployment, as counters: what triage decided,
-/// whether retrieval answered from the vector store or fell back to the lexical index, and which
-/// payments did not complete. Each is recorded where the decision is made rather than parsed from
+/// The questions an operator asks about this deployment, as counters and a histogram: what triage
+/// decided, whether retrieval answered from the vector store or fell back to the lexical index, which
+/// payments did not complete, what the model call cost and how long it took. Each is recorded where the decision is made rather than parsed from
 /// a log line afterwards, so the numbers cannot disagree with what the host did.
 /// </summary>
 /// <remarks>
@@ -56,6 +57,41 @@ public static class RmaMetrics
         "rma.payments.failures",
         "{attempt}",
         "Payment attempts that did not complete, by the stage that refused them.");
+
+    /// <summary>The model call succeeded; the duration histogram's label.</summary>
+    public const string ChatOk = "ok";
+
+    /// <summary>The model call threw; the duration histogram's label.</summary>
+    public const string ChatFailed = "failed";
+
+    /// <summary>Every result a model call can end with.</summary>
+    public static readonly string[] ChatResults = [ChatOk, ChatFailed];
+
+    /// <summary>The two halves of a provider's reported usage.</summary>
+    public static readonly string[] ChatDirections = ["prompt", "completion"];
+
+    /// <summary>The answer to "what does a triage cost, and how long did the provider take".</summary>
+    /// <remarks>
+    /// A counter for tokens and a histogram for the wait, both labelled by the provider the host is
+    /// configured with: one value per deployment, so the label is nothing like a customer's word. The
+    /// bucket boundaries are stated rather than left to the default, which stops at ten seconds: a
+    /// provider that takes twenty-five seconds lands in the top default bucket, and a 95th-percentile
+    /// rule over that reports the boundary rather than the wait. The boundaries here reach past the
+    /// default thirty-second timeout, so the rule can see a call that is about to time out.
+    /// </remarks>
+    public static readonly Counter<long> ChatTokens = Meter.CreateCounter<long>(
+        "rma.chat.tokens",
+        "{token}",
+        "Tokens the provider reported, by direction and provider.");
+
+    public static readonly Histogram<double> ChatDuration = Meter.CreateHistogram<double>(
+        "rma.chat.duration",
+        "s",
+        "Time the model call took, by provider and result.",
+        advice: new InstrumentAdvice<double>
+        {
+            HistogramBucketBoundaries = [0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60],
+        });
 
     /// <summary>
     /// Counts one triage result by the class the workflow acts on. <paramref name="reviewThreshold"/>
@@ -116,6 +152,30 @@ public static class RmaMetrics
     /// <summary>Counts one payment attempt that did not complete, by the stage that refused it.</summary>
     public static void RecordPaymentFailure(string stage) =>
         PaymentFailures.Add(1, new KeyValuePair<string, object?>("stage", stage));
+
+    /// <summary>Records one model call: how long it took, and what the provider said it used.</summary>
+    /// <remarks>
+    /// <paramref name="completion"/> is null when the call threw, which is the case the wait is most
+    /// worth having: a provider that is refusing slowly shows here before the failing counter fills.
+    /// A refused or failed call reports no usage, so nothing is counted for it rather than a zero,
+    /// which would read as a request that cost nothing.
+    /// </remarks>
+    public static void RecordChat(string provider, TimeSpan elapsed, ChatCompletion? completion)
+    {
+        ChatDuration.Record(elapsed.TotalSeconds, new TagList
+        {
+            { "provider", provider },
+            { "result", completion is null ? ChatFailed : ChatOk },
+        });
+
+        if (completion is null)
+        {
+            return;
+        }
+
+        ChatTokens.Add(completion.PromptTokens, new TagList { { "direction", "prompt" }, { "provider", provider } });
+        ChatTokens.Add(completion.CompletionTokens, new TagList { { "direction", "completion" }, { "provider", provider } });
+    }
 
     /// <summary>Every class a triage result can be counted in.</summary>
     public static readonly string[] Outcomes = [Refused, Failed, Review, Guided, Resolved];

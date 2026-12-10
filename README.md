@@ -1011,6 +1011,11 @@ dotnet run --project src\AIEnabledRma.Web
 - **Publishing:** each run writes a new generation and activates it only when every chunk has a vector;
   unchanged content is a no-op, unchanged chunks reuse their stored vectors, and a failed embedding leaves the
   previous generation in service (exit code 2) for a retry.
+- **Similarity floor:** a document only the store found is dropped when its best chunk is below
+  `Rag:VectorStore:SimilarityFloor` (0.30). The lexical index is never subject to it. The default was
+  measured on the 1,200-article scale corpus: 0.359 was the lowest best-chunk score for a question the
+  corpus answers, 0.186 the highest for one it does not. Measure it again for the embedding model a
+  deployment runs; the value is a starting point, not a constant.
 - **Scope:** the product-scope rule of the lexical index is applied in SQL before ranking. If the store is
   unreachable, retrieval falls back to the in-memory index.
 - **Ranking:** the in-memory synonym-expanding lexical retriever stays the authority for articles (it is the

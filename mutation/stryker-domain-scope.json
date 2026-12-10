@@ -4,7 +4,7 @@
     "mutate": [
       "**/Triage/ScopeGuard.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~TriagePipelineTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~TriageRefusalTests|FullyQualifiedName~ScopeGuardConfigurationTests|FullyQualifiedName~ScopeGuardVocabularyTests|FullyQualifiedName~ScopeGuardTests",
+    "test-case-filter": "FullyQualifiedName~TriagePipelineTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~TriageRefusalTests|FullyQualifiedName~MetricsTests|FullyQualifiedName~ScopeGuardConfigurationTests|FullyQualifiedName~ScopeGuardVocabularyTests|FullyQualifiedName~ScopeGuardTests",
     "test-runner": "mtp",
     "reporters": [
       "json",
