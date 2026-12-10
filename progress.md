@@ -5212,3 +5212,14 @@ outside every check in the repository.
   (12 of 12), the scrape and its promtool test, the libc patch and its retiral, the annotations, the
   dependency pin, and the scratch-pack proof that `/health/ready` answers 200 and `/metrics` answers
   only the caller with the operator key.
+
+- **The restore drill gets age the way the docs say, and CI is green.** The job's `apt-get install age`
+  step exited 100 on `fb3db1e`, so the drill failed about the runner; it now runs
+  `./scripts/with-age.sh ./scripts/restore-drill.sh`, which downloads the official release, puts it on
+  PATH and deletes it, with no root. That needs the exec bit, which the file lacked: the job answered
+  126, so `9ad8ecb` sets it and updates the two facts that read the workflow. Measured here: 18 of 18
+  drill checks through that line.
+- **Every job is green at `9ad8ecb`.** CI run `48491415998`: `build-and-test` (14 steps, the audit
+  included), `restore-drill` (5), `runtime-images` (7), `image-scan` (6), `auth-flows` (5). `secrets`
+  `48491415942` and `release-rehearsal` `48491415873` green on the same commit. The audit finding is
+  closed by the pin, so the last red step in CI is gone.

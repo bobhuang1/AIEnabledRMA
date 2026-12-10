@@ -1323,3 +1323,21 @@ eval run, the Dataverse tenant and field list, and the Stripe account with the c
 follow-ups still need a registry for the release images, a second host for a key-rotation rehearsal and
 a real domain for certificate renewal; row 6 stays off until a deployment pulls a chat model; and row
 7's pull-request half still needs one real pull request and the required-job setting.
+
+**Where this stands at 2026-12-10, after the push: every job is green.** `f2382bc`, `bca8b0c` and
+`00abd36` went up, then two more commits answered what the run found. The advisory pin worked — the
+audit step passed — and the next red was the restore-drill job: its `apt-get install age` step exited
+100, so a job that proves the backup can be restored failed about the runner. It now runs
+`./scripts/with-age.sh ./scripts/restore-drill.sh`, the line the docs give a machine without age,
+which needs no root and no package source; that needed the exec bit the file did not have, which the
+job answered with exit 126, so `9ad8ecb` sets it and the two facts that read the workflow name the new
+line. Measured here: the drill passes 18 of 18 checks through that path.
+
+At `9ad8ecb`, CI run `48491415998` is green on every job — `build-and-test` (14 steps, the audit
+included), `restore-drill` (5), `runtime-images` (7), `image-scan` (6) and `auth-flows` (5) — and
+`secrets` (`48491415942`) and `release-rehearsal` (`48491415873`) are green on the same commit. That
+closes the last in-tree item this plan had. What is left is the owner's list: rows 2–5 (the corpus
+re-read with a regenerated `REVIEWED.sha256`, a provider key for one eval run, the Dataverse tenant
+and field list, the Stripe account with the card form), a registry for the release images, a second
+host for a key-rotation rehearsal, a real domain for certificate renewal, and row 7's pull-request
+half with the required-job setting, which needs a token this checkout does not have.
