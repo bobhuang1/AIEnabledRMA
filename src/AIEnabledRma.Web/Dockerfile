@@ -36,6 +36,15 @@ RUN test -f /app/knowledge-base/REVIEWED.sha256 \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:12b1135f5f8b3c0a214f2a680ff2033dff4f684f445d6c697d9524ceeb303586 AS runtime
 WORKDIR /app
+
+# The Ubuntu base image lags the security archive. On 2026-12-10 it shipped libc6 and libc-bin
+# 2.39-0ubuntu8.12 while 2.39-0ubuntu8.13 was published for CVE-2026-136270, and
+# scripts/verify-image-scan.sh fails on a HIGH finding that has a fix. --only-upgrade keeps this to
+# the packages that already have one, so it is not a general `apt-get upgrade` wearing a pin.
+RUN apt-get update \
+ && apt-get install -y --only-upgrade libc6 libc-bin \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app ./
 
 # The commit this image was built from. scripts/verify-images.sh passes it and compares the label

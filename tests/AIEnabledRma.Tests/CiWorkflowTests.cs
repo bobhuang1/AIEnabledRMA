@@ -148,6 +148,36 @@ public sealed class CiWorkflowTests
     }
 
     /// <summary>
+    /// The same requirement for the test run. A failed test is named in the step log, and the step log
+    /// needs a token: the red Test step on main answered only "Process completed with exit code 1", so
+    /// naming the one test it failed took two local runs of the suite. The step replays the failing
+    /// lines as annotations now, and this pins it.
+    /// </summary>
+    [Fact]
+    public void A_failed_test_reports_the_failing_names_as_annotations()
+    {
+        var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
+
+        // The step itself, so the build's own replay cannot satisfy these assertions.
+        var start = workflow.IndexOf("      - name: Test", StringComparison.Ordinal);
+
+        Assert.True(start >= 0, "ci.yml has no Test step.");
+
+        var rest = workflow[start..];
+        var next = rest.IndexOf("\n      - name: ", StringComparison.Ordinal);
+        var step = next > 0 ? rest[..next] : rest;
+
+        Assert.Contains("| tee test.log", step, StringComparison.Ordinal);
+        Assert.Contains("grep -E '^  Failed ' test.log", step, StringComparison.Ordinal);
+        Assert.Contains("::error::dotnet test failed with exit code $status", step, StringComparison.Ordinal);
+
+        // And it fails the job with the test command's status, not with the status of the loop that
+        // printed the annotations: a step that ended in 0 would report a red suite as green.
+        Assert.Contains("status=${PIPESTATUS[0]}", step, StringComparison.Ordinal);
+        Assert.Contains("exit \"$status\"", step, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Main's runs are not cancelled by the next push. A cancelled run reports nothing, so cancelling
     /// the only run of a commit on main recreates the state this file exists to prevent: a branch
     /// that ships with no green run to show for it. Pull requests still cancel their predecessor.

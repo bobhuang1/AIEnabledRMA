@@ -179,6 +179,16 @@ public sealed class GateScriptTests
 
         // The absence of a shell is checked against the built image rather than assumed from the digest.
         Assert.Contains("check_no_shell \"RAG\"", Script("verify-images.sh"), StringComparison.Ordinal);
+
+        // The libc6 patch stage retires itself: once the chiseled base carries the version the patch
+        // installs, the build stops and says to remove the stage. A guard a later edit can delete is
+        // a patch that stays in place, copying a package over a base that already has it.
+        Assert.Contains("ARG LIBC6_FIXED=", dockerfile, StringComparison.Ordinal);
+        Assert.Contains(
+            "dpkg --compare-versions \"$base\" ge \"$LIBC6_FIXED\"",
+            dockerfile,
+            StringComparison.Ordinal);
+        Assert.Contains("Remove the libc6 stage from this Dockerfile", dockerfile, StringComparison.Ordinal);
     }
 
     /// <summary>

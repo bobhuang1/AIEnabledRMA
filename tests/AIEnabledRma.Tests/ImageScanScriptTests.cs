@@ -76,7 +76,11 @@ public sealed class ImageScanScriptTests
             .ReplaceLineEndings("\n");
 
         Assert.Contains("image-scan:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/verify-image-scan.sh", workflow, StringComparison.Ordinal);
+
+        // The step runs the script, and replays its failures as annotations: a failing scan names its
+        // finding inside a Trivy table, and that table is in a log that needs a token to read.
+        Assert.Contains("./scripts/verify-image-scan.sh 2>&1 | tee image-scan.log", workflow, StringComparison.Ordinal);
+        Assert.Contains("grep -E '^FAIL |^ +|CVE-[0-9]{4}-|GHSA-' image-scan.log", workflow, StringComparison.Ordinal);
 
         var upload = workflow.IndexOf("name: Publish the SBOMs", StringComparison.Ordinal);
         Assert.True(upload >= 0, "ci.yml no longer publishes the SBOMs.");
