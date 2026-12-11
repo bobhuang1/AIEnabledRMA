@@ -28,6 +28,7 @@ else
     <form method="post" asp-controller="RmaWizard" asp-action="ChooseCustomer">
         <input name="identifiers" type="hidden" value="@Model.Identifiers" />
         <input name="offer" type="hidden" value="@Model.Offer" />
+        <input name="region" type="hidden" value="@Model.Region" />
 
         @foreach (var match in Model.Matches)
         {
@@ -49,6 +50,7 @@ else
     <form method="post" asp-controller="RmaWizard" asp-action="ChooseCustomer">
         <input name="identifiers" type="hidden" value="@Model.Identifiers" />
         <input name="offer" type="hidden" value="@Model.Offer" />
+        <input name="region" type="hidden" value="@Model.Region" />
         <input name="customerId" type="hidden" value="" />
         <div class="actions">
             <button class="btn btn-secondary" type="submit">None of these — continue without an account</button>
@@ -60,6 +62,7 @@ else
     <form method="post" asp-controller="RmaWizard" asp-action="ChooseCustomer">
         <input name="identifiers" type="hidden" value="@Model.Identifiers" />
         <input name="offer" type="hidden" value="@Model.Offer" />
+        <input name="region" type="hidden" value="@Model.Region" />
         <input name="customerId" type="hidden" value="" />
         <div class="actions">
             <button class="btn" type="submit">Continue with this return</button>

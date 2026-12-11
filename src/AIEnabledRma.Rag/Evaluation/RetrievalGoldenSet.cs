@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Triage;
+using AIEnabledRma.Domain.Triage.Evaluation;
 
 namespace AIEnabledRma.Rag.Evaluation;
 
@@ -46,6 +47,13 @@ public sealed record GoldenSet
 
     /// <summary>Rules for moving a floor, kept in the data so they are reviewed with the number.</summary>
     public IReadOnlyList<string>? FloorRules { get; init; }
+
+    /// <summary>The corpus fingerprint version this file's entries are measured under.</summary>
+    /// <remarks>
+    /// Read from the file rather than assumed, so the appender can refuse an entry measured by a
+    /// different algorithm instead of writing two incomparable hashes into one history.
+    /// </remarks>
+    public int? CorpusFingerprintVersion { get; init; }
 
     /// <summary>
     /// Every measurement taken, oldest first. Append-only: a run adds an entry rather than editing
@@ -117,6 +125,17 @@ public sealed record GoldenSetMeasurement
     /// re-reviewed. One hash alone cannot separate those, which is why both are recorded.
     /// </remarks>
     public string? ReviewedCorpusHash { get; init; }
+
+    /// <summary>
+    /// Which <see cref="CorpusFingerprintAlgorithm"/> produced <see cref="CorpusFingerprint"/>.
+    /// </summary>
+    /// <remarks>
+    /// The definition changed on 2026-12-08, when the corpus directory's README stopped being hashed.
+    /// The same articles hash to different values under the two versions, so an entry without this
+    /// field cannot be compared with one taken today: the pair would say the corpus moved when only
+    /// the algorithm did.
+    /// </remarks>
+    public int? CorpusFingerprintVersion { get; init; }
 
     public required double RecallAt3 { get; init; }
 
@@ -389,6 +408,54 @@ public static class RetrievalGoldenSet
         };
     }
 
+    /// <summary>
+    /// Turns a scored run into the entry the history records.
+    /// </summary>
+    /// <remarks>
+    /// Every number and every per-case rank comes from the score, so the entry cannot claim a
+    /// measurement the run did not take. It lives here rather than in the test so the recording path
+    /// and the acceptance path agree about what a measurement is.
+    /// </remarks>
+    public static GoldenSetMeasurement ToMeasurement(
+        GoldenSetScore score,
+        string measuredOn,
+        string? index,
+        string? corpusFingerprint,
+        string? reviewedCorpusHash,
+        string? notes = null)
+    {
+        ArgumentNullException.ThrowIfNull(score);
+        ArgumentException.ThrowIfNullOrWhiteSpace(measuredOn);
+
+        var falseCitations = score.Cases
+            .Where(c => !c.IsAnswerable && c.Top.Count > 0)
+            .ToDictionary(c => c.Case.Id, c => c.Top.Count, StringComparer.Ordinal);
+
+        return new GoldenSetMeasurement
+        {
+            MeasuredOn = measuredOn,
+            Index = index,
+            CorpusFingerprint = corpusFingerprint,
+            CorpusFingerprintVersion = corpusFingerprint is null ? null : CorpusFingerprintAlgorithm.Current,
+            ReviewedCorpusHash = reviewedCorpusHash,
+            RecallAt3 = score.RecallAt3,
+            Mrr = score.Mrr,
+            PrecisionAt3 = score.PrecisionAt3,
+            Rank1Rate = score.Rank1Rate,
+            Cases = score.Cases.Count,
+            Answerable = score.Answerable,
+            Misses = score.Misses.Select(c => c.Case.Id).ToList(),
+
+            // An unanswerable case that cited nothing is not a false citation, so it is left out
+            // rather than recorded as zero: the entry names the questions that produced noise.
+            FalseCitations = falseCitations.Count == 0 ? null : falseCitations,
+            Ranks = score.Cases
+                .Where(c => c.IsAnswerable)
+                .ToDictionary(c => c.Case.Id, c => c.Rank, StringComparer.Ordinal),
+            Notes = notes,
+        };
+    }
+
     /// <summary>The product asks for this many articles, so the eval measures the same window.</summary>
     public const int TopK = 3;
 
@@ -458,7 +525,9 @@ public static class RetrievalGoldenSet
     /// <remarks>
     /// Sorted relative paths plus file bytes, hashed: a renamed, added, removed or edited article
     /// changes it, and file enumeration order cannot. It deliberately covers the files rather than the
-    /// parsed articles, so review state and parser changes are visibly not part of the corpus.
+    /// parsed articles, so review state and parser changes are visibly not part of the corpus. The
+    /// directory's README is not an article (the loader skips it), so editing that documentation does
+    /// not invalidate a measurement taken on the articles.
     /// </remarks>
     public static string CorpusFingerprint(string knowledgeBaseDirectory)
     {
@@ -466,6 +535,7 @@ public static class RetrievalGoldenSet
 
         var articles = Directory
             .EnumerateFiles(knowledgeBaseDirectory, "*.md", SearchOption.AllDirectories)
+            .Where(path => !string.Equals(Path.GetFileName(path), "README.md", StringComparison.OrdinalIgnoreCase))
             .Select(path => (Path: path, Relative: Path.GetRelativePath(knowledgeBaseDirectory, path).Replace('\\', '/')))
             .OrderBy(file => file.Relative, StringComparer.Ordinal)
             .ToList();

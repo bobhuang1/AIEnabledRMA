@@ -1,0 +1,23 @@
+{
+  "stryker-config": {
+    "project": "AIEnabledRma.Ai.csproj",
+    "mutate": [
+      "**/ModelNameRecognizer.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName~ModelNameRecognizerTests",
+    "test-runner": "mtp",
+    "reporters": [
+      "json",
+      "cleartext"
+    ],
+    "report-file-name": "namepass",
+    "mutation-level": "Standard",
+    "coverage-analysis": "off",
+    "concurrency": 1,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 0
+    }
+  }
+}

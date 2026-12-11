@@ -4,6 +4,7 @@ using AIEnabledRma.Domain.Common;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AIEnabledRma.Tests;
@@ -145,6 +146,110 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
         // here, where both sides say Captured and the money is wrong.
         Assert.Equal(new Money(70m, "EUR"), item.ExpectedMoney);
         Assert.Equal(new Money(69m, "EUR"), item.ProviderMoney);
+
+        // The sentence has to be about the half that is wrong. Both sides say Captured; repeating the
+        // state here would describe an agreement and leave the operator to find the difference.
+        Assert.DoesNotContain("expects", item.Explanation!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("where", item.Explanation!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The other half of that sentence: when the states differ as well as the money, it names both
+    /// states and the transaction, or an operator cannot tell which side to look at.
+    /// </summary>
+    [Fact]
+    public async Task A_drift_in_the_state_names_both_states_and_the_transaction()
+    {
+        var transactionId = await AuthoriseAsync();
+        await SeedAsync(RmaRequestStatus.Approved, transactionId, Now.AddHours(-7));
+
+        Assert.True((await _gateway.CaptureAsync(transactionId, Ct)).IsSuccess);
+
+        await ReconcileAsync();
+
+        await using var check = _database.CreateContext();
+        var item = await check.ReviewItems.SingleAsync(Ct);
+
+        Assert.Contains($"reports Captured holding {new Money(69m, "EUR")}", item.Explanation!, StringComparison.Ordinal);
+        Assert.Contains(transactionId, item.Explanation!, StringComparison.Ordinal);
+        Assert.Contains("is Approved here", item.Explanation!, StringComparison.Ordinal);
+        Assert.Contains("expects Authorized", item.Explanation!, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A window of zero is not "check everything": the cutoff would be the moment of the run, and every
+    /// row written a second earlier would be asked about on every pass. The guard is the only thing
+    /// that says so, and a run without it still returns a report full of numbers.
+    /// </summary>
+    [Fact]
+    public async Task A_window_that_is_not_positive_is_refused()
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ReconcileAsync(TimeSpan.Zero));
+    }
+
+    /// <summary>
+    /// A take of zero reads a report over nothing and looks like a quiet night.
+    /// </summary>
+    [Fact]
+    public async Task A_take_of_zero_is_refused()
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ReconcileAsync(take: 0));
+    }
+
+    /// <summary>
+    /// Deduplication is about a payment-mismatch item for this return, not about the return's id
+    /// appearing anywhere in the queue: an open item from another concern must not stop the drift
+    /// from being filed, or the lost delivery is never shown to anybody.
+    /// </summary>
+    [Fact]
+    public async Task An_open_item_from_another_source_does_not_count_as_already_filed()
+    {
+        var transactionId = await AuthoriseAsync();
+        var seeded = await SeedAsync(RmaRequestStatus.Approved, transactionId, Now.AddHours(-7));
+
+        Assert.True((await _gateway.CaptureAsync(transactionId, Ct)).IsSuccess);
+
+        await using (var seed = _database.CreateContext())
+        {
+            seed.ReviewItems.Add(new ReviewItem
+            {
+                Id = Guid.NewGuid(),
+                CreatedAtUtc = Now.AddHours(-1),
+                Source = ReviewSources.StartRefused,
+                Reason = "start-human-review",
+                RmaRequestId = seeded.Id,
+            });
+
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        await ReconcileAsync();
+
+        await using var check = _database.CreateContext();
+
+        // The unrelated item and the one this run files: two, not one.
+        Assert.Equal(2, await check.ReviewItems.CountAsync(Ct));
+    }
+
+    /// <summary>
+    /// The operator's log is part of the report: a filed mismatch that appears only in the queue is
+    /// invisible to whoever reads the nightly run, and the line is what names the transaction.
+    /// </summary>
+    [Fact]
+    public async Task A_filed_disagreement_is_logged_with_the_transaction_and_the_return()
+    {
+        var transactionId = await AuthoriseAsync();
+        var seeded = await SeedAsync(RmaRequestStatus.Approved, transactionId, Now.AddHours(-7));
+
+        Assert.True((await _gateway.CaptureAsync(transactionId, Ct)).IsSuccess);
+
+        var log = new RecordingLogger();
+
+        await ReconcileAsync(logger: log);
+
+        var warning = Assert.Single(log.Warnings);
+        Assert.Contains(transactionId, warning, StringComparison.Ordinal);
+        Assert.Contains(seeded.RmaNumber, warning, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -177,7 +282,12 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
 
         Assert.Equal(1, report.Checked);
         Assert.Empty(report.Disagreements);
-        Assert.Single(report.Unanswered);
+
+        // The entry has to say which return and which transaction: an unanswered question with no
+        // subject is a line in a log nobody can act on.
+        var unanswered = Assert.Single(report.Unanswered);
+        Assert.Contains("RMA-2026-", unanswered, StringComparison.Ordinal);
+        Assert.Contains("pi_never_seen", unanswered, StringComparison.Ordinal);
 
         await using var check = _database.CreateContext();
         Assert.Equal(0, await check.ReviewItems.CountAsync(Ct));
@@ -259,7 +369,7 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
         return receipt.Value!.TransactionId;
     }
 
-    private async Task<Guid> SeedAsync(
+    private async Task<(Guid Id, string RmaNumber)> SeedAsync(
         RmaRequestStatus status,
         string transactionId,
         DateTimeOffset updatedAtUtc,
@@ -285,10 +395,13 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
 
         await db.SaveChangesAsync(Ct);
 
-        return request.Id;
+        return (request.Id, request.RmaNumber);
     }
 
-    private async Task<PaymentReconciliationReport> ReconcileAsync(TimeSpan? staleAfter = null)
+    private async Task<PaymentReconciliationReport> ReconcileAsync(
+        TimeSpan? staleAfter = null,
+        int? take = null,
+        ILogger<PaymentReconciler>? logger = null)
     {
         await using var db = _database.CreateContext();
 
@@ -298,12 +411,35 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
             new EfOperationsRepository(db),
             new DirectReviewQueue(db),
             new FakeClock(Now),
-            NullLogger<PaymentReconciler>.Instance);
+            logger ?? NullLogger<PaymentReconciler>.Instance);
 
         return await reconciler.RunAsync(
             staleAfter ?? PaymentReconciler.DefaultStaleAfter,
-            PaymentReconciler.DefaultTake,
+            take ?? PaymentReconciler.DefaultTake,
             Ct);
+    }
+
+    /// <summary>Keeps the warnings a run wrote, so the line can be asserted rather than assumed.</summary>
+    private sealed class RecordingLogger : ILogger<PaymentReconciler>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
     }
 
     /// <summary>

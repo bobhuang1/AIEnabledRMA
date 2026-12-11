@@ -1,7 +1,20 @@
+using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Knowledge;
+
+// The container readiness probe, answered before the builder exists: a probe must not open the
+// database, read the corpus or bind a port to report that the host is ready. The image has no shell
+// for the shared bash probe the other services use, so this host asks itself the same question with
+// its own runtime - HealthProbe.cs says why that is better than shipping a busybox to ask it.
+if (args is ["--health-check"])
+{
+    // Set through ExitCode rather than `return n`: a top-level `return 0` here would oblige every
+    // other path in this file, up to the host's own blocking Run, to return an int as well.
+    Environment.ExitCode = await HealthProbe.RunAsync();
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,6 +38,12 @@ if (builder.Environment.IsProduction())
 builder.Services.AddRag(builder.Configuration);
 
 var app = builder.Build();
+
+// Which commit this process is, before any guard can refuse to start: the container that dies on a
+// drifted corpus is the one whose log is read afterwards, and it should name itself in the first
+// lines. The value is the build's - the one the image label also carries - not a guess from a
+// working tree that, inside the image, has no history in it.
+app.Logger.LogInformation("AIEnabledRma.Rag revision {Revision}", BuildRevision.Value);
 
 // Stays open: a liveness probe that says nothing about the corpus. Everything else below is
 // operational, and sits behind RagAdminGate.

@@ -32,7 +32,8 @@ used while docked.
 
 Collect the dock's firmware version and the Beacon's charging logs before continuing, per
 [fault evidence](kb-0017). A stalled charge that follows a firmware update is a different
-fault from a stalled charge on an idle dock, and only the first is covered automatically.
+fault from a stalled charge on an idle dock. The returns system decides which of the two is
+covered, not this article.
 
 ## Out of scope
 

@@ -31,8 +31,8 @@ charged. The second unit's indicator stays amber, or the cradle shows a single o
 
 Collect the cradle's status LED pattern and both units' firmware versions before continuing,
 per [fault evidence](kb-0017). A cradle that charges one unit but not a second is normally a
-dock-configuration issue on the unit rather than a cradle fault, and is covered by the
-standard limited warranty as a configuration repair.
+dock-configuration issue on the unit rather than a cradle fault. The returns system decides
+whether that repair is covered, not this article.
 
 ## Out of scope
 

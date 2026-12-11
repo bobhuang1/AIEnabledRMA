@@ -1,3 +1,4 @@
+using AIEnabledRma.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -63,6 +64,10 @@ public static class McpHttpHost
         configureServices?.Invoke(builder.Services);
 
         var app = builder.Build();
+
+        // Which commit this process is, before the pipeline answers anything: the container runs
+        // this transport, so this is the line an operator reads instead of inspecting the image.
+        app.Logger.LogInformation("AIEnabledRma.Mcp revision {Revision}", BuildRevision.Value);
 
         // First, so a preflight from an allowed origin is answered here rather than falling through
         // to the check below, which sees an OPTIONS request with no token and no route to run.

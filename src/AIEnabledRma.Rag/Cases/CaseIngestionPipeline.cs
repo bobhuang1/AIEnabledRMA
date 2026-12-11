@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using AIEnabledRma.Domain.Cases;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Privacy;
+using AIEnabledRma.Rag.Knowledge;
 using AIEnabledRma.Rag.Store;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -117,6 +118,8 @@ public sealed partial class CaseIngestionPipeline(
         }
 
         var removed = new Dictionary<string, int>(StringComparer.Ordinal);
+        var sanitiserTimedOut = false;
+
         string PrePass(string? text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -128,7 +131,28 @@ public sealed partial class CaseIngestionPipeline(
             result = Strip(result, SignatureRegex(), "Signature", removed);
             result = Strip(result, HeaderLineRegex(), "Header", removed);
             result = Strip(result, QuotedReplyRegex(), "Header", removed);
-            return result.Trim();
+
+            // The case text is the customer's, not this repository's. An article is reviewed before it
+            // is served and still goes through this pass, because the model cannot tell an instruction
+            // from a paragraph; a case note is not reviewed at all, and the import is the first place
+            // text nobody here wrote reaches the index. The same pass runs, and lines that address the
+            // model are neutralised rather than indexed.
+            var sanitised = ArticleSanitizer.Sanitise(result);
+
+            if (sanitised.TimedOut)
+            {
+                // Fail closed: a pass that ran out of time cannot say what is in the text, so the case
+                // is quarantined below rather than indexed with a field missing.
+                sanitiserTimedOut = true;
+                return string.Empty;
+            }
+
+            if (sanitised.InstructionLikeCount > 0)
+            {
+                removed["Instruction"] = removed.GetValueOrDefault("Instruction") + sanitised.InstructionLikeCount;
+            }
+
+            return sanitised.Body.Trim();
         }
 
         var title = PrePass(supportCase.Title);
@@ -196,6 +220,11 @@ public sealed partial class CaseIngestionPipeline(
         if (ResidualReferenceRegex().IsMatch(withoutProduct))
         {
             residual.Add("Reference");
+        }
+
+        if (sanitiserTimedOut)
+        {
+            residual.Add("SanitiserTimeout");
         }
 
         if (residual.Count > 0)

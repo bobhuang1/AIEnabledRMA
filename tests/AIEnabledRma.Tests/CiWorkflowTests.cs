@@ -15,6 +15,36 @@ namespace AIEnabledRma.Tests;
 public sealed class CiWorkflowTests
 {
     private const string WorkflowPath = ".github/workflows/ci.yml";
+    private const string SecretScanPath = ".github/workflows/secrets.yml";
+
+    [Fact]
+    public void Every_commit_is_scanned_for_credentials()
+    {
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), SecretScanPath));
+
+        // A separate workflow on purpose: ci.yml ignores *.md and docs/**, and a key pasted into a
+        // document is still a key. No paths-ignore may appear in the trigger block.
+        var triggers = Triggers(workflow);
+        Assert.Contains("push:", triggers, StringComparison.Ordinal);
+        Assert.Contains("pull_request:", triggers, StringComparison.Ordinal);
+        Assert.DoesNotContain("paths-ignore", triggers, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", triggers, StringComparison.Ordinal);
+
+        // Inspect the history, not the working tree: a deleted credential is still in the objects.
+        Assert.Contains("fetch-depth: 0", workflow, StringComparison.Ordinal);
+        Assert.Contains("--log-opts=--all", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("--no-git", workflow, StringComparison.Ordinal);
+
+        // The scanner is the pinned digest that was measured, not a moving tag.
+        Assert.Contains(
+            "gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854",
+            workflow,
+            StringComparison.Ordinal);
+        Assert.Contains("--config /repo/.gitleaks.toml", workflow, StringComparison.Ordinal);
+        Assert.Contains("--redact", workflow, StringComparison.Ordinal);
+        Assert.Contains("--exit-code 1", workflow, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void Main_is_checked_on_push()
@@ -63,7 +93,10 @@ public sealed class CiWorkflowTests
         var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
 
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // Through the script the docs give a machine without age: the runner image carries none, and
+        // an apt step for it failed the job about the runner instead of about the backup.
+        Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
         Assert.Contains("timeout-minutes: 20", workflow, StringComparison.Ordinal);
     }
 
@@ -114,7 +147,40 @@ public sealed class CiWorkflowTests
 
         Assert.Contains("-bl:build.binlog", workflow, StringComparison.Ordinal);
         Assert.Contains("| tee build.log", workflow, StringComparison.Ordinal);
-        Assert.Contains("::error::$(printf '%s' \"$line\"", workflow, StringComparison.Ordinal);
+
+        // The replay is one sed, not a loop that prints each line: the annotation prefix and the cap
+        // live in the same expression, and a line longer than the cap cannot swallow the next one.
+        Assert.Contains("sed 's/^\\(.\\{0,400\\}\\).*/::error::\\1/'", workflow, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The same requirement for the test run. A failed test is named in the step log, and the step log
+    /// needs a token: the red Test step on main answered only "Process completed with exit code 1", so
+    /// naming the one test it failed took two local runs of the suite. The step replays the failing
+    /// lines as annotations now, and this pins it.
+    /// </summary>
+    [Fact]
+    public void A_failed_test_reports_the_failing_names_as_annotations()
+    {
+        var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
+
+        // The step itself, so the build's own replay cannot satisfy these assertions.
+        var start = workflow.IndexOf("      - name: Test", StringComparison.Ordinal);
+
+        Assert.True(start >= 0, "ci.yml has no Test step.");
+
+        var rest = workflow[start..];
+        var next = rest.IndexOf("\n      - name: ", StringComparison.Ordinal);
+        var step = next > 0 ? rest[..next] : rest;
+
+        Assert.Contains("| tee test.log", step, StringComparison.Ordinal);
+        Assert.Contains("grep -E '^  Failed ' test.log", step, StringComparison.Ordinal);
+        Assert.Contains("::error::dotnet test failed with exit code $status", step, StringComparison.Ordinal);
+
+        // And it fails the job with the test command's status, not with the status of the loop that
+        // printed the annotations: a step that ended in 0 would report a red suite as green.
+        Assert.Contains("status=${PIPESTATUS[0]}", step, StringComparison.Ordinal);
+        Assert.Contains("exit \"$status\"", step, StringComparison.Ordinal);
     }
 
     /// <summary>

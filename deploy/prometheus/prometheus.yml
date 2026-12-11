@@ -1,0 +1,57 @@
+# Scrape the one host that carries the counters, and evaluate the rules beside this file.
+#
+# Until this file existed, `rma.triage.outcomes`, `rma.retrieval.fallbacks` and
+# `rma.payments.failures` were counted by the web host and read by nobody: the numbers were correct
+# and the only way to see them was for a person to curl /metrics with the operator key. This is the
+# part that turns them into an answer when nobody is looking.
+#
+# The target is the web host behind the proxy, not the RAG host: the counters live in the process
+# that made the decisions, and docker-compose.prod.yml gives only `web` the operator key that
+# /metrics checks. The RAG host's operational endpoints are diagnostics, not counters.
+#
+# The key is a file, not a value. This file is committed; the key is the same RMA_OPERATIONS_KEY
+# that prod.env holds, and a literal here would publish it with the repository, which is what the
+# example env file's placeholder rule exists to stop. `files:` is read on every scrape, so a
+# rotation needs no restart of either process: replace the file, keep prometheus out of it.
+#
+# The header name is the gate's, not one chosen here: src/AIEnabledRma.Rag/RagAdminGate.cs owns it,
+# and tests/AIEnabledRma.Tests/PrometheusAlertTests.cs reads this file against that constant.
+# Prometheus major 2.47 and later read the `files` form under http_headers; an older server refuses
+# this file at startup rather than scraping without the header and recording 404 as "down".
+
+global:
+  # Fifteen seconds is the resolution of the rate windows in rules.yml: a 15m window over a 15s
+  # interval is sixty samples, which is enough for a rate that does not fit the sampling.
+  scrape_interval: 15s
+  scrape_timeout: 10s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+# Where a fired rule goes. A rule that fires with no Alertmanager configured is a red row on a page
+# nobody has open, which is the state this block existed without: `promtool check config` accepted
+# the file, the rules fired in their unit test, and a real triage failure reached nobody.
+#
+# The name is the Alertmanager service the operator runs beside this one. The configuration it loads
+# is rendered by scripts/render-alertmanager-config.sh from deploy/prometheus/alertmanager.yml.tmpl,
+# because the receiver's address is the one value that differs per deployment and a committed address
+# would send one deployment's alerts to another's endpoint.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+scrape_configs:
+  - job_name: rma-web
+    scheme: https
+    metrics_path: /metrics
+    http_headers:
+      X-Rag-Admin-Key:
+        files:
+          - /etc/prometheus/rma_operations_key
+    static_configs:
+      # The same name RMA_WEB_HOST holds in prod.env: the proxy's certificate is issued for it, and
+      # an address would fail the certificate check on a deployment that is working.
+      - targets:
+          - returns.example.com:443

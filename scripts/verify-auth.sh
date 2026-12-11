@@ -18,8 +18,13 @@
 #   KEEP=1 scripts/verify-auth.sh     # leave the stack running afterwards
 #
 # Environment:
-#   KEYCLOAK_URL  host address for the browser-facing steps, default http://localhost:8080
-#   MCP_URL       default http://localhost:5080
+#   KEYCLOAK_URL  host address for the browser-facing steps, default http://localhost:$KEYCLOAK_PORT
+#   MCP_URL       default http://localhost:$MCP_HTTP_PORT
+#   KEYCLOAK_PORT / MCP_HTTP_PORT / POSTGRES_PORT  host ports the compose stack binds, default 8080 /
+#                 5080 / 5432. A machine already serving them can run this gate beside that stack with a
+#                 separate project and a fresh database directory, for example:
+#                   COMPOSE_PROJECT_NAME=aienabledrma-auth-gate POSTGRES_DATA_DIR=./data/pgdata-auth-gate
+#                   KEYCLOAK_PORT=18080 MCP_HTTP_PORT=15080 POSTGRES_PORT=15432 scripts/verify-auth.sh
 #   KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD  master-realm admin for the shape checks below.
 #                 The username defaults to `admin`; the password is generated per run when unset, so
 #                 the gate never logs in with a credential written down in this repository.
@@ -29,8 +34,8 @@
 
 set -euo pipefail
 
-KEYCLOAK_URL=${KEYCLOAK_URL:-http://localhost:8080}
-MCP_URL=${MCP_URL:-http://localhost:5080}
+KEYCLOAK_URL=${KEYCLOAK_URL:-http://localhost:${KEYCLOAK_PORT:-8080}}
+MCP_URL=${MCP_URL:-http://localhost:${MCP_HTTP_PORT:-5080}}
 REALM=aienabledrma
 PROFILE=mcp-http
 CURL_IMAGE=curlimages/curl:8.10.1

@@ -508,6 +508,59 @@ switch (command)
         return 0;
     }
 
+    case "gaps":
+    {
+        var days = KnowledgeGapReport.DefaultDays;
+        var take = KnowledgeGapReport.DefaultTake;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag is "--days" or "--take" && value is not null
+                && int.TryParse(
+                    value,
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsed)
+                && parsed > 0)
+            {
+                if (flag == "--days")
+                {
+                    days = parsed;
+                }
+                else
+                {
+                    take = parsed;
+                }
+
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine($"gaps does not understand '{args[i]}'. Use --days <count> and --take <count>.");
+            return 1;
+        }
+
+        var digest = await KnowledgeGapReport.ReadAsync(
+            db,
+            DateTimeOffset.UtcNow.AddDays(-days),
+            take,
+            CancellationToken.None);
+
+        foreach (var line in KnowledgeGapReport.Format(digest))
+        {
+            Console.WriteLine(line);
+        }
+
+        Console.WriteLine(KnowledgeGapReport.Summary(digest));
+
+        // 0 even when the window holds refusals: this is a listing of what to write next, and a gap
+        // in the corpus is not a failure of the command that names it.
+        return 0;
+    }
+
     case "review-queue":
     {
         var take = ReviewQueueReport.DefaultTake;
@@ -555,7 +608,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
         return 1;
 }
 

@@ -5,31 +5,238 @@ name: mutation
 # branch were wrong". Every batch in this repository has been mutation-checked by hand, which is
 # exactly the step that disappears under time pressure, so the count of survivors is committed in
 # mutation/baseline.json and scripts/mutation.sh fails the run when it rises.
+#
+# A pull request runs it too, but only for the shards its change reaches - a file a shard's `mutate`
+# globs name, a test file the filter it runs names (weakening a killing test creates a survivor as
+# surely as editing the code does), the gate itself (scripts/mutation.sh and mutation/baseline.json,
+# which every shard runs), or that shard's own config: a survivor regression then fails review instead
+# of waiting for the nightly, and a review that cannot reach a shard does not spend hours pretending to
+# check it. Which shards those are is read from the configs by scripts/mutation-touched.sh, so the
+# matrix below stays the only list of shards.
 on:
   schedule:
     # 03:17 UTC. Off the hour on purpose: GitHub's scheduled runs are busiest at :00, and a delayed
     # job is indistinguishable from a broken one when somebody is waiting for it.
     - cron: "17 3 * * *"
   workflow_dispatch:
+    # Every shard has a budget, and a run that takes one is hours long, so it has to be startable on
+    # demand, for one project, without the comparison the nightly makes: that is how a shard is
+    # re-measured after its code or its tests change. Two such runs are what a budget is written from,
+    # and whether they agree is decided by `perl scripts/mutation-report.pl compare <first> <second>
+    # <project>`, which compares the class of each mutant - detected, surviving, never executed - so a
+    # mutant killed on one run and timed out on the next is not a disagreement.
+    inputs:
+      projects:
+        description: "Projects to run, space separated; leave empty to run every shard in the matrix"
+        type: string
+        default: ""
+      measure:
+        description: "Measure and report; do not compare with mutation/baseline.json. A budget is written from two such runs that mutation-report.pl compare accepts"
+        type: boolean
+        default: false
+
+  # No `paths:` filter, deliberately. A path list here would be a second copy of what can be mutated,
+  # and a shard whose globs point outside it would be skipped on every pull request while its job
+  # still reported green - the silent skip the matrix exists to prevent. The change is diffed per
+  # shard, against that shard's own config, in the `Decide` step below.
+  pull_request:
 
 permissions:
   contents: read
 
-concurrency:
-  group: mutation-${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   mutation:
-    # The gate publishes nothing and needs no service container: scripts/mutation.sh starts its own
-    # PostgreSQL, because the live operation suites have to run for their mutants to be killed at
-    # all. Four hours is generous for two projects at standard mutation level; a run that hits it has
-    # hung rather than worked.
+    # The job is named for the shard it runs, not `mutation` six times over. A dispatch that names one
+    # project still expands the whole matrix - the selection is a step condition, because `matrix` is
+    # not available in `jobs.<job_id>.if` - so the jobs it did not name are started, skip the only step
+    # that does work, and pass. Called `mutation`, those five are green ticks that read as five gated
+    # shards beside the one that ran; named for their shards and marked when this dispatch did not name
+    # them, the check list says which shard ran and which was left out. The mark is the negation of the
+    # step condition below, and all three readers share one membership test, so the name cannot claim
+    # a shard the run skipped.
+    name: "${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && format('mutation {0}', matrix.project) || format('mutation {0} - not named by this dispatch', matrix.project) }}"
+
+    # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
+    # 2026-12-02 retired that assumption: a run of 301 domain mutants is hours of work and not a
+    # stall, and two hours would have cancelled it part way through, with every report in a temporary
+    # directory that no longer exists. What a mutant pays is the filter its shard runs - retention
+    # measured about 13 s each against an 11 s filter, the policy shard about 52 s each against a
+    # 131 s filter - not the 190.6 s rebuild this comment used to price in, which was a whole
+    # `--no-incremental` build of the test project with one file touched (plan §9, corrected
+    # 2026-12-03). 360 is the ceiling GitHub enforces on a hosted job, so a larger number here would
+    # describe a limit the runner does not have, and a measurement is dispatched for one shard at a
+    # time rather than being squeezed in beside the others.
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
+
+    # One group per shard, because a group is also what decides which *pending* run survives: when a
+    # newer run joins a group that already holds a waiting one, GitHub cancels the waiting run. One
+    # group for all six shards did that to a measurement on 2026-12-05 — a dispatch for domain-policy
+    # queued two seconds after a domain-operations run, and the operations run was cancelled before a
+    # job ever started. `matrix` is not available in a workflow-level concurrency block, so the group
+    # lives on the job: two dispatches for one shard still serialise and still replace each other's
+    # waiting run, which is the same shard measuring twice, and two for different shards never meet.
+    # cancel-in-progress stays false — a running measurement is hours of work and a newer dispatch is
+    # not a reason to throw it away.
+    #
+    # A job takes its group before its steps run, so the stub every dispatch starts for a shard it did
+    # not name holds that shard's group while it waits to skip its step, and a pending run in the group
+    # is what GitHub cancels when a newer one joins. Measured 2026-12-05: the domain-operations
+    # dispatch of 06:07:51Z started a `domain-policy - not named by this dispatch` job, which joined
+    # `mutation-mutation-domain-policy` and cancelled the pending domain-policy run 47484022318 two
+    # seconds later - the run that was to be the second half of that shard's budget. So the group says
+    # which side of the dispatch a job is on: a shard the dispatch named keeps its own group and still
+    # serialises against another dispatch for the same shard, and a stub gets a group only other stubs
+    # can join. The membership test is the one the job's name uses, so the two cannot disagree about
+    # which shard a job is.
+    #
+    # A pull request gets a group of its own, keyed on the pull request, and the suffix is `shared` on
+    # every other event. A review is not a measurement: as a pending run in the shard's group it could
+    # be cancelled by the next nightly - the loss above, with a red check on a pull request instead of
+    # a lost report - and as a running one it would hold a review behind a measurement for hours.
+    #
+    # Keyed on the pull request and not on the run. Three pushes to one branch are three answers to one
+    # question, and only the newest is worth hours of runner time; with the run id in the group no two
+    # pull-request runs ever met, so each push queued a full set of shards behind the last and the
+    # review's check list carried a run per push, most of them about code already replaced. With the
+    # pull request in the group the newer push joins the group its predecessor is waiting in, and
+    # GitHub cancels that waiting run - the one cancellation `cancel-in-progress: false` does not stop,
+    # and the reason it can stay false: a run that has started is never killed, only one that had not.
+    # Two pull requests carry different numbers, so one review cannot cancel another review's waiting
+    # run either.
+    concurrency:
+      group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'shared' }}
+      cancel-in-progress: false
+
+    # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
+    # shards are the sum of their filters: costed from this runner's own measurement (121.6 minutes
+    # for the policy shard's 139 mutants, 0.407 s of wall per filter-second) the five domain shards
+    # are about 312 minutes and the privacy shard roughly 156 more, so a single job runs about 7.8
+    # hours against 360 minutes and is cut somewhere inside the last shard. A cancelled Stryker
+    # writes no JSON, the report lives in a temporary tree the script deletes on the way out, and
+    # the upload step below then finds an empty directory: the night leaves no report to compare, so
+    # no budget can be written from it and no shard gets the ceiling it could have used alone. Split,
+    # the wall clock is the slowest shard instead of the total, every job gets all 360 minutes, and a
+    # shard that hangs costs its own report rather than the other five.
+    #
+    # fail-fast is off for the same reason: the default cancels every sibling the moment one of them
+    # goes red, which is the loss this split exists to prevent. The matrix is also the list of shards
+    # that get gated at all, so a config it does not name is a budget nothing compares - which is
+    # what MutationGateTests.The_nightly_is_one_job_per_shard_so_a_cancelled_shard_costs_one_report
+    # holds it to.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [privacy, namepass, domain-policy, domain-operations, domain-payment, domain-retention, domain-webhooks, domain-scope]
+
+    # Which shards this run is: a dispatch names them, so a measurement is still one shard at a
+    # time; the nightly passes no inputs and gets all eight, and so does a dispatch that leaves the
+    # input at its default. That decision is on the steps below and not here, because
+    # `jobs.<job_id>.if` is evaluated before the matrix expands: `matrix` is not available in it, and
+    # naming it there does not skip a shard, it makes the whole workflow invalid ("Unrecognized
+    # named-value: 'matrix'") and the gate stops running altogether.
+    #
+    # There is no list in the condition either. `!github.event.inputs.projects` is the nightly and an
+    # untouched dispatch, and anything else is a list to match against - so a shard added to the
+    # matrix is a shard every night runs, with no second copy of the list to add it to. A fallback
+    # list here is exactly the kind of copy that goes stale silently: the shard that is in the matrix
+    # and not in the copy is skipped every night and reports nothing, which reads as a quiet night.
+    #
+    # A pull request is the third case: it names no projects, and a shard runs only when the change
+    # matches a glob in that shard's own config. The answer comes from the `Decide` step below, which is
+    # why the run condition is two questions rather than one.
+
+    # The shard this job is, rather than the list: one job holding one project is what keeps the
+    # report attributable to it. Read from github.event.inputs rather than the inputs context: the
+    # nightly has no dispatch inputs, and this form falls back to the defaults there instead of
+    # depending on a context that only a manual run populates. Mutation reports outlive the run in an
+    # artifact, never in the checkout.
+    env:
+      MUTATION_PROJECTS: ${{ matrix.project }}
+      MUTATION_MEASURE: ${{ github.event.inputs.measure == 'true' && '1' || '0' }}
+      MUTATION_REPORTS: mutation-reports-out
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is diffed against the commit it would be merged into, and a one-commit
+          # clone does not carry that commit. The repository is small enough that every event can pay
+          # for the history rather than carrying a condition on a `with:` block.
+          fetch-depth: 0
 
-      - name: Mutation-test the policy, the operations and the redactor against the committed budget
-        run: ./scripts/mutation.sh
+      # Which shards a pull request can reach is a question about that shard's own config, so each job
+      # asks it rather than a list in the workflow answering it: a shard added to the matrix, or one
+      # whose globs gain a file, is selectable the moment its config says so - and so is a change to a
+      # test file its filter runs, which is the change that turns a killed mutant into a survivor. The
+      # script prints the path and the glob or the test class when the change matches, and says nothing
+      # matched when it does not - both are in the job's log, so a review can see why its shard ran or
+      # did not.
+      #
+      # The script has a third answer, and it is not "untouched": exit 2, when this shard has no config
+      # or the config names no `mutate` globs. A two-way branch read that as run=0 - a shard skipped
+      # under a step saying the change matches nothing, about a config the run never managed to read.
+      # It is the skip these comments exist to prevent, and Stryker would not have caught it either:
+      # with no globs it mutates the whole project, so the shard still reports a number, about a
+      # population nobody chose. So that status fails this step and the review names the shard whose
+      # config is broken.
+      - name: Decide whether this pull request touches ${{ matrix.project }}
+        id: touched
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          # The selector's own status, not the `if`'s: a pipeline tested directly answers for the last
+          # command, and `$?` read after the `if` is the `if`'s own 0.
+          status=0
+          git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" \
+            | bash ./scripts/mutation-touched.sh "${{ matrix.project }}" || status=$?
+
+          case "$status" in
+            0) echo "run=1" >> "$GITHUB_OUTPUT" ;;
+            1) echo "run=0" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::scripts/mutation-touched.sh exited $status for ${{ matrix.project }}, so this run cannot say whether the pull request reaches it. The selector's message above names what is wrong with mutation/stryker-${{ matrix.project }}.json, or that it is missing; a shard skipped here would be a gate nobody can read."
+              exit "$status"
+              ;;
+          esac
+
+      # Run through bash rather than by path. A checkout does not carry the file mode onto every
+      # machine, and on 2026-12-03 this step failed with "Permission denied" (exit 126) before a
+      # single mutant ran because the script was committed 100644 while every other script here is
+      # 100755. The mode is fixed, and this form means a mode that drifts again cannot stop the
+      # measurement from starting.
+      - name: Mutation-test ${{ matrix.project }} against its committed budget
+        if: ${{ (github.event_name != 'pull_request' || steps.touched.outputs.run == '1') && (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) }}
+        run: bash ./scripts/mutation.sh
+
+      # The pull request's version of the stub below: a shard the change cannot reach says in a step of
+      # its own that it was not run. Seven green jobs on a review that changed a paragraph would read as
+      # eight shards gated, and a skipped step is not in a run's check list at all.
+      - name: Not touched by this pull request - Mutation-test ${{ matrix.project }} against its committed budget
+        if: ${{ github.event_name == 'pull_request' && steps.touched.outputs.run != '1' }}
+        run: |
+          echo "Mutation-test ${{ matrix.project }} was not run: this pull request changes no file its mutate globs name, no test class its filter runs, and neither the gate nor this shard's own config."
+          echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
+
+      # A skipped step leaves no trace in a run's check list: the job is green, and the only evidence it
+      # did nothing is a log nobody opened. So a job this dispatch did not name says so in a step of its
+      # own - named after the step it stood in for, which is the green tick a reader would otherwise
+      # take for a shard that was gated - and the log line repeats it for whoever reads the job.
+      - name: Skipped Mutation-test ${{ matrix.project }} against its committed budget - this dispatch named ${{ github.event.inputs.projects }}
+        if: ${{ github.event.inputs.projects && !contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project)) }}
+        run: |
+          echo "Mutation-test ${{ matrix.project }} was skipped: this dispatch named '${{ github.event.inputs.projects }}'."
+          echo "Nothing was measured or gated for ${{ matrix.project }} in this run."
+
+      # The report is the run. Stryker writes it into a temporary copy of the tree that the script
+      # deletes on the way out, so the script copies the JSON to mutation-reports-out first and this
+      # step keeps it: two runs are compared mutant for mutant from these files, which is the only
+      # form in which a budget may be written. Uploaded when the gate ran too — the failing run is the
+      # one whose report gets read — and the name carries the shard beside the run id: the shard so two
+      # jobs of one run do not take each other's report, the run id so two dispatches stay apart.
+      - name: Keep the reports so two runs can be compared mutant for mutant
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-reports-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: mutation-reports-out
+          if-no-files-found: warn
+          retention-days: 30

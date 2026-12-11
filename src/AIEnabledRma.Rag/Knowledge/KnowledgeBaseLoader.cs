@@ -129,14 +129,29 @@ public sealed partial class KnowledgeBaseLoader
 
     private readonly ILogger<KnowledgeBaseLoader> _logger;
     private readonly KnowledgeBaseOptions _options;
+    private readonly Func<string, SanitisationResult> _sanitise;
     private readonly Lock _gate = new();
 
     public KnowledgeBaseLoader(
         ILogger<KnowledgeBaseLoader> logger,
         Microsoft.Extensions.Options.IOptions<KnowledgeBaseOptions>? options = null)
+        : this(logger, options, ArticleSanitizer.Sanitise)
+    {
+    }
+
+    /// <summary>
+    /// The same loader over a supplied sanitiser, so the refusal path can be proven with a pass that
+    /// runs out of time on purpose. Production always builds the loader through the constructor
+    /// above; nothing else about the load changes.
+    /// </summary>
+    internal KnowledgeBaseLoader(
+        ILogger<KnowledgeBaseLoader> logger,
+        Microsoft.Extensions.Options.IOptions<KnowledgeBaseOptions>? options,
+        Func<string, SanitisationResult> sanitiser)
     {
         _logger = logger;
         _options = options?.Value ?? new KnowledgeBaseOptions();
+        _sanitise = sanitiser;
     }
 
     /// <summary>
@@ -492,7 +507,11 @@ public sealed partial class KnowledgeBaseLoader
         // much as the body is, and an instruction placed there would otherwise skip sanitisation
         // entirely. It is cleaned the same way; a title that is nothing but an instruction has no
         // title left, and an article that cannot be named cannot be cited, so it is refused.
-        var sanitisedTitle = ArticleSanitizer.Sanitise(title);
+        if (!TrySanitise(file, id, "title", title, out var sanitisedTitle, out error))
+        {
+            return false;
+        }
+
         if (sanitisedTitle.Body.Length == 0)
         {
             error = $"Article {file} ({id}) has no title left once sanitised. A title is how a "
@@ -506,10 +525,20 @@ public sealed partial class KnowledgeBaseLoader
         // keyword that had to be neutralised is dropped instead.
         var sanitisedKeywords = new List<string>();
         var keywordInstructionCount = 0;
+        var keywordPosition = 0;
 
         foreach (var keyword in keywords)
         {
-            var cleaned = ArticleSanitizer.Sanitise(keyword);
+            keywordPosition++;
+
+            // Named by position rather than by text: the keyword is exactly what the sanitiser
+            // could not finish reading, so quoting it into a log would give it a second life.
+            if (!TrySanitise(
+                    file, id, $"keyword {keywordPosition}", keyword, out var cleaned, out error))
+            {
+                return false;
+            }
+
             keywordInstructionCount += cleaned.InstructionLikeCount;
 
             if (cleaned.InstructionLikeCount == 0 && cleaned.Body.Length > 0)
@@ -518,7 +547,11 @@ public sealed partial class KnowledgeBaseLoader
             }
         }
 
-        var sanitised = ArticleSanitizer.Sanitise(body);
+        if (!TrySanitise(file, id, "body", body, out var sanitised, out error))
+        {
+            return false;
+        }
+
         var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var token in Tokenize(sanitisedTitle.Body))
@@ -572,6 +605,44 @@ public sealed partial class KnowledgeBaseLoader
 
         error = string.Empty;
         return true;
+    }
+
+    /// <summary>
+    /// Sanitises one field of an article, refusing the article when a pass runs out of time instead
+    /// of letting the timeout end the load.
+    /// </summary>
+    /// <remarks>
+    /// The loader runs during host startup and it is the boundary that decides what the corpus is
+    /// allowed to contain. A pattern timeout used to leave <see cref="ArticleSanitizer.Sanitise"/> as
+    /// an exception, and this method's callers catch only IO and decoding failures, so a busy
+    /// machine turned one article into a host that would not start. A timeout is the sanitiser
+    /// saying it could not read the text; the answer is this article's refusal, recorded in the
+    /// load result like every other refusal a caller can see.
+    /// </remarks>
+    private bool TrySanitise(
+        string file,
+        string id,
+        string field,
+        string text,
+        out SanitisationResult sanitised,
+        out string error)
+    {
+        sanitised = _sanitise(text);
+
+        if (!sanitised.TimedOut)
+        {
+            error = string.Empty;
+            return true;
+        }
+
+        error =
+            $"Article {file} ({id}): sanitising its {field} did not finish inside the match budget "
+            + $"of the '{sanitised.TimedOutPass}' pass. The article is refused rather than loaded: "
+            + "text the sanitiser could not read is text no pattern has cleared, and it must not "
+            + "reach a prompt.";
+
+        _logger.LogError("{Error}", error);
+        return false;
     }
 
     private static DateTimeOffset? ParseReviewedAt(string? value) =>

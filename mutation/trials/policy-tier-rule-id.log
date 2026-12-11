@@ -1,0 +1,11 @@
+file src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs
+project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+control RmaPolicyEvaluatorTests
+list mutation/trials/policy-tier-rule-id.txt
+
+line 170 | fired.Add($"warranty.tier:{tier.Name}"); |  | A_covered_tier_records_the_plan_the_decision_was_judged_against | KILLED | 20s
+line 170 | $"warranty.tier:{tier.Name}" | "" | A_covered_tier_records_the_plan_the_decision_was_judged_against | KILLED | 19s
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    44, Skipped:     0, Total:    44, Duration: 448 ms - AIEnabledRma.Tests.dll (net10.0)
+== mutation/trials/policy-tier-rule-id.txt: 2 row(s), 2 killed, 0 survived, 0 without a verdict in 94s

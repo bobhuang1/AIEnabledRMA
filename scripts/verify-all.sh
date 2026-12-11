@@ -104,7 +104,11 @@ suite() {
                 --no-build \
                 --configuration Debug
 
-            dotnet test AIEnabledRma.slnx --no-build --logger "console;verbosity=normal" | tee test.log
+            # The scale rehearsal is excluded: it builds 1,200 synthetic articles and 240
+            # questions, which is a measurement rather than a gate, and it is the slowest thing in
+            # the suite by an order of magnitude. Run it by name, on the commit that changes the
+            # retriever: dotnet test tests/AIEnabledRma.Tests --filter "FullyQualifiedName~HybridScaleTests"
+            dotnet test AIEnabledRma.slnx --no-build --filter "FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" | tee test.log
 
             if grep -Eq "Skipped:[[:space:]]+[1-9]" test.log; then
                 echo "tests were skipped: the live suites must run against the service database" >&2
@@ -141,6 +145,11 @@ images() {
     # finding this out, so the local gate checks the same two things the job does.
     step "pack: resolve docker-compose.prod.yml and check every wait it declares can finish"
     ./scripts/verify-compose.sh
+
+    # The alert rules are the only reader of the counters. A rule that never fires reads exactly
+    # like a deployment with nothing to report, so the unit test is part of the gate.
+    step "alerts: the scrape configuration resolves and every rule fires on the series it names"
+    ./scripts/verify-alerts.sh
 }
 
 restore() {

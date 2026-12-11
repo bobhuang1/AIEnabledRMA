@@ -1,3 +1,5 @@
+using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Privacy;
 using AIEnabledRma.Rag.Knowledge;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -61,6 +63,99 @@ public sealed class ShippedKnowledgeBaseTests
             result.Articles,
             a => a.Body.Contains(ArticleSanitizer.NeutralisedLine, StringComparison.Ordinal)
                  || a.Title.Contains(ArticleSanitizer.NeutralisedLine, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The redactor's name pass reads prose as though a person had typed it, while the corpus is
+    /// written in the vocabulary of a product manual: capitalised product words, and sentences that
+    /// open "This is…". It is measured over the shipped articles here, because a redaction in this
+    /// corpus is invisible everywhere else — the article still loads, its hash still matches, and
+    /// the sentence the author wrote is replaced by a placeholder in every prompt built from it.
+    /// The title is measured beside the body: the prompt carries it on its own <c>TITLE:</c> line, so a
+    /// name there reaches the model exactly as a name in the snippet does.
+    /// </summary>
+    /// <remarks>
+    /// The two controls are what make the rest worth reading. A redactor that matched nothing would
+    /// leave every article unchanged, so one sentence that must change is asserted to change; and a
+    /// loop that never passed a title through the redactor would be equally green, so one real
+    /// article's title is mutated with an honourific and has to be reported against <c>TITLE:</c>.
+    /// When an added article legitimately names a person, the failure names the article and the part,
+    /// so the answer is to review what the placeholder costs there rather than widen the assertion.
+    /// </remarks>
+    [Fact]
+    public void The_redactor_leaves_the_shipped_articles_as_they_are_written()
+    {
+        var root = KnowledgeBaseDirectory();
+
+        var loader = new KnowledgeBaseLoader(
+            NullLogger<KnowledgeBaseLoader>.Instance,
+            Options.Create(new KnowledgeBaseOptions { RequireReview = true }));
+
+        var result = loader.Load(root);
+        Assert.NotEmpty(result.Articles);
+
+        var redactor = new PiiRedactor();
+        var changed = new List<string>();
+
+        // The mutation this fact is measured against: one real article, with an honourific in its
+        // title, travelling through the same loop as the corpus. A loop that stopped redacting
+        // titles would leave the list below empty, and the assertion would pass for the wrong reason.
+        var probe = result.Articles[0] with { Title = "Mr Harrison on " + result.Articles[0].Title };
+
+        foreach (var article in result.Articles.Append(probe))
+        {
+            // One session per article, because the pipeline begins one per request and a shared
+            // session would make the placeholders' numbers depend on the order the corpus is read.
+            var session = redactor.BeginSession();
+
+            // Both halves of what the prompt carries: the title is its own TITLE: line and the body
+            // is the snippet, and a name in either one reaches the model.
+            RecordChange(changed, article, "TITLE", article.Title, session.Redact(article.Title));
+            RecordChange(changed, article, "body", article.Body, session.Redact(article.Body));
+        }
+
+        Assert.True(
+            changed.Count == 1,
+            "the corpus has to come back as it was written, and the mutated title has to be the one "
+            + "change, reported against TITLE:"
+            + Environment.NewLine
+            + string.Join(Environment.NewLine, changed));
+
+        Assert.Contains($"{probe.Id} (", changed[0], StringComparison.Ordinal);
+        Assert.Contains("TITLE: NAME=1", changed[0], StringComparison.Ordinal);
+
+        // The control: the same redactor, on a sentence shaped like the ones the pass exists for.
+        var control = redactor
+            .BeginSession()
+            .Redact("This is Marcus Webb, my email is marcus@example.com.");
+
+        Assert.DoesNotContain("Marcus", control.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("marcus@example.com", control.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Records one line naming the article, which part of it changed, and the counts by kind — never
+    /// the replaced values, which is the same rule the redactor's own logging follows.
+    /// </summary>
+    private static void RecordChange(
+        ICollection<string> changed,
+        KnowledgeArticle article,
+        string part,
+        string original,
+        PiiRedactionResult redacted)
+    {
+        if (string.Equals(redacted.Text, original, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        changed.Add(
+            $"{article.Id} ({article.SourcePath}) {part}: "
+            + string.Join(
+                ", ",
+                redacted.Counts
+                    .OrderBy(count => count.Key, StringComparer.Ordinal)
+                    .Select(count => $"{count.Key}={count.Value}")));
     }
 
     /// <summary>

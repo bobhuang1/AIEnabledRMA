@@ -233,12 +233,6 @@ public sealed class RmaPolicyEvaluator(IOptions<RmaPolicyOptions> options)
             .FirstOrDefault();
     }
 
-    /// <summary>True when the device has a warranty that is still running at <paramref name="today"/>.</summary>
-    public static bool IsInWarranty(Device device, DateOnly today, int gracePeriodDays = 0) =>
-        device.Warranties.Any(w => w.IsActive
-                                   && w.StartDate <= today.AddDays(1)
-                                   && w.EndDate.AddDays(gracePeriodDays) >= today);
-
     private RmaEligibilityDecision? EvaluateExcludedCause(string? problemDescription, List<string> fired)
     {
         if (string.IsNullOrWhiteSpace(problemDescription))

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Rag;
@@ -75,22 +76,70 @@ public sealed class WebWizardTests : IAsyncLifetime
     /// </summary>
     private static readonly DateOnly SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow);
 
-    private readonly LiveDatabase _database = new("rma_web_test");
+    // One database per test, copied from a template this process migrates and seeds once: the copy is
+    // about 100 ms where `MigrateAsync` was 638 ms, and the isolation the per-test database exists for
+    // is unchanged, because every test still starts from its own copy of the same rows.
+    private readonly LiveDatabase _database = new("rma_web_test", MigrateAndSeedTemplate);
     private WebApplicationFactory<global::WebAppAnchor>? _factory;
 
     public async ValueTask InitializeAsync()
     {
         await _database.InitializeAsync();
 
-        // Migrate and seed before the host starts, exactly as the deployment runbook does, so
-        // the test exercises the same starting state an operator would produce.
+        _factory = new WizardFactory(_database.ConnectionString, SeedAnchor);
+    }
+
+    /// <summary>
+    /// Migrates and seeds the template the tests' databases are copied from — the state a deployment
+    /// runbook produces, so every test starts where an operator would leave the system.
+    /// </summary>
+    private static async Task MigrateAndSeedTemplate(RmaDbContext db)
+    {
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, SeedAnchor);
+    }
+
+    /// <summary>
+    /// The suite pays for one migration instead of 36 by copying a migrated template, so the isolation
+    /// that copying has to preserve is checked rather than assumed: a row one test wrote must not be a
+    /// row the next test can read.
+    /// </summary>
+    /// <remarks>
+    /// This is the only test in the class that would notice a shared database, because it is the only
+    /// one that looks at a row it did not create. It writes a probe into <c>webhook_events</c>, which no
+    /// wizard test touches, so on a shared database the failure is this test and not a side effect of
+    /// another: measured on 2026-12-05 by pointing every test at one database, it fails with "a database
+    /// copied from the template already held this suite's probe row", and on its own copy it passes.
+    /// </remarks>
+    [Fact]
+    public async Task A_row_another_test_wrote_is_not_visible_here()
+    {
+        const string probe = "evt_isolation_probe";
+
         await using (var db = CreateContext())
         {
-            await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
-            await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, SeedAnchor);
+            Assert.False(
+                await db.WebhookEvents.AnyAsync(
+                    e => e.EventId == probe, TestContext.Current.CancellationToken),
+                "a database copied from the template already held this suite's probe row");
+
+            db.WebhookEvents.Add(new ProcessedWebhookEvent
+            {
+                EventId = probe,
+                Type = "probe.isolation",
+                ReceivedAtUtc = DateTimeOffset.UnixEpoch,
+            });
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
-        _factory = new WizardFactory(_database.ConnectionString, SeedAnchor);
+        // Read back through a second connection, so a test that wrote nothing cannot pass by the
+        // first assert alone: the row has to be there, and in this test's database only.
+        await using (var readBack = CreateContext())
+        {
+            Assert.True(await readBack.WebhookEvents.AnyAsync(
+                e => e.EventId == probe, TestContext.Current.CancellationToken));
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -970,6 +1019,68 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.Equal(linesBefore, await db.RmaLines.CountAsync(ct));
     }
 
+    /// <summary>
+    /// The region code drives a policy decision — a region the policy hands to a person — and the
+    /// chooser is a step in the middle of one submission, not a new one. Dropped on the way through
+    /// it, a return that must be reviewed was created as though the customer had never named a
+    /// region, which is a policy answer computed from less than they said.
+    /// </summary>
+    [Fact]
+    public async Task The_region_a_visitor_typed_survives_the_chooser()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        await using var factory = _factory!.WithWebHostBuilder(builder =>
+            builder.UseSetting("RmaPolicy:HumanReviewOnlyRegions:0", "ZZ"));
+
+        var client = factory.CreateClient(
+            new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
+
+        await using var db = CreateContext();
+        var requestsBefore = await db.RmaRequests.CountAsync(ct);
+        var itemsBefore = await db.ReviewItems.CountAsync(ct);
+
+        var start = await client.GetAsync("/RmaWizard/Start", ct);
+        var chooser = await PostStepAsync(
+            client,
+            "/RmaWizard/Start",
+            TokenOf(await start.Content.ReadAsStringAsync(ct)),
+            [
+                ("Customer", "Smyth"),
+                ("Identifiers", EligibleSerial),
+                ("CurrencyCode", CurrencyCode),
+                ("RegionCode", "ZZ"),
+            ],
+            ct);
+
+        Assert.StartsWith("/RmaWizard/ChooseCustomer", chooser.Path, StringComparison.Ordinal);
+
+        var chooserHtml = await chooser.Page.Content.ReadAsStringAsync(ct);
+        var carried = Regex.Match(chooserHtml, "name=\"region\"[^>]*value=\"(?<region>[^\"]*)\"");
+        Assert.True(carried.Success, "the chooser did not carry the region on");
+        Assert.Equal("ZZ", carried.Groups["region"].Value);
+
+        await PostStepAsync(
+            client,
+            "/RmaWizard/ChooseCustomer",
+            TokenOf(chooserHtml),
+            [
+                ("customerId", string.Empty),
+                ("identifiers", EligibleSerial),
+                ("offer", OfferOf(chooserHtml)),
+                ("region", carried.Groups["region"].Value),
+            ],
+            ct);
+
+        // The policy's answer, not the page: a return from that region is queued for a person
+        // instead of being created, so the run leaves one review item and no new return.
+        Assert.Equal(requestsBefore, await db.RmaRequests.CountAsync(ct));
+        Assert.Equal(itemsBefore + 1, await db.ReviewItems.CountAsync(ct));
+
+        var item = await db.ReviewItems.OrderBy(i => i.CreatedAtUtc).LastAsync(ct);
+        Assert.Equal(AIEnabledRma.Domain.Operations.ReviewSources.StartRefused, item.Source);
+    }
+
     [Fact]
     public async Task An_ineligible_serial_is_reported_and_creates_no_request()
     {
@@ -1264,10 +1375,22 @@ public sealed class WebWizardTests : IAsyncLifetime
 
         using var stranger = unreachable.CreateClient();
 
+        var probing = System.Diagnostics.Stopwatch.StartNew();
         var notReady = await stranger.GetAsync("/health/ready", ct);
+        probing.Stop();
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
         Assert.Equal("{\"status\":\"unavailable\"}", await notReady.Content.ReadAsStringAsync(ct));
+
+        // The proxy probes this path every 15 s (deploy/Caddyfile), so an answer that arrives after
+        // the next probe has started is not an answer: the probe pool fills with requests that are
+        // still waiting. Measured before the endpoint had a budget of its own: 57.5 s, because the
+        // context's retry strategy turns one failed connect into about a minute of attempts. The
+        // bound is the probe interval rather than the endpoint's own budget, so this stays a
+        // statement about the deployment and does not have to move when that budget does.
+        Assert.True(
+            probing.Elapsed < TimeSpan.FromSeconds(15),
+            $"readiness took {probing.Elapsed.TotalSeconds:F1} s, longer than the proxy's probe interval");
 
         // Liveness is a different question: the host is running, so /health stays 200.
         var alive = await stranger.GetAsync("/health", ct);
@@ -1779,7 +1902,14 @@ public sealed class WebWizardTests : IAsyncLifetime
         await using (var db = CreateContext())
         {
             var request = await db.RmaRequests.SingleAsync(r => r.Id == rmaId, ct);
-            request.CreatedAtUtc = DateTimeOffset.UtcNow.AddDays(-31);
+
+            // Backdated from the fixture's anchor, not from the wall clock. The host compares this
+            // against a clock frozen at the anchor's midnight, so a wall-clock instant leaves the
+            // margin at 31 days minus however far today has already run: past 00:00 UTC the draft
+            // is only 30 days old to the host, still inside the window, and the link works — which
+            // is what made this test fail in the tail of every mutation run that outlived midnight
+            // (an MTP test host lives for the whole run, so one anchor serves hundreds of sessions).
+            request.CreatedAtUtc = AnchorInstant.AddDays(-31);
             await db.SaveChangesAsync(ct);
         }
 

@@ -109,6 +109,46 @@ public sealed class ScopeGuardVocabularyTests
             () => new ScopeGuard(new ScopeGuardOptions(), [["will", "not", "these"]]));
     }
 
+    /// <summary>
+    /// Every word the guard drops is named here and asserted to carry no topic signal. The list is
+    /// written out rather than reflected from the type: a test that read the code's own set would
+    /// agree with whatever the code did, including a word that stopped being filtered.
+    /// </summary>
+    /// <remarks>
+    /// The mutation budget is what keeps this list in step with the source: a word added to the
+    /// filter and not to this test leaves its own literal-mutation mutant alive, and the shard's
+    /// survivor count rises.
+    /// </remarks>
+    [Fact]
+    public void A_function_word_carries_no_topic_signal()
+    {
+        string[] words =
+        [
+            "all", "also", "and", "any", "are", "but", "can", "could", "did", "does", "each", "for",
+            "from", "had", "has", "have", "here", "how", "into", "just", "may", "might", "more",
+            "most", "much", "must", "not", "only", "other", "our", "please", "should", "some",
+            "such", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+            "those", "very", "was", "were", "what", "when", "where", "which", "who", "why", "will",
+            "with", "would", "you", "your",
+        ];
+
+        foreach (var word in words)
+        {
+            Assert.True(
+                ScopeGuardVocabulary.Tokens(word).Count == 0,
+                $"'{word}' is a function word, but the vocabulary keeps it as a topic token");
+        }
+    }
+
+    [Fact]
+    public void A_null_article_list_is_refused_by_the_derivation()
+    {
+        var error = Assert.Throws<ArgumentNullException>(() => ScopeGuardVocabulary.Derive(null!));
+
+        // The guard's own refusal, not the NullReferenceException the first LINQ call raises.
+        Assert.Equal("articles", error.ParamName);
+    }
+
     private static TriageRequest Request(string statement) => new()
     {
         Devices =

@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
@@ -34,7 +36,8 @@ public sealed partial class TriagePipeline(
     IOptions<TriagePipelineOptions> pipelineOptions,
     IClock clock,
     ILogger<TriagePipeline> logger,
-    ITriageRefusalLog? refusalLog = null) : ITriageService
+    ITriageRefusalLog? refusalLog = null,
+    INameRecognizer? nameRecognizer = null) : ITriageService
 {
     /// <summary>
     /// The width the refusal column keeps. Long enough for the sentence a customer wrote, bounded so
@@ -62,12 +65,26 @@ public sealed partial class TriagePipeline(
         TriageRequest request,
         CancellationToken cancellationToken)
     {
+        var result = await TriageCoreAsync(request, cancellationToken);
+
+        // Counted where every path leaves, rather than at each return: a verdict class added later
+        // cannot then be missing from the counter an operator reads. The threshold is the one the
+        // workflow queues on, so the number and the queue answer the same question.
+        RmaMetrics.RecordTriage(result, _policy.HumanReviewConfidenceThreshold);
+
+        return result;
+    }
+
+    private async Task<TriageResult> TriageCoreAsync(
+        TriageRequest request,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(request);
 
         // 0. Redact before anything else reads the text. The retrieval query is built from the
         //    customer's own words, and it leaves this process for the RAG service, so the same
         //    rule applies to it as to the model call.
-        request = RedactRequest(request);
+        request = await RedactRequestAsync(request, cancellationToken);
 
         // 1. Retrieve, scoped to the devices in this session.
         var retrieval = await RetrieveAsync(request, cancellationToken);
@@ -102,6 +119,11 @@ public sealed partial class TriagePipeline(
 
         // 3. Call the model with a system prompt that states the contract.
         ChatCompletion completion;
+
+        // What the call costs and how long it took, measured around the one place a provider is
+        // called. A cancelled request is not a provider failure and is not counted; a call that
+        // threw is, because the wait is the number that says a provider is refusing slowly.
+        var started = Stopwatch.GetTimestamp();
         try
         {
             completion = await chatModel.CompleteAsync(
@@ -114,9 +136,12 @@ public sealed partial class TriagePipeline(
         }
         catch (Exception ex)
         {
+            RmaMetrics.RecordChat(chatModel.ProviderName, Stopwatch.GetElapsedTime(started), completion: null);
             logger.LogWarning(ex, "Triage model call failed; using fail-closed fallback.");
             return Fallback("model-call-failed");
         }
+
+        RmaMetrics.RecordChat(chatModel.ProviderName, Stopwatch.GetElapsedTime(started), completion);
 
         // 4. Parse untrusted output against the closed schema.
         var verdict = ParseVerdict(completion.Text);
@@ -212,7 +237,9 @@ public sealed partial class TriagePipeline(
     /// Replaces every customer identifier in the statement and the conversation, with placeholders
     /// that stay stable for the length of this conversation.
     /// </summary>
-    private TriageRequest RedactRequest(TriageRequest request)
+    private async Task<TriageRequest> RedactRequestAsync(
+        TriageRequest request,
+        CancellationToken cancellationToken)
     {
         var session = BeginSessionFor(request);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -234,6 +261,34 @@ public sealed partial class TriagePipeline(
             })
             .ToList();
 
+        // The model half of the name pass, and it runs here for the same reason the deterministic
+        // half does: before retrieval and before the triage call. It is handed the text this session
+        // has already redacted, so the one thing it can never see is what the pass exists to hide.
+        if (nameRecognizer is not null)
+        {
+            var names = await RecogniseNamesAsync(
+                [.. statement is null ? [] : new[] { statement }, .. turns.Select(t => t.Content)],
+                request.CorrelationId,
+                cancellationToken);
+
+            if (names.Count > 0)
+            {
+                if (statement is not null)
+                {
+                    var masked = session.RedactNames(statement, names);
+                    statement = masked.Text;
+                    Merge(counts, masked.Counts);
+                }
+
+                for (var i = 0; i < turns.Count; i++)
+                {
+                    var masked = session.RedactNames(turns[i].Content, names);
+                    Merge(counts, masked.Counts);
+                    turns[i] = turns[i] with { Content = masked.Text };
+                }
+            }
+        }
+
         if (counts.Count > 0)
         {
             // Counts by kind, never the values: a log line naming the email is the leak this
@@ -250,6 +305,42 @@ public sealed partial class TriagePipeline(
         }
 
         return request with { CustomerStatement = statement, Conversation = turns };
+    }
+
+    /// <summary>
+    /// Runs the recogniser. A pass that cannot answer is the measured status quo rather than an
+    /// outage: the deterministic recognisers already redacted the text, and refusing a triage
+    /// because the optional half of the redactor is down would trade a known gap in recall for a
+    /// fault that is not the customer's. The failure is logged, the count of names is not, because
+    /// a log line naming them is the leak.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RecogniseNamesAsync(
+        IReadOnlyList<string> texts,
+        string? correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (texts.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await nameRecognizer!.FindNamesAsync(texts, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "The name pass could not run; this request is redacted by the deterministic "
+                + "recognisers alone. Correlation {CorrelationId}.",
+                correlationId);
+            return [];
+        }
     }
 
     private IPiiRedactionSession BeginSessionFor(TriageRequest request) =>
@@ -478,6 +569,20 @@ public sealed partial class TriagePipeline(
             verdict = JsonSerializer.Deserialize<TriageVerdict>(text, SerializerOptions);
         }
         catch (JsonException)
+        {
+            return null;
+        }
+
+        // A member the contract declares required can still arrive as JSON `null`, and
+        // System.Text.Json assigns that null over the record's default: the object then passes the
+        // shape check here and throws a NullReferenceException further down, in the citation pass,
+        // where the caller turns it into a 500. A null member is malformed output, not an empty
+        // list, so it fails closed here with the rest of the output that does not match.
+        if (verdict is null
+            || verdict.Summary is null
+            || verdict.Steps is null
+            || verdict.Steps.Any(step => step is null)
+            || verdict.ArticleIds is null)
         {
             return null;
         }

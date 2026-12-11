@@ -1,0 +1,115 @@
+name: hybrid-scale-scheduled
+
+# The vector store at the corpus cap, measured when nobody pushed.
+#
+# `HybridScaleTests` builds 1,200 synthetic articles and 240 questions over a live pgvector and asks
+# the question the 19-article corpus cannot: does hybrid retrieval still rank at a size a deployment
+# reaches after a year of CRM imports? It is excluded from ci.yml and from `scripts/verify-all.sh`
+# because it is minutes of work and every push would pay for it - which left it as a test nobody ran
+# except by hand, so the answer was a memory rather than a gate.
+#
+# The store it measures is the one the P6 import writes into. A chunker, an index or a score that
+# stops scaling is invisible at nineteen articles and shows up here as a recall number, which is why
+# the night runs it rather than a person remembering to.
+
+on:
+  schedule:
+    # 03:47 UTC. Off the hour like the other nightly jobs: GitHub's scheduler is busiest at :00, and a
+    # run that starts late is the same run.
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Not cancelled by its own successor: a run stopped halfway leaves containers behind and answers
+  # nothing. Queue, do not cancel.
+  group: hybrid-scale-scheduled
+  cancel-in-progress: false
+
+jobs:
+  hybrid-scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        # The same image ci.yml uses: PostgreSQL 16 with pgvector, which is what the store needs.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: rmascale
+          POSTGRES_USER: rmauser
+          POSTGRES_PASSWORD: rmapassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rmauser -d rmascale"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      # The fixture creates and drops databases, so it connects as the cluster's admin user to the
+      # maintenance database rather than to rmascale.
+      RMA_TEST_CONNECTION: "Host=localhost;Port=5432;Database=postgres;Username=rmauser;Password=rmapassword"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore
+        run: dotnet restore AIEnabledRma.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build AIEnabledRma.slnx --no-restore -warnaserror
+
+      # The same annotation replay ci.yml uses, for the same reason: a failing test is named inside
+      # the step log, and the step log needs a token. The assertion messages carry the measured
+      # recall, the floor it was compared against and the miss list, so the replayed lines say what
+      # moved.
+      - name: Measure hybrid retrieval at 1,200 articles
+        run: |
+          set +e
+          dotnet test AIEnabledRma.slnx --no-build \
+            --filter "FullyQualifiedName~HybridScaleTests" \
+            --logger "console;verbosity=normal" 2>&1 | tee hybrid-scale.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error::HybridScaleTests failed with exit code $status; the failing assertions follow."
+            grep -E '^  Failed |recall@3|MRR|floor ' hybrid-scale.log | sed 's/^ *//' | head -40 |
+              sed 's/^\(.\{0,400\}\).*/::error::\1/'
+          fi
+          exit "$status"
+
+      - name: Fail when the scale test was skipped
+        run: |
+          set -euo pipefail
+          if ! grep -Eq "Total tests:[[:space:]]+[1-9]" hybrid-scale.log; then
+            echo "::error::No scale test ran. A skipped filter is not a measurement."
+            exit 1
+          fi
+
+      - name: Record the outcome on the run page
+        if: always()
+        run: |
+          {
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "## Hybrid retrieval holds at 1,200 articles"
+              echo
+              echo "The vector store built 1,200 synthetic articles and answered 240 questions at"
+              echo "recall@3 and MRR above the floors the test states."
+            else
+              echo "## Hybrid retrieval changed at 1,200 articles"
+              echo
+              echo "Either the store stopped ranking at the corpus cap, or the floor was raised above"
+              echo "what it measures. The failing step above names the number and the misses."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

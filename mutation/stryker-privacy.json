@@ -5,6 +5,7 @@
       "**/PiiRedactor.cs"
     ],
     "test-case-filter": "FullyQualifiedName~PiiRedactor|FullyQualifiedName~Redact",
+    "test-runner": "mtp",
     "reporters": [
       "json",
       "cleartext"
@@ -12,7 +13,7 @@
     "report-file-name": "privacy",
     "mutation-level": "Standard",
     "coverage-analysis": "off",
-    "concurrency": 2,
+    "concurrency": 1,
     "thresholds": {
       "high": 100,
       "low": 100,

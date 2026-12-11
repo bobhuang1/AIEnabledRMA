@@ -1,8 +1,10 @@
 using System.Threading.RateLimiting;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Data;
-using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Observability;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Triage;
@@ -39,6 +41,18 @@ builder.Services.AddScoped<ITriageRefusalLog, EfTriageRefusalLog>();
 // The redactor holds no state across requests: each triage call starts its own session, so the
 // placeholders it hands the model cannot link two conversations by number.
 builder.Services.AddSingleton<IPiiRedactor, PiiRedactor>();
+
+// The model half of the name pass (P3): a chat model that proposes the names the deterministic
+// cues cannot see. Off unless switched on, because it spends one more completion per triage and
+// needs a chat model that is actually installed. It reads text the redactor has already been
+// through, and its candidates are masked by the same session that masks a titled or supplied name.
+if (string.Equals(
+    builder.Configuration["Privacy:NamePass:Enabled"],
+    "true",
+    StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddScoped<INameRecognizer, ModelNameRecognizer>();
+}
 
 // Warranty windows and return windows are date-sensitive, so every date in the flow is read
 // through IClock. Singleton, because it holds no state and must not vary between requests.
@@ -156,6 +170,15 @@ if (builder.Environment.IsProduction())
 
 var app = builder.Build();
 
+// The listener behind /metrics. Created with the host rather than on the first scrape: a listener
+// that started later would report every measurement before it as zero, for the life of the process.
+var metrics = new MetricsSnapshot();
+
+// Which commit this process is, before any guard below can refuse to start: the same line, from the
+// same build argument, as the image label and the RAG host's first line. A container is what an
+// operator can ask, and `docker inspect` should not be the only way to get an answer.
+app.Logger.LogInformation("AIEnabledRma.Web revision {Revision}", BuildRevision.Value);
+
 // Response headers for every request, including the static files and the error page. The
 // wizard renders no inline script or style, so a strict policy costs nothing: a page that
 // cannot load anything but its own CSS and JS cannot be made to exfiltrate the request id
@@ -254,6 +277,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
                 time.GetUtcNow(),
                 stripe.Value.WebhookToleranceSeconds))
         {
+            RmaMetrics.RecordPaymentFailure("webhook");
             return Results.BadRequest();
         }
 
@@ -270,6 +294,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
 
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
             {
+                RmaMetrics.RecordPaymentFailure("webhook");
                 return Results.BadRequest();
             }
 
@@ -379,10 +404,36 @@ RagAdminGate.EnsureStartupAllowed(operatorKey, app.Environment.IsDevelopment());
 //
 // The container probe asks /health instead, and the two questions are deliberately different: a host
 // that lost its database is still running, so liveness stays 200 while readiness turns 503.
+// How long readiness may spend reaching the database. The proxy above probes this path every 15 s and
+// the context is registered with EnableRetryOnFailure, which turns one failed connect into about a
+// minute of retries: measured 57.5 s against a port with nothing listening on it. An answer that
+// arrives after the next probe has started is not an answer - the probe that replaced it waits just as
+// long - so the check runs against a budget of its own and says "unavailable" when it runs out, which
+// is the answer it was going to give anyway.
+const int ReadinessBudgetSeconds = 5;
+
 app.MapGet("/health/ready", async (RmaDbContext db, CancellationToken cancellationToken) =>
-    await db.Database.CanConnectAsync(cancellationToken)
+{
+    using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    budget.CancelAfter(TimeSpan.FromSeconds(ReadinessBudgetSeconds));
+
+    bool ready;
+
+    try
+    {
+        ready = await db.Database.CanConnectAsync(budget.Token);
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+    {
+        // The budget expired rather than the caller leaving. A client that hung up is the caller's
+        // cancellation and is left to unwind as one.
+        ready = false;
+    }
+
+    return ready
         ? Results.Ok(new { status = "ready" })
-        : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 
 app.MapGet("/health", (
     HttpContext context,
@@ -392,6 +443,15 @@ app.MapGet("/health", (
     IClock clock,
     CancellationToken cancellationToken) =>
     HealthDetailsAsync(context, operatorKey, holder, chatModel, operations, clock, cancellationToken));
+
+// What triage decided, how retrieval answered and which payments did not complete, without an
+// operator reading the log. The same key, gate and refusal as /health's detail: these numbers
+// describe the deployment, and a caller who is nobody gets the 404 the other operator endpoints
+// give rather than a body that confirms the path exists.
+app.MapGet("/metrics", (HttpContext context) =>
+    RagAdminGate.IsAllowed(context, operatorKey)
+        ? Results.Text(metrics.Render(), "text/plain; version=0.0.4; charset=utf-8")
+        : Results.NotFound());
 
 // The nightly reconciliation is a one-shot process on a timer, so a timer that stopped leaves an
 // empty review queue behind and nothing else: the same screen a healthy sweep leaves. Its own run

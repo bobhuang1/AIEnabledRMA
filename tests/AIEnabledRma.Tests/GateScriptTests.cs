@@ -67,7 +67,10 @@ public sealed class GateScriptTests
         Assert.Contains("./scripts/restore-drill.sh", script, StringComparison.Ordinal);
         Assert.Contains("set -- suite auth images restore", script, StringComparison.Ordinal);
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
-        Assert.Contains("run: ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // CI has no age on the image, so it runs the drill through the script the docs give a machine
+        // without it. The drill itself is still the command both gates run.
+        Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
 
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
@@ -167,7 +170,7 @@ public sealed class GateScriptTests
             Path.Combine(RepositoryRoot(), "src", "AIEnabledRma.Rag", "Dockerfile"));
 
         Assert.Contains(
-            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1",
+            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:2721816bf06e13da5a162a9e3ee759ae475697f75730e25cca647976034896e0",
             dockerfile,
             StringComparison.Ordinal);
 
@@ -179,6 +182,12 @@ public sealed class GateScriptTests
 
         // The absence of a shell is checked against the built image rather than assumed from the digest.
         Assert.Contains("check_no_shell \"RAG\"", Script("verify-images.sh"), StringComparison.Ordinal);
+
+        // The libc6 patch stage retires itself: once the chiseled base carries the version the patch
+        // installs, the build stops and says to remove the stage. A guard a later edit can delete is
+        // a patch that stays in place, copying a package over a base that already has it.
+        Assert.Contains("ARG LIBC6_FIXED=", dockerfile, StringComparison.Ordinal);
+        Assert.Contains("Remove the libc6 stage from this Dockerfile", dockerfile, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -321,14 +330,14 @@ public sealed class GateScriptTests
 
         Assert.Contains("docker-compose.prod.yml", script, StringComparison.Ordinal);
         Assert.Contains("--env-file deploy/prod.env.example", script, StringComparison.Ordinal);
-        Assert.Contains("up -d --build web mcp rag", script, StringComparison.Ordinal);
+        Assert.Contains("up -d --build $PROD_APP_SERVICES", script, StringComparison.Ordinal);
 
         // Each service is waited for by name and by the line it prints, and each is asserted to
         // still be running afterwards: a container that logged and exited has not booted.
         Assert.Contains("prod_wait_for_line web", script, StringComparison.Ordinal);
         Assert.Contains("prod_wait_for_line rag", script, StringComparison.Ordinal);
         Assert.Contains("prod_wait_for_line mcp", script, StringComparison.Ordinal);
-        Assert.Contains("for service in web mcp rag", script, StringComparison.Ordinal);
+        Assert.Contains("for service in $PROD_APP_SERVICES", script, StringComparison.Ordinal);
         Assert.Contains("prod_boot_smoke", script, StringComparison.Ordinal);
 
         // Its own project name and a down that removes the volumes: the check must not adopt a real
@@ -336,6 +345,138 @@ public sealed class GateScriptTests
         // than a deployment's first one.
         Assert.Contains("PROD_PROJECT=rma-image-smoke-prod", script, StringComparison.Ordinal);
         Assert.Contains("down -v --rmi local", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The pack declares a readiness probe for each application host, and nothing ran any of them:
+    /// the RAG container was serving /health while Docker called it unhealthy for eleven hours, and
+    /// every check in the image gate was green the whole time. The gate now reads Docker's verdict on
+    /// every service the pack starts, then runs the RAG probe by hand for each answer its exit code
+    /// can give - the one host with a subcommand to run.
+    /// </summary>
+    /// <remarks>
+    /// The closed port is the half that catches the other failure. A probe that answered 0 for a
+    /// refused connection would mark a dead host servable for as long as the process lived, which is
+    /// the original failure with the sign flipped, and no page would be sent either time.
+    /// </remarks>
+    [Fact]
+    public void The_image_gate_asks_the_pack_whether_the_rag_host_is_ready()
+    {
+        var script = Script("verify-images.sh");
+
+        // Docker's own verdict, read from the health status of the service the pack defines. The
+        // command is not repeated here on purpose: a copy could drift from the shipped one and stay
+        // green while the pack's probe stopped executing.
+        Assert.Contains(".State.Health.Status", script, StringComparison.Ordinal);
+        Assert.Contains("reports healthy", script, StringComparison.Ordinal);
+
+        // Every service the pack starts, from one list. Web and mcp answer with the pack's bash
+        // /dev/tcp probe where RAG answers with its own binary, and a bash that stopped executing
+        // there would report what RAG's did - serving /health, unhealthy, and no check saying so.
+        Assert.Contains("PROD_APP_SERVICES=\"web mcp rag\"", script, StringComparison.Ordinal);
+        Assert.Contains("for service in $PROD_APP_SERVICES", script, StringComparison.Ordinal);
+        Assert.Contains("prod_wait_for_health \"$service\"", script, StringComparison.Ordinal);
+
+        // ...and the hand-run half stays on RAG: web and mcp have no probe subcommand, so running
+        // anything by hand there would mean copying the pack's healthcheck into the gate, which is
+        // the drift the line above exists to avoid. Two runs, the live port and the closed one.
+        Assert.DoesNotContain("AIEnabledRma.Web.dll --health-check", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("AIEnabledRma.Mcp.dll --health-check", script, StringComparison.Ordinal);
+        Assert.Equal(2, script.Split("AIEnabledRma.Rag.dll --health-check").Length - 1);
+
+        // The exit code contract from both sides, against the container that is still running: 0 for
+        // the live port, 1 for one nothing listens on, and the probe's own failure line rather than
+        // any crash that happened to exit 1.
+        Assert.Contains("dotnet AIEnabledRma.Rag.dll --health-check", script, StringComparison.Ordinal);
+        Assert.Contains("-e ASPNETCORE_HTTP_PORTS=8081", script, StringComparison.Ordinal);
+        Assert.Contains("exits 1 when nothing answers on the port", script, StringComparison.Ordinal);
+        Assert.Contains("prod_compose ps -q rag", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The images a deployment runs are built by compose, whose build arguments were never set: web,
+    /// mcp and rag all said `unknown`, so "which commit is this" had no answer from the pack. The
+    /// pack passes the revision now, and the gate reads back both places it lands - the image label
+    /// and the RAG host's first log line - because a container is what an operator can ask.
+    /// </summary>
+    [Fact]
+    public void The_pack_builds_every_image_with_the_commit_it_was_built_from()
+    {
+        var pack = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"));
+
+        // One build definition, used by every service the pack builds. A service that grew its own
+        // context block would quietly drop the argument, which is the state this replaces.
+        Assert.Contains("x-app-build: &app-build", pack, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION: ${GIT_REVISION:-unknown}", pack, StringComparison.Ordinal);
+        Assert.Equal(4, pack.Split("<<: *app-build").Length - 1);
+
+        foreach (var dockerfile in new[]
+                 {
+                     "src/AIEnabledRma.Web/Dockerfile",
+                     "src/AIEnabledRma.Mcp/Dockerfile",
+                     "src/AIEnabledRma.Rag/Dockerfile",
+                     "tools/DbAdmin/Dockerfile",
+                 })
+        {
+            Assert.Contains(dockerfile, pack, StringComparison.Ordinal);
+        }
+
+        // The label alone is not what a deployment can read: the RAG host publishes the same value
+        // into its assembly and logs it, and the gate asserts the pack's build says so.
+        var rag = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "src", "AIEnabledRma.Rag", "Dockerfile"));
+
+        Assert.Contains("-p:GitRevision=$GIT_REVISION", rag, StringComparison.Ordinal);
+
+        var gate = Script("verify-images.sh");
+
+        Assert.Contains("AIEnabledRma.Rag revision $REVISION", gate, StringComparison.Ordinal);
+
+        // And the other two hosts say it too: the label is on the image, the line is what a container
+        // log carries, and a deployment reads the log.
+        Assert.Contains("AIEnabledRma.Web revision $REVISION", gate, StringComparison.Ordinal);
+        Assert.Contains("AIEnabledRma.Mcp revision $REVISION", gate, StringComparison.Ordinal);
+
+        foreach (var host in new[] { "Web", "Mcp", "Rag" })
+        {
+            var hostFile = File.ReadAllText(Path.Combine(
+                RepositoryRoot(), "src", "AIEnabledRma." + host, "Dockerfile"));
+
+            Assert.Contains("-p:GitRevision=$GIT_REVISION", hostFile, StringComparison.Ordinal);
+
+            // The ARG has to be declared in the same stage as the publish. An ARG does not cross a
+            // FROM, and the label's copy sits in the runtime stage: without this one the property
+            // expanded to nothing, the labels were right and all three logs said `unknown` - the
+            // failure that shipped once.
+            var declared = hostFile.IndexOf("ARG GIT_REVISION=unknown", StringComparison.Ordinal);
+            var publish = hostFile.IndexOf("dotnet publish", StringComparison.Ordinal);
+
+            Assert.True(declared >= 0 && declared < publish,
+                host + " declares GIT_REVISION before the publish that reads it");
+
+            var project = File.ReadAllText(Path.Combine(
+                RepositoryRoot(), "src", "AIEnabledRma." + host, "AIEnabledRma." + host + ".csproj"));
+
+            Assert.Contains("<AssemblyMetadata Include=\"GitRevision\" Value=\"$(GitRevision)\" />",
+                project, StringComparison.Ordinal);
+        }
+        Assert.Contains("prod compose rag image is labelled with $REVISION", gate, StringComparison.Ordinal);
+
+        // The documented path names the commit itself. A deploy line that needs an exported prefix is
+        // how all three images said `unknown`: the pack cannot read git, and a command an operator
+        // retypes is a command that loses it. The script resolves the sha and refuses when it cannot,
+        // and both the pack's header and the README point at it.
+        Assert.Contains("scripts/prod-up.sh", pack, StringComparison.Ordinal);
+
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
+
+        Assert.Contains("scripts/prod-up.sh", readme, StringComparison.Ordinal);
+
+        var prodUp = Script("prod-up.sh");
+
+        Assert.Contains("GIT_REVISION=$(git rev-parse --verify HEAD", prodUp, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" exec docker compose", prodUp, StringComparison.Ordinal);
+        Assert.Contains("exit 2", prodUp, StringComparison.Ordinal);
     }
 
     [Fact]

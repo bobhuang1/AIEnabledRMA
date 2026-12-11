@@ -304,16 +304,11 @@ public sealed class OperatorService(
             // rolled back together; the attempt is recorded again as the refusal it was, and the
             // message must not suggest the item is unresolved when the other operator's write stands.
             recorded.Succeeded = false;
-            recorded.Detail = resolution is null
-                ? ConflictDetail
-                : Truncate(resolution + " " + ConflictDetail, 2000);
+            recorded.Detail = ConflictDetailWith(resolution);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            logger.LogWarning(
-                "Operator {Operator} resolve-review {Item}: refused, the item changed since it was read",
-                operatorName,
-                itemId);
+            logger.LogWarning("Operator {Operator} resolve-review {Item}: refused, the item changed since it was read", operatorName, itemId);
 
             return new OperatorResult(false, ConflictReviewMessage);
         }
@@ -367,17 +362,11 @@ public sealed class OperatorService(
             // audit trail that showed this one as successful would be the exact defect the
             // token is here to close.
             recorded.Succeeded = false;
-            recorded.Detail = detail is null
-                ? ConflictDetail
-                : Truncate(detail + " " + ConflictDetail, 2000);
+            recorded.Detail = ConflictDetailWith(detail);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            logger.LogWarning(
-                "Operator {Operator} {Action} {Rma}: refused, the return changed since it was read",
-                operatorName,
-                action,
-                request.RmaNumber);
+            logger.LogWarning("Operator {Operator} {Action} {Rma}: refused, the return changed since it was read", operatorName, action, request.RmaNumber);
 
             return new OperatorResult(false, ConflictMessage);
         }
@@ -430,18 +419,12 @@ public sealed class OperatorService(
             // Nothing was charged and nothing was released, so the attempt is the only thing to
             // record — written on its own, outside the transition that was refused.
             var refused = Action(operatorName, action, request.RmaNumber, detail, false);
-            refused.Detail = detail is null
-                ? ConflictDetail
-                : Truncate(detail + " " + ConflictDetail, 2000);
+            refused.Detail = ConflictDetailWith(detail);
             operations.AddAction(refused);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            logger.LogWarning(
-                "Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read",
-                operatorName,
-                action,
-                request.RmaNumber);
+            logger.LogWarning("Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read", operatorName, action, request.RmaNumber);
 
             return new OperatorResult(false, ConflictMessage);
         }
@@ -473,5 +456,24 @@ public sealed class OperatorService(
 
     private const string ConflictDetail = "refused: the return changed since it was read";
 
-    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+    /// <summary>
+    /// The value cut to the column's bound, with no boundary to get wrong: a value exactly at the bound
+    /// is its own slice, so a comparison here would be a branch whose two answers are the same string.
+    /// </summary>
+    private static string Truncate(string value, int max) => value[..Math.Min(value.Length, max)];
+
+    /// <summary>
+    /// The detail a refusal is recorded with: what the operator wrote, when the action carried anything,
+    /// then the reason it was refused.
+    /// </summary>
+    /// <remarks>
+    /// One copy for the three refusals that write one. Written three times it was three ternaries, and
+    /// each had an arm its caller could not reach — a resolution is never null by the time the review
+    /// catch runs, the receive is the only action that reaches the return catch and it carries no detail,
+    /// and a money transition always carries one — so those arms could only be argued away. Here both
+    /// arms are reached through the public API, by a receive that loses the race and by a capture that
+    /// loses the lock, and both are asserted.
+    /// </remarks>
+    private static string ConflictDetailWith(string? detail) =>
+        detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000);
 }

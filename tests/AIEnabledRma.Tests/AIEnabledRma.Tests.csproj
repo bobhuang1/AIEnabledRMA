@@ -43,6 +43,13 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- xUnit reads its settings from beside the test assembly, not from the project, so the pin that
+       keeps a 4 GB machine from running every collection at once only takes effect if this copy
+       travels with the build. TestParallelismTests reads the shipped copy for that reason. -->
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

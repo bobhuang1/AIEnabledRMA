@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Observability;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -63,12 +64,12 @@ public sealed class StripePaymentGateway(
 
         if (!request.Amount.IsPositive)
         {
-            return Result<PaymentReceipt>.Failure("invalid_amount", "Payment amount must be positive.");
+            return Failed("authorize", "invalid_amount", "Payment amount must be positive.");
         }
 
         if (string.IsNullOrWhiteSpace(request.PaymentMethodToken))
         {
-            return Result<PaymentReceipt>.Failure("missing_payment_method", "No payment method was supplied.");
+            return Failed("authorize", "missing_payment_method", "No payment method was supplied.");
         }
 
         var minor = ToMinorUnits(request.Amount);
@@ -89,7 +90,7 @@ public sealed class StripePaymentGateway(
         var (ok, body, error) = await PostAsync("v1/payment_intents", form, key, cancellationToken);
         if (!ok)
         {
-            return Result<PaymentReceipt>.Failure("stripe_error", error);
+            return Failed("authorize", "stripe_error", error);
         }
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
@@ -108,7 +109,7 @@ public sealed class StripePaymentGateway(
                 // requires_action (3-D Secure) and the rest: not something this flow can finish.
                 logger.LogWarning("Stripe PaymentIntent {Id} for {Rma} ended in {Status}; cancelling.", id, request.RmaNumber, status);
                 await PostAsync($"v1/payment_intents/{Uri.EscapeDataString(id)}/cancel", [], $"cancel:{id}", cancellationToken);
-                return Result<PaymentReceipt>.Failure("payment_not_completed", $"The payment needs further action ({status}). A specialist will contact you.");
+                return Failed("declined", "payment_not_completed", $"The payment needs further action ({status}). A specialist will contact you.");
         }
     }
 
@@ -120,7 +121,7 @@ public sealed class StripePaymentGateway(
             $"v1/payment_intents/{Uri.EscapeDataString(authorizationId)}/capture", [], $"capture:{authorizationId}", cancellationToken);
         if (!ok)
         {
-            return Result<PaymentReceipt>.Failure("stripe_error", error);
+            return Failed("capture", "stripe_error", error);
         }
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
@@ -151,7 +152,7 @@ public sealed class StripePaymentGateway(
             $"v1/payment_intents/{Uri.EscapeDataString(transactionId)}", cancellationToken);
         if (!ok)
         {
-            return Result<PaymentReceipt>.Failure("stripe_error", error);
+            return Failed("lookup", "stripe_error", error);
         }
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
@@ -187,7 +188,13 @@ public sealed class StripePaymentGateway(
             $"cancel:{authorizationId}",
             cancellationToken);
 
-        return ok ? Result.Success() : Result.Failure("stripe_error", error);
+        if (ok)
+        {
+            return Result.Success();
+        }
+
+        RmaMetrics.RecordPaymentFailure("void");
+        return Result.Failure("stripe_error", error);
     }
 
     public static long ToMinorUnits(Money amount) =>
@@ -202,6 +209,17 @@ public sealed class StripePaymentGateway(
         Enum.TryParse<PaymentPurpose>(
             intent.TryGetProperty("metadata", out var meta) && meta.TryGetProperty("purpose", out var p) ? p.GetString() : null,
             out var purpose) ? purpose : PaymentPurpose.Deposit;
+
+    /// <summary>
+    /// A refusal the caller sees, and the same refusal counted. The review queue records the ones
+    /// the workflow filed; a payment the provider would not take is the number that also catches
+    /// the calls no return ever heard about.
+    /// </summary>
+    private static Result<PaymentReceipt> Failed(string stage, string code, string message)
+    {
+        RmaMetrics.RecordPaymentFailure(stage);
+        return Result<PaymentReceipt>.Failure(code, message);
+    }
 
     private static PaymentReceipt Receipt(string id, PaymentAuthorizationRequest request, PaymentStatus status) => new()
     {

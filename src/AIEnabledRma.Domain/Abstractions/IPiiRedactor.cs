@@ -31,6 +31,14 @@ public interface IPiiRedactionSession
     PiiRedactionResult Redact(string text);
 
     /// <summary>
+    /// Masks names an <see cref="INameRecognizer"/> proposed, in text this session has already
+    /// redacted, under the same <c>NAME</c> placeholder a titled, introduced or supplied name gets.
+    /// A candidate that is a placeholder, a protected value or a word the redactor refuses as a
+    /// name is left alone.
+    /// </summary>
+    PiiRedactionResult RedactNames(string text, IEnumerable<string> names);
+
+    /// <summary>
     /// True when the text still holds something that looks like an identifier. Used to police
     /// model output without replacing its text, and without allocating placeholders for it.
     /// </summary>

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Threading.Channels;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Catalog;
+using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Mcp;
 using AIEnabledRma.Mcp.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -78,6 +79,10 @@ public sealed class McpToolGuardTests
         services.AddScoped<IToolAuditSink>(_ => audit);
         services.AddSingleton<IDeviceRepository>(devices);
         services.AddSingleton<IRmaRepository>(new FakeRmaRepository());
+
+        // The tools read warranty dates through IClock; this is the same date the device above is
+        // covered on, so the harness answers as it did when the tool read the wall clock.
+        services.AddSingleton<IClock>(new FakeClock(new DateTimeOffset(2026, 9, 29, 12, 0, 0, TimeSpan.Zero)));
         services.AddScoped<DeviceLookupTools>();
 
         services.AddMcpServer().WithTools<DeviceLookupTools>();

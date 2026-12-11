@@ -6,6 +6,17 @@
     <UserSecretsId>aienabledrma-rag</UserSecretsId>
   </PropertyGroup>
 
+  <!-- Which commit this assembly was built from. The image build passes it, the Dockerfile writes the
+       same value as the image label, and the host logs it at startup. An empty string would read as a
+       formatting fault in both places, so a build nobody told says `unknown`. -->
+  <PropertyGroup>
+    <GitRevision Condition="'$(GitRevision)' == ''">unknown</GitRevision>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="GitRevision" Value="$(GitRevision)" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\AIEnabledRma.Domain\AIEnabledRma.Domain.csproj" />
     <ProjectReference Include="..\AIEnabledRma.Privacy\AIEnabledRma.Privacy.csproj" />
@@ -30,4 +41,11 @@
              CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+
+  <!-- The instruction pass has one branch a test cannot reach from outside: a pattern that runs
+       past its timeout is answered as a match. It is proven with a pattern that is pathological on
+       purpose, which needs the helper that takes one. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="AIEnabledRma.Tests" />
+  </ItemGroup>
 </Project>

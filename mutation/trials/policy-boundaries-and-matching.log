@@ -1,0 +1,25 @@
+file src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs
+project src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj
+control RmaPolicyEvaluatorTests
+list mutation/trials/policy-boundaries-and-matching.txt
+
+line 191 | confidence < _options.HumanReviewConfidenceThreshold | confidence <= _options.HumanReviewConfidenceThreshold | Confidence_exactly_at_the_threshold_is_not_low_confidence | KILLED | 20s
+line 229 | .Where(w => w.StartDate <= today.AddDays(1) | .Where(w => w.StartDate < today.AddDays(1) | A_warranty_starting_tomorrow_is_already_in_force | KILLED | 20s
+line 230 | && w.EndDate.AddDays(_options.GracePeriodDays) >= today) | && w.EndDate.AddDays(_options.GracePeriodDays) > today) | A_warranty_ending_today_is_still_in_force | KILLED | 20s
+line 231 | .OrderByDescending(w => w.EndDate) | .OrderBy(w => w.EndDate) | A_still_valid_older_record_does_not_shadow_the_live_one | KILLED | 25s
+line 232 | .ThenByDescending(w => w.StartDate) | .ThenBy(w => w.StartDate) | The_latest_starting_record_wins_when_two_end_together | KILLED | 20s
+line 243 | r.Terms.Count > 0)) | r.Terms.Count >= 0)) | A_termless_excluded_cause_cannot_match_everything | KILLED | 20s
+line 243 | r.IsActive && r.Terms.Count > 0 | r.IsActive || r.Terms.Count > 0 | An_inactive_excluded_cause_is_not_applied | KILLED | 20s
+line 263 | rule.Terms.All(t => ContainsWholeWord | rule.Terms.Any(t => ContainsWholeWord | An_all_terms_rule_needs_every_term | KILLED | 19s
+line 264 | rule.Terms.Any(t => text.Contains | rule.Terms.All(t => text.Contains | A_contains_rule_needs_only_one_term | KILLED | 20s
+line 276 | return false; | return true; | A_blank_term_matches_nothing | KILLED | 21s
+line 280 | .FirstOrDefault(); | .First(); | A_term_with_no_word_in_it_still_matches_literally | KILLED | 19s
+line 281 | if (needleToken is null) | if (needleToken is not null) | Whole_word_matching_does_not_become_substring_matching | KILLED | 19s
+line 283 | return haystack.Contains(needle, StringComparison.OrdinalIgnoreCase); |  | A_term_with_no_word_in_it_still_matches_literally | KILLED | 20s
+line 174 | && _options.HumanReviewOnlyRegions.Any( | || _options.HumanReviewOnlyRegions.Any( | A_region_that_is_not_restricted_does_not_escalate | KILLED | 20s
+line 174 | HumanReviewOnlyRegions.Any( | HumanReviewOnlyRegions.All( | Every_listed_region_escalates_not_only_the_first | KILLED | 20s
+line 115 | daysSinceShip > _options.ReturnWindowDays | daysSinceShip >= _options.ReturnWindowDays | The_last_day_of_the_return_window_is_still_inside_it | KILLED | 19s
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    44, Skipped:     0, Total:    44, Duration: 419 ms - AIEnabledRma.Tests.dll (net10.0)
+== mutation/trials/policy-boundaries-and-matching.txt: 16 row(s), 16 killed, 0 survived, 0 without a verdict in 379s

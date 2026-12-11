@@ -7,3 +7,9 @@ knowledge-base/REVIEWED.sha256 text eol=lf
 # Shell scripts run under bash on Linux and in Git Bash, and a CRLF shebang is a syntax error
 # there. Pin them the way the corpus is pinned, rather than relying on how a checkout was made.
 *.sh text eol=lf
+
+# The trial lists are read a row at a time by scripts/mutation-trial.sh, and a CRLF blank line is
+# not a blank line: on a Windows checkout every list failed its check with "row 1: no test name",
+# because the row loop saw "\r" where the file has an empty line. They are data a script parses,
+# so they are pinned the way the scripts are.
+mutation/trials/*.txt text eol=lf

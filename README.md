@@ -362,14 +362,13 @@ bucket of noise, and losing the key loses every copy at once. The script refuses
 and it derives the recipient from the identity on every run rather than keeping a second file that
 can drift from the key beside it.
 
-Copies written before the move to age are AES-256-CBC, and they stay restorable until retention
-deletes the last of them. The two formats are told apart by the object's first bytes rather than its
-name, so fetching a fortnight-old copy works without an operator having to know which one it is. That
-branch reads `BACKUP_KEY_FILE`, default `$RCLONE_CONFIG_DIR/backup.passphrase`, and nothing else
-does: it can go on `BACKUP_LEGACY_RETIRES`, the migration date plus `BACKUP_KEEP_DAYS` and a day that
-covers the hour the last copy was written, and the dated step below says what to remove with it. A
-host that has already lost it can still write and fetch
-everything written since.
+Copies written before the move to age were AES-256-CBC, and they stayed restorable until retention
+deleted the last of them: the migration on 2026-11-24, plus the default fourteen-day window, plus the
+hour the last copy was written. That made 2026-12-08 the last day a restore could need the old branch.
+Everything at the destination is now age v1 and `decrypt()` is age only. The passphrase file that
+branch read was removed with it on 2026-12-09 — a file kept for objects that no longer exist is a
+secret with no reader — so an object in the old format fails to open rather than being read by a
+second cipher, and the restore drill no longer writes one.
 
 Two checks run before the file leaves. It must be larger than a kilobyte (an empty dump uploads
 happily and is found at the restore), and `pg_restore --list` must read it (a file the restore tool
@@ -412,62 +411,6 @@ A nightly run that cannot reach its destination exits non-zero, so systemd repor
 the morning it happens. That is deliberate: a schedule that answers 0 while uploading nothing is the
 failure this job exists to make impossible.
 
-### Retiring the objects written before the migration — 2026-12-09
-
-The `openssl` branch in `decrypt()` and the passphrase it reads exist for one thing: the dumps
-written before the move to age. Retention deletes the last of those once it is `BACKUP_KEEP_DAYS`
-old, so the branch stops protecting anything on **2026-12-09** — the migration on 2026-11-24 plus the
-default fourteen days, and one more day. The window is counted from the hour a copy was written, not
-from midnight: the last object in the old format was taken on the night of the migration, and on the
-fourteenth day after it that object is still inside the window until the same hour — 23:00, for a
-copy written at 23:00. So 2026-12-08 is the last day a restore can still need the branch, and
-2026-12-09 is the first day the destination provably holds nothing for it to open.
-`scripts/backup.sh` records both dates, `LEGACY_MIGRATED` and `BACKUP_LEGACY_RETIRES`, and the restore
-drill reads the second from there. What is left after that day is a cipher on a production host with
-no object to open, and a passphrase file that is a secret with no reader.
-
-On or after that date, on the host that holds `rclone.conf`:
-
-```bash
-sudo rm -f /etc/aienabledrma/backup.passphrase   # or: shred -u, where it is packaged
-```
-
-then remove its reader, rather than leaving both:
-
-- in `scripts/backup.sh`: the `Salted__` test and the `openssl enc -d` line in `decrypt()`, the
-  `BACKUP_KEY_FILE` default and the paragraphs that name it, and the two dates `LEGACY_MIGRATED`
-  and `BACKUP_LEGACY_RETIRES` — a date kept for a branch that no longer exists is a comment about
-  nothing;
-- in `scripts/restore-drill.sh`: step 9 of its header comment, the date it reads and the decision
-  built on it, the object it writes in the old format, the fetch that has to open it, and the run
-  that expects a refusal without a passphrase;
-- in `tests/AIEnabledRma.Tests/BackupDurabilityTests.cs`:
-  `The_retirement_of_the_old_cipher_is_dated_and_the_drill_reads_that_date`, and the comment above
-  it. That test is the gate every bullet here is written against — it reads both dates out of
-  `scripts/backup.sh`, requires this section to be dated with `BACKUP_LEGACY_RETIRES`, and requires
-  the drill to read the date rather than spell it — so it leaves in the same change as the dates.
-  Left behind, it fails on the removal this step has just asked for, and the suite is red for
-  following the step;
-- in this file: this section, and the sentence above that points at it.
-
-`scripts/verify-all.sh restore` is the gate on the date, and it is why the date lives in the script
-rather than in a note: while the window is open the drill opens a legacy object and requires it to
-match the dump it was written from, and from 2026-12-09 it fails until the branch and
-`BACKUP_KEY_FILE` are gone, naming this section. On that day and not the day after it: the date
-recorded is the first day with nothing left that the branch could open, so a drill that waited one
-more day would enforce a step a day later than the step says, and the day in between is a branch
-kept past the last object it was for. A drill that went on proving the branch after its copies could
-not exist is how a retired cipher and a passphrase outlive the data they were for.
-`scripts/verify-all.sh suite` is the gate on this list: the same test reads the dates, this section
-and the drill together, so a removal done by halves fails there rather than going half-done. That
-is why the bullets above are one change and not a series of them.
-
-Do not do it early: an object written on the last night before the migration stays restorable for a
-full window afterwards, and the restore that lands on 2026-12-08 needs the branch. A deployment that
-adopted age later than 2026-11-24 moves both dates with it — its first age dump plus
-`BACKUP_KEEP_DAYS`, plus the day that covers the hour it was written — and changes them here and in
-`scripts/backup.sh` together.
-
 ### Restore drill
 
 A dump is a backup only if it can be restored into a database this application can migrate and read
@@ -476,13 +419,28 @@ backup wrote off the host rather than a dump it made a moment earlier: throwaway
 `docker compose exec postgres` exactly as the timer's does, seeded
 through `DbAdmin seed`, `scripts/backup.sh` run twice against a destination beside the drill (so
 there is a newest copy to choose and a copy past the window to prune), a fetch with the wrong
-passphrase that has to be refused, the local copies deleted, `fetch` bringing the newest one back
+identity that has to be refused, the local copies deleted, `fetch` bringing the newest one back
 decrypted, `pg_restore --exit-on-error` into a second database, `DbAdmin
 migrate` with nothing left pending, and every row count read back through the application's own
 context and compared with the source.
 
 ```bash
 scripts/restore-drill.sh            # or: scripts/verify-all.sh restore
+```
+
+The drill needs `age` and `age-keygen` on `PATH`. `scripts/with-age.sh` runs a command with both: when
+the host has neither, it downloads the official release archive, puts it in front of `PATH` and
+deletes it afterwards. Nothing is installed, and the same line runs on a host where age is present.
+
+```bash
+scripts/with-age.sh scripts/verify-all.sh restore
+```
+
+On Debian or Ubuntu the same two programs come from the package, and this script then adds nothing:
+
+```bash
+sudo apt install age
+scripts/restore-drill.sh
 ```
 
 It is the last step of `scripts/verify-all.sh` and the `restore-drill` job in CI, because migrations
@@ -507,30 +465,262 @@ A green suite says the tests pass; it does not say they would notice a wrong bra
 this repository used to be mutation-checked by hand — break the code, watch a test go red, put it back
 — which is exactly the step that disappears when a change is rushed. `scripts/mutation.sh` does it
 mechanically over the types where a wrong branch is a wrong decision: the policy evaluator,
-`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, and `PiiRedactor`.
+`OperatorService`, the payment reconciler, the retention pruner, the webhook ledger, `PiiRedactor`, the
+model half of the name pass, `ModelNameRecognizer`, and the triage scope guard, `ScopeGuard`.
 
 ```bash
-scripts/mutation.sh                      # both projects, about half an hour
+scripts/mutation.sh                      # every shard, one after another
 MUTATION_PROJECTS=privacy scripts/mutation.sh   # one of them, while working on it
 ```
 
 It runs [Stryker.NET](https://stryker-mutator.io) inside the pinned SDK image (pinned in
 `.config/dotnet-tools.json`), starts its own PostgreSQL because the operation suites are live, counts
-what survived from the JSON report, and compares that number with `mutation/baseline.json`:
+what survived from the JSON report, and compares the counts with `mutation/baseline.json`. Two numbers
+are compared per project: mutants no test killed (`survivors`) and mutants no test even reached
+(`never executed`).
 
-```
-  killed:         168
-  survivors:      102 (budget 102)
-  never executed: 0 (budget 0)
-```
+The report also names the test behind every kill. `killedBy` in the JSON carries test ids, and the same
+document names them under `testFiles` — the classes the shard's filter ran — so
+`perl scripts/mutation-report.pl killers <tree> <project>` prints each killed mutant with the tests that
+killed it, from a directory laid out as a run leaves it (`mutation-reports/<project>/*.json`, which is
+what unzipping the uploaded artifacts into `mutation-reports/` gives). Whether a test class earns its
+place in a shard's filter is a question about that list, and the artifact answers it without a replay of
+the shard: on 2026-12-05 the two policy mutants only `WebWizardTests` killed were pinned in the fast
+evaluator suite red-first and the class left the filter, after which the same 95 mutants took **2 m 22 s
+on the runner against 1 h 54 m 44 s**. A mutant stops at the first test that fails, so what a shard's
+filter costs depends on where its mutants die in the order, not on how long the filter is.
+
+A mutant is a mutant the run put through the tests. Rows Stryker creates and never runs — Ignored,
+CompileError and Pending — are outside the population: they are counted apart and printed as not
+counted, and a mutant that times out is detected rather than counted as neither a kill nor a survivor.
+
+A budget is a measurement or it is nothing. The file records the date it was measured (`measured`) and,
+under `projects`, the mutant total each project's budgets were taken from; the script refuses a file
+with no date, an entry that exists without a mutant total, or a budget larger than that total, because
+a number nothing can exceed cannot fail. It no longer refuses a project with no entry: every run gates
+the projects that have one and reports the rest, naming each ungated shard with the command that
+measures it. The placeholder this file used to hold (`9999`) passed every night for exactly that reason,
+and the run prints each project's counts beside its budgets and the total they were compared with.
+
+A survivor the budget allows carries one more record: `reasons` in `mutation/baseline.json` holds one
+argument per key in `survivingMutants`, and the two have to be the same set. `MutationGateTests` refuses a
+budget where an allowance has no reason, where a reason's mutant is no longer allowed, or where the
+reason is a label rather than a sentence — "equivalent" on its own is a claim about every test that
+could ever exist, and the sentence has to say which property makes the mutant indistinguishable, so a
+reader can disagree with it. Until 2026-12-07 only privacy's five were written down (in
+`mutation/trials/privacy-survivors.txt`); the three other shards allowed one each on an argument that
+lived in this README and the plan, where the budget could not check it.
+
+Two reports agree when they hold the same mutants and say the same thing about each, and what each says
+is the class the counting assigns, not the status Stryker recorded: `Killed`, `Timeout` and
+`RuntimeError` are all detected. Which of the three a mutant lands in is how long its test host was
+allowed, not the answer the code gave — on 2026-12-06 the privacy shard's `Negate expression` on
+`PiiRedactor.cs:295` was killed on one run and timed out on the next — so comparing statuses would call
+two honest runs a disagreement, and a rule two runs cannot meet is one that gets waived. `perl
+scripts/mutation-report.pl compare <first> <second> <project>` reads two directories copied by
+`MUTATION_REPORTS` and prints a line for a mutant one report holds and the other does not, or one that
+was detected on one run and survived or went unexecuted on the other; rows Stryker created and never
+ran are counted apart rather than compared, because they are not part of the population a budget
+describes. It exits non-zero on any difference, which is the point a budget may be written from.
+
+The budgets are per project because the measurements arrive separately, so one pair of numbers could not
+say which project produced it, and a budget borrowed from the other project would be a measurement of
+neither.
 
 The budget must not rise. A survivor is either a missing test or an equivalent mutant, and raising the
 budget is a decision that belongs in the change that causes it, with the reason in the message — a
-budget that moves silently is the hand-run step this replaced. Two numbers are compared: mutants no
-test killed (`survivors`) and mutants no test even reached (`never executed`).
+budget that moves silently is the hand-run step this replaced.
+
+The population is compared too, and not only the survivors. A run that **tests fewer mutants than the budget records**
+fails its shard: a `mutate` glob that stopped matching after a file moved, a type
+carried into another project, or code deleted without a new measurement leaves a shard whose survivors
+fit inside its budget and whose population is no longer the one that budget describes, and two lists of
+survivors can agree while the population under them has shrunk. Growth is not a failure — a change
+that adds mutants and kills them is still inside its budget — while a shortfall is a stale
+measurement, and the answer is the pair of runs that measures the shard at this commit. The webhooks
+shard is the case that asked for this: on 2026-12-03 it ran in 3m22s having created no mutants at all,
+because its `mutate` glob named a file that holds none, and a gate that counted only survivors would
+have reported it within budget.
+
+The privacy project is measured on 2026-12-06: **192 mutants tested, 187 detected (2 of them by timing out),
+5 surviving and none that no test executed**, from two consecutive runs whose reports agree on all 192, and confirmed on the runner at that commit, where the pair `47707585284` and `47707773880` agrees on all 192 as well and lists the same five survivor keys; and the gate itself has run at the pushed tip — dispatch `47713164893` at `29f720d`, with the comparison on rather than measuring — printing `mutation survivors within budget` for all six shards, privacy among them at 5 survivors of 192. The
+five survivors are equivalent, each with its reason in `mutation/trials/privacy-survivors.txt` — the boundary
+after the last word, the whitespace key no recogniser produces, Luhn's guard behind the call site's length
+check, the doubled digit that can never be 9, and the sum whose direction cancels — and the fourteen holes
+beside them are pinned by tests that fail on them alone: 14 rows, 14 killed, control `PiiRedactorTests` green
+at 39 passed. A sixth survivor was allowed at first: the `Logical mutation` on `458`, recorded as equivalent
+because every matched token was said to carry a letter and a digit. The serial pattern's dashed alternative
+accepts an all-digit right side, so "123456-7890" is an identifier under the mutant and a phone under the
+original; `A_dashed_order_of_digits_is_a_phone_rather_than_an_identifier` kills it, and the budget allows
+five. The budget it replaces
+was 158 tested and none surviving, measured 2026-12-02, which was true of neither the file as it stands — 14
+of the 192 mutants are the name pass added on 2026-12-06 — nor of the day it was taken, which counted no
+holes because none had been looked for. `domain-retention` is measured on
+2026-12-03 the same way: **23 mutants tested, 23 killed, none surviving and none that no test executed**, again from
+two consecutive runs whose reports agree mutant for mutant. Its four survivors were pinned before the
+measurement rather than after it — each of the four `<=` to `<` mutants of `EnsureUsable` was applied
+alone, the class went red on exactly its own window, and the pin is one theory over all five windows.
+
+`domain-payment` is measured on 2026-12-03 with the same two runs: **35 mutants tested, 35 killed**,
+none surviving and none that no test executed. Its eleven survivors were pinned red first, one applied
+at a time — two argument guards, the deduplication filter, the unanswered line, both halves of the
+explanation sentence and the operator's warning — and only then measured.
+
+`domain-webhooks` is measured on 2026-12-04 with the same two runs: **18 mutants tested — 15 killed and
+one detected by timing out, 2 surviving at that measurement**. Its one real survivor, the
+`ArgumentNullException.ThrowIfNull(delivery)` guard, was pinned red first: applied alone it failed exactly
+the test added for it, 1 failed and 0 passed. Of the two that remained, the blank-number `return` in
+`LinkAsync` is now killed rather than budgeted: `A_blank_number_is_answered_without_a_lookup` watches the
+SQL and fails if a blank number reaches the database, and on the mutant it failed red first
+(`Assert.DoesNotContain() Failure: Filter matched in collection`, 1 failed and 0 passed). The other is
+the explicit `RollbackAsync`, which `await using` does on dispose anyway: the ledger's answer, the row it
+files and the rollback the server sees are the same with or without the call, so no test can observe it.
+The budget records one survivor instead of two, and a second would take it over budget.
+
+`domain-operations` is measured on 2026-12-05 from two dispatches at `f0fa18f` — `47487315990` and
+`47488874821` — whose reports agree mutant for mutant: 175 entries, **130 killed, none surviving and
+none that no test executed**, the other 45 ignored or unbuildable. Its budget is therefore 130 tested
+mutants with no allowance for a survivor, and a single survivor takes it over budget.
+
+`domain-policy` is measured on 2026-12-05 from two dispatches — `47484013637` at `f0fa18f` and
+`47487253007` at `d41d7d8` — whose reports agree mutant for mutant: 141 entries, **95 tested, 94
+killed, none that no test executed**, and **one survivor**: the `String` mutation of
+`ruleId = string.Empty` at `RmaPolicyEvaluator.cs:305:18`, on the false path of
+`MatchesFraudIndicator`, where the `out` parameter's value is never read because no caller reads it
+there. Its budget is therefore 95 mutants with one survivor allowed, and a second survivor takes it
+over budget.
+
+`namepass` is measured on 2026-12-06 from two consecutive runs of its own: **45 mutants tested, 44 killed,
+one surviving and none that no test executed**, from two consecutive runs whose reports agree on all 45.
+Its four holes were pinned first, each applied alone and failing its own test: the guard's own
+`ArgumentNullException` naming `redactedTexts` rather than the one LINQ raises further down, the refusal of
+an answer that is empty, the `||` that makes a `names` value of the wrong kind a failure instead of an
+empty list, and the refusal of an answer with no names array. All four are rows in
+`mutation/trials/name-pass-model.txt`, which reruns them one at a time against that class (**4 rows, 4
+killed**, control 16 passed), and the equivalent survivor is noted beside them there. That survivor is the `Equality mutation` of
+`start < 0 || end <= start` to `end < start` in `Parse`: `start` is the index of a `{` and `end` the index
+of a `}`, so the two can never be equal, no text exists that tells the two comparisons apart, and the
+budget allows the one.
+
+`domain-scope` is measured on 2026-12-07 from two consecutive runs of its own: **34 mutants tested, 34
+killed, none surviving and none that no test executed**, from two consecutive runs whose reports agree on
+all 34. Its fifteen holes came out of a probe of `ScopeGuard.cs` and `ScopeGuardVocabulary.cs` together
+(98 mutants, 23 detected, 75 surviving) and were pinned first, each applied alone and failing its own
+test: the two constructor guards, a vocabulary with no topic word refused with the whole message it
+states, the `request` guard, the reason each of the six refusals writes to the audit log, the boundary
+where the topic ratio equals its minimum, and which turns of a conversation count
+(`mutation/trials/scope-guard.txt`: 15 rows, 15 killed, control 14 passed). The shard mutates
+`ScopeGuard.cs` alone, because the vocabulary file's share of that probe cannot be gated the same way.
+Of its 64 tested mutants 60 survived: 59 are the function-word literals and one the null guard at the
+top of `Derive`. Three of those are holes and are pinned red first
+(`mutation/trials/scope-vocabulary.txt`: 3 rows, 3 killed, control 6 passed) - the null guard, and
+`not` and `please`, the list's only two live entries: neither is a tokeniser stopword, so emptying its
+literal lets the word through as a topic term. The other 57 are equivalent by the code that runs first:
+every one of those words is in `TextTokens.Stopwords`, so the tokeniser drops it before this filter and
+the guard's own entry never removes a token. A shard over the file would not see the two pinned ones
+either: on the shard runner all 59 literals come back surviving, because the function-word set is a
+static initializer that the runner's in-process execution initialises once and never re-runs, while
+every row of a trial is a fresh build. So the file is measured, its holes are pinned, and a shard over
+it would add a count that understates its tests.
+
+With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-scope`, `domain-retention`,
+`domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any
+shard that has no entry and fails a run in which nothing could be gated rather than passing with no
+number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
+it records and each project carries the day its own numbers came from.
+
+The disagreement that held the first budget back was not the mutant hand-off it looked like. The
+committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions
+run at once (stryker-net #3832): the failing run was 79 killed with 67 surviving and 12 timing out, the
+shape that issue reports, while two runs at concurrency 1 killed all 158. A probe that recorded, for
+every mutant session, the id in the file named by `STRYKER_MUTANT_FILE` saw one distinct id per
+session, in run order, all 48 static mutants included; the injected control reads that id on every
+`IsActive` call, and a concurrency-2 diagnostic that also read the control's cached id found it equal
+to the file's in all 10 of its sessions, from two hosts. The host was told the right mutant each time,
+so the defect was the result attribution, not the activation. Both configs pin `concurrency: 1`, and a
+suite fact keeps a measured project on the runner its budget was taken from.
 
 `.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
+
+It runs **one job per shard**, each with all six hours GitHub allows and its own artifact. The shards
+together are more than one job may take — the five domain shards were costed at about 5 h 06 when they
+were split, and the privacy shard is hours of its own — and a single job that runs all eight is cancelled
+inside the last one. A cancelled Stryker writes no JSON and the report lives in a tree the script
+deletes, so that night would leave nothing to compare and no shard would have had the ceiling it could
+have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
+rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
+the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
+eight. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
+job the dispatch did not name says so in its name and runs a step named after the `Mutation-test` one
+it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
+of one project listed six green jobs and read as a night that gated six.
+
+A pull request runs the shards its change can reach. Every pull request starts the same matrix, and each
+job asks its own question: does the diff against the base commit match a glob in
+`mutation/stryker-<shard>.json`, or live in a test file that config's `test-case-filter` runs?
+`scripts/mutation-touched.sh` answers it per shard by reading that file — the globs, and each filter
+entry as the test class it names, matched against a test file's name and the types it declares — not
+against any mention of the name, so a comment about `PiiRedactor` in the mutation gate's own tests no
+longer schedules privacy's shard — because one file can hold several classes. So the matrix stays the
+only list of shards: there is no `paths:` filter on the
+trigger and no second copy of the mapping to keep in step. The tests are
+half of the mapping because deleting one, or weakening it until it stops asserting, is how a survivor
+is created without touching a file the shard mutates; a selector that read only the globs would run
+nothing for exactly that change. The gate's own files are the third: `scripts/mutation.sh` and
+`mutation/baseline.json` select every shard, because a change to either can move any shard's survivors,
+and `mutation/stryker-<project>.json` selects its own shard alone, because it decides what that shard
+mutates and can change its population and its survivors without touching a line the shard runs on. A
+shard that starts mutating a new file, or running a new test class, is selectable the moment its config
+says so. A config the selector cannot read — no file, or no `mutate` globs in it — is not "untouched":
+that shard's `Decide` step fails and the review names it, because Stryker with no globs mutates the whole
+project and a shard that reported a number about a population nobody chose is worse than one that went
+red. The shards a change does reach run the gate, comparing survivors with the budget,
+and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
+review that changed a paragraph would read as eight shards gated. A pull request also gets a
+concurrency group of its own, keyed on the pull request rather than on the run: a review cannot be
+cancelled by — or wait hours behind — the nightly measurement of the same shard, and a second push
+supersedes its own waiting run instead of queueing another full set of shards behind the first, while a
+run that has started is never killed.
+
+The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
+once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs
+`scripts/mutation-trials.sh` nightly at 03:47 UTC and on demand: every list in the directory, one mutant
+at a time, each against the file, project and control its own header names. A row that survives — or a
+control class that stops passing — fails the run, and each row is bounded: ten minutes, `TRIAL_TIMEOUT`, so
+a test host that never answers reports `TIMEOUT` and fails its row instead of holding the job until its
+ceiling. The one-time build in front of the rows is under the same bound — it is the one step that runs
+before any row's bound can fire — and a timed-out row puts back the assemblies it was writing, the mutated
+project's and the copy in the test host's bin, as well as the source file, so the next row's `--no-build`
+host cannot load a half-written one; a build that times out removes its output instead, because a truncated
+assembly reads as up to date to the next incremental build. A row's verdict is checked against its build as
+well: the assembly its test host loaded is compared with the unmutated copy, and an identical one is reported
+`UNCHANGED` rather than `SURVIVED`, so a build that skipped the mutated source cannot pass as an unpinned
+mutant. Each list is also stopped at its own ceiling —
+three times what it cost in the log committed beside it, plus ten minutes, or 240 seconds a row plus five
+for a list that has never run — because a bound on a row is not a bound on the list: ten minutes a row for the longest list is
+eleven hours, and the job would be killed with the lists after that one never run. That ceiling is also
+capped by what the job has left after reserving every later list's measured time and a ten-minute deferral
+— a stop cannot land before the row in flight returns from its own bound — so one list cannot spend the
+night the later ones need. The caps bound a list rather than the night: the ten row-count defaults are 686
+minutes against the job's 300, and the measured ceilings about 366, so the share above is what ends a night
+several times slower than the logs, by stopping or skipping the lists that no longer fit; only an overridden
+or absent share leaves the job timeout to kill it. The full pass measured on 2026-12-07 took 5,322 s across
+the ten lists, 89
+minutes end to end, which is what the job's 300 covers, and each list's own figure is in the log committed
+beside it. A stopped list fails like a survivor does and the lists after it still run. The list of lists is the directory, so a new
+list is run by being committed. It is also the only check that can kill what a shard could not: a shard over
+the vocabulary file reported all 59 of its literal
+mutants surviving, and three of them — `not`, `please` and the null guard — die at once against a trial that
+rebuilds the file, so on that shard they were never activated; the other 57 are words the tokeniser drops
+before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —
+`scripts/mutation-trials.sh --check` resolves every row against the file it names in about a second, without
+docker.
+
+```bash
+scripts/mutation-trials.sh            # every list, one mutant at a time
+scripts/mutation-trials.sh --check    # every row still resolves; no docker
+```
 
 ## Run the web wizard
 
@@ -672,15 +862,58 @@ rules hold until someone changes the workflow on purpose:
 - **A superseded pull-request run is cancelled**, so a fixup push does not also pay for the run
   it replaced. A `main` run is never cancelled: its run is the only evidence that commit has. Every
   job has a hard timeout so a hung test cannot bill indefinitely.
-- **Three jobs, each with its own reason.** `build-and-test` does restore, build, the EF
+- **Five jobs, each with its own reason.** `build-and-test` does restore, build, the EF
   model/migration comparison, the suite, the skip guard and the dependency audit. `auth-flows` boots
   the committed realm and drives the token flows. `runtime-images` builds the three images, boots
   both corpus hosts, starts the production pack's three application services and resolves the pack
-  with `docker compose config`. No matrix, no second operating system, no fourth job without a
-  sentence in the pull request saying what the added minutes buy.
+  with `docker compose config`. `image-scan` scans the four images for vulnerabilities and writes
+  their SBOMs. `restore-drill` restores a dump into a database the binary can migrate and read. No
+  matrix, no second operating system, no sixth job without a sentence in the pull request saying
+  what the added minutes buy.
+
+- **The images are read for vulnerabilities, and their SBOMs are published.** The NuGet audit reads
+  the package graph and cannot see a base image's operating-system packages, the runtime, or
+  anything a Dockerfile adds. `scripts/verify-image-scan.sh` builds the web, MCP, RAG and DbAdmin
+  images, reads each one with Trivy (pinned by tag and digest) and fails on a HIGH or CRITICAL
+  finding that has a published fix; an unfixed CVE in a base image fails nothing and stays in the
+  CycloneDX SBOM, which `image-scan` uploads on every run, including a failed one. The scan reads a
+  saved tar rather than the daemon's socket, so the script is the same command on a workstation.
+- **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
+  request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
+  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows the one README line that
+  names `OperatorAuth`'s settings, as a line regex rather than a path.
+- **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
+  names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
+  unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate
+  project on alternate ports with a fresh directory leaves the running stack alone.
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 
+## Dependency updates
+
+Two things here are pinned by hand and drift if nobody watches them: every action runs from a
+commit sha, and every package version lives in `Directory.Packages.props`. `.github/dependabot.yml`
+opens a pull request for both once a week — the action's sha and its version comment together, and
+the package version in the central props file.
+
+- Each pull request is judged by the same gate as any other change: `ci.yml` runs on every pull
+  request and ignores only `*.md` and `docs/**`, so restore, build, the model and migration check,
+  the suite, the skip guard, the vulnerability audit, the two image jobs and the restore drill all
+  run. Nothing is merged automatically.
+- Nothing here needs a secret: the checks read the repository and start local containers.
+- **A package pull request can need one more commit.** Dependabot does not always refresh a lock
+  file for a project that only references the changed one (`dependabot-core#13950`), and restore
+  runs `--locked-mode`, so that project fails with `NU1004`. The fix is one command on the pull
+  request's branch, then commit what it changed:
+
+```bash
+dotnet restore AIEnabledRma.slnx --force-evaluate
+git status --short -- '**/packages.lock.json'
+```
+
+- Dependabot's **security alerts and security updates** are a repository setting (Settings →
+  Code security), not a file. Turning them on is what makes an advisory open a pull request
+  between the weekly runs.
 ## Containers
 
 Build and run the three shipped Dockerfiles:
@@ -723,6 +956,10 @@ Ai:
   Provider:                  # example-local | openai-compatible; Production refuses example-local
   BaseUrl:                   # absolute URL, required + validated for openai-compatible
   ApiKey:                    # optional for local runtimes; never commit a real key
+
+Privacy:
+  NamePass:
+    Enabled: false           # the model half of the name pass; one extra completion per triage
 
 Payments:
   Fake:
@@ -774,6 +1011,11 @@ dotnet run --project src\AIEnabledRma.Web
 - **Publishing:** each run writes a new generation and activates it only when every chunk has a vector;
   unchanged content is a no-op, unchanged chunks reuse their stored vectors, and a failed embedding leaves the
   previous generation in service (exit code 2) for a retry.
+- **Similarity floor:** a document only the store found is dropped when its best chunk is below
+  `Rag:VectorStore:SimilarityFloor` (0.30). The lexical index is never subject to it. The default was
+  measured on the 1,200-article scale corpus: 0.359 was the lowest best-chunk score for a question the
+  corpus answers, 0.186 the highest for one it does not. Measure it again for the embedding model a
+  deployment runs; the value is a starting point, not a constant.
 - **Scope:** the product-scope rule of the lexical index is applied in SQL before ranking. If the store is
   unreachable, retrieval falls back to the in-memory index.
 - **Ranking:** the in-memory synonym-expanding lexical retriever stays the authority for articles (it is the
@@ -907,7 +1149,22 @@ the leak this exists to stop, and logs travel further than prompts.
 
 This is pattern-based, with no NER model: it catches the identifiers the system knows the shape
 of, which is the set that appears in fault statements. It is not a guarantee about free text
-nobody has seen yet, and the plan's local NER pass is still open.
+nobody has seen yet.
+
+A name with no cue in front of it is the gap that leaves: measured on 2026-12-06, **0 of 6** such
+cases were masked (a bare name, a two-word name, Cyrillic, Han, an honourific outside the list, a
+name beside a role word). `Privacy:NamePass:Enabled` adds the model half — the configured chat model
+reads the text *after* the patterns have run and proposes names, which the same session masks under
+the same placeholders — and the same six cases measured **6 of 6 masked** with
+`qwen2.5:1.5b-instruct` behind it. The switch is off by default: it spends one more completion per
+triage and needs a chat model installed, which the production pack does not have until a deployment
+pulls one. The model is `qwen2.5:1.5b-instruct` because it tied the only other 1B model tested at 6 of 6
+while being the smaller download, where a 0.5B model masked 4 of 6 and missed both non-Latin names. The
+pass runs at the pipeline seam: `Redact` itself stays synchronous and model-free, so a caller that redacts
+text without a model — the ingestion path, the detector's own probe — never starts paying for one. Where it
+does not help, it stays out of the way: seven in-scope statements with no person in them (a platform name, the
+product and its serial, a fault code, a weekday, an order number, a place) came through with no extra
+placeholder, which is the measurement that found and removed a masked fault code.
 
 ## What the corpus is allowed to add
 
@@ -1028,6 +1285,35 @@ is broken" to a customer: the loaded knowledge base (including per-file load err
 configured AI provider. It does **not** check the database. Do not wire this endpoint into a
 liveness or readiness probe and read a green result as "the app can serve returns".
 
+## Metrics
+
+`GET /metrics` answers with the three counters an operator needs without reading the log: what
+triage decided, whether retrieval answered from the vector store or fell back to the lexical
+index, and which payments did not complete. The body is the Prometheus text format, so a scraper
+reads it as it is.
+
+```bash
+curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
+```
+
+- The gate is the operator key that `/health`'s detail and the RAG admin endpoints already use:
+  the header is compared in fixed time, loopback is admitted when no key is configured, and a
+  refusal is a 404 rather than a body that confirms the path exists.
+- `rma_triage_outcomes_total{outcome=...,reason=...}` counts each triage by the class the
+  workflow acts on — `refused`, `failed`, `review`, `guided` or `resolved` — with the failure
+  reason beside it (`model-call-failed`, `schema-validation-failed`, `pii-in-output`).
+- `rma_retrieval_fallbacks_total{reason=...}` counts a query the vector store could not answer and
+  the lexical index did: `embedding`, `model-mismatch` or `store`.
+- `rma_payments_failures_total{stage=...}` counts a payment attempt that did not complete, by the
+  stage that refused it: `authorize`, `declined`, `capture`, `void`, `lookup` or `webhook`.
+- Every series is present from startup with a value of 0, so a dashboard can tell "zero" from
+  "missing". The counters live in the process, so they reset with the host — what a rate query
+  over a counter expects.
+
+The counters are `System.Diagnostics.Metrics` instruments in `AIEnabledRma.Domain`
+(`RmaMetrics`), written where each decision is made, and `MetricsSnapshot` turns them into the
+text document. No exporter package is added: a deployment that grows a collector replaces that
+one listener and keeps the instruments.
 ## Production
 
 `docker-compose.prod.yml` runs the web host, the MCP server (HTTP) and the RAG host behind Caddy
@@ -1035,6 +1321,25 @@ liveness or readiness probe and read a green result as "the app can serve return
 `deploy/prod.env.example` to `prod.env` (ignored by git) and fill it in; compose refuses to start while any
 required value is missing.
 
+The operations runbook is [`docs/operations.md`](docs/operations.md): deploy, rollback, restore,
+certificate renewal and key rotation, with the command and the check for each.
+
+- Every image names the commit it was built from, in its label and in the RAG host's first log line.
+  Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
+  commit, refuses when git cannot name one rather than labelling the images `unknown`, and runs
+  `up -d --build` against `prod.env` (`PROD_ENV_FILE` overrides the file; any compose subcommand can be
+  passed instead of the default). A bare `docker compose ... up -d --build` still works and writes
+  `unknown`, which is the state the script removes from the documented path;
+  `scripts/verify-images.sh` builds the pack with the same value and asserts both places it lands.
+- Every deploy can be named and undone: `scripts/prod-release.sh` runs `scripts/prod-up.sh` and
+  then records the commit and the image id of `web`, `mcp` and `rag` in `deploy/releases.log`
+  (ignored by git, one line per release), reading the commit from the image label so the record
+  names what runs rather than what the checkout says. It refuses a pack that is not running, an
+  image with no commit, or a pack of two commits, and writes nothing. `scripts/prod-rollback.sh`
+  re-tags the release before the running one and starts the pack with `up -d --no-build`, so a
+  rollback is a restart and cannot fail on a feed, a lock file or a commit that no longer builds;
+  it refuses with exit 3, and changes nothing, when there is no previous release, when that line
+  does not name all three services, or when one of its images is no longer on the host.
 - Base images are pinned by digest. All three images copy their lock files and restore with `--locked-mode`, so
   a dependency change that was not committed fails the image build instead of being resolved from the feed.
 - App containers run as non-root with a read-only root filesystem, `no-new-privileges` and no capabilities.

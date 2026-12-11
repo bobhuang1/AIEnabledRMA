@@ -1,0 +1,31 @@
+# Weekly version updates for the two things this repository pins by hand: the commit each action
+# runs, and the versions in Directory.Packages.props.
+#
+# A pull request from here is judged by the same gate as any other change: ci.yml runs on every
+# pull request and ignores only *.md and docs/**, so a workflow, a project file or the central props
+# file starts restore, build, the model check, the suite, the skip guard, the vulnerability audit,
+# the two image jobs and the restore drill. Nothing is merged automatically, and nothing here needs
+# a secret.
+version: 2
+updates:
+  # Actions run from a commit sha with the release in a comment (actions/checkout@11d5960a # v4.4.0).
+  # Dependabot moves the sha and the comment together, which is how a pinned action gets a security
+  # fix without someone watching releases.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+
+  # Versions live in Directory.Packages.props (central package management), and restore runs
+  # --locked-mode, so a bump that reaches the props file without every packages.lock.json is a red
+  # run at restore. README's "Dependency updates" carries the one command that finishes such a pull
+  # request; Dependabot does not always refresh a lock file for a project that only references the
+  # changed one (dependabot-core#13950).
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"

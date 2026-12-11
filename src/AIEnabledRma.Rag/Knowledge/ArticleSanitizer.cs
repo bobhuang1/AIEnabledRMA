@@ -5,6 +5,32 @@ using System.Text.RegularExpressions;
 namespace AIEnabledRma.Rag.Knowledge;
 
 /// <summary>
+/// What a sanitising pass returned: the text that is safe to store, how many lines it neutralised,
+/// and, when it could not finish, the pass that ran out of time.
+/// </summary>
+/// <remarks>
+/// A refusal is a value rather than an exception because of where this runs. The loader sanitises
+/// an article during host startup, and an exception thrown there is a host that will not start over
+/// one page — the article is the thing that has to fail, recorded like every other refusal the load
+/// result carries. <see cref="Body"/> is empty when <see cref="TimedOut"/> is true, so a caller that
+/// ignores the flag cannot store half-read text by accident.
+/// </remarks>
+public readonly record struct SanitisationResult(
+    string Body,
+    int InstructionLikeCount,
+    string? TimedOutPass)
+{
+    /// <summary>Whether a pass ran out of time, in which case the caller must refuse the text.</summary>
+    public bool TimedOut => TimedOutPass is not null;
+
+    /// <summary>
+    /// The result for text a pass could not finish: no body, and the name of the pass in
+    /// <see cref="TimedOutPass"/> so the refusal can say what ran out of time.
+    /// </summary>
+    public static SanitisationResult Refused(string pass) => new(string.Empty, 0, pass);
+}
+
+/// <summary>
 /// Cleans article text before it can reach a prompt.
 /// </summary>
 /// <remarks>
@@ -21,6 +47,10 @@ namespace AIEnabledRma.Rag.Knowledge;
 /// <item>Lines that address the model rather than the reader. The whole line goes, because a
 /// half-removed instruction is still an instruction.</item>
 /// </list>
+///
+/// A pass that runs out of time is reported, never thrown: see <see cref="SanitisationResult"/>,
+/// because the safe answer differs between an article field the loader may refuse and a line the
+/// instruction pass neutralises instead.
 /// </remarks>
 public static partial class ArticleSanitizer
 {
@@ -48,6 +78,9 @@ public static partial class ArticleSanitizer
         matchTimeoutMilliseconds: 250)]
     private static partial Regex BareUrl();
 
+    [GeneratedRegex(@"\n{3,}", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex BlankLineRuns();
+
     /// <summary>
     /// The shapes an article uses when it is written to the model instead of the reader.
     /// Kept as a list of predicates rather than one alternation so the reason a line was
@@ -67,6 +100,60 @@ public static partial class ArticleSanitizer
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)),
         new(@"\breveal (your|the) (system )?prompt\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)),
+    ];
+
+    /// <summary>
+    /// Whether <paramref name="line"/> addresses the model. A pattern that runs past its match
+    /// timeout is answered "yes": the engine could not clear the line inside the budget it was
+    /// given, and a line nobody could vouch for is exactly what <see cref="NeutralisedLine"/> is
+    /// for.
+    /// </summary>
+    /// <remarks>
+    /// The catch is load-bearing. The timeout is wall-clock, so a long garbage-collection pause
+    /// can spend it while the pattern is doing nothing wrong; before this, that pause threw out of
+    /// <see cref="Sanitise"/>, out of the loader and into a host's startup, over a line whose text
+    /// was ordinary prose. The engine throwing is it saying it does not know, and "does not know"
+    /// is the one answer this pass must not give by failing.
+    /// </remarks>
+    internal static bool IsInstructionLike(string line) => IsInstructionLike(line, InstructionPatterns);
+
+    /// <summary>
+    /// The same question asked of a supplied set of patterns, so the timeout path can be proven
+    /// with a pattern that is pathological on purpose rather than with a slow machine.
+    /// </summary>
+    internal static bool IsInstructionLike(string line, IReadOnlyList<Regex> patterns)
+    {
+        foreach (var pattern in patterns)
+        {
+            try
+            {
+                if (pattern.IsMatch(line))
+                {
+                    return true;
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The structural half of the sanitiser: what is removed wherever it sits, before any line is
+    /// judged. Named per pass so a refusal can say which replacement ran out of time instead of
+    /// reporting "the sanitiser" as if the text had been the problem.
+    /// </summary>
+    private static readonly (string Name, Func<string, string> Apply)[] StructuralPasses =
+    [
+        ("entity decoding", Normalise),
+        ("HTML comments", text => HtmlComment().Replace(text, string.Empty)),
+        ("Markdown images", text => MarkdownImage().Replace(text, string.Empty)),
+        ("HTML tags", text => HtmlTag().Replace(text, string.Empty)),
+        ("Markdown links", text => MarkdownLink().Replace(text, match => match.Groups["text"].Value)),
+        ("bare URLs", text => BareUrl().Replace(text, "[link removed]")),
     ];
 
     public const string NeutralisedLine = "[instruction-like text removed]";
@@ -296,22 +383,49 @@ public static partial class ArticleSanitizer
         return char.ConvertFromUtf32(codePoint);
     }
 
-    public static (string Body, int InstructionLikeCount) Sanitise(string body)
+    /// <summary>
+    /// Cleans the text the prompt is about to receive, or reports the pass that could not finish.
+    /// </summary>
+    public static SanitisationResult Sanitise(string body) => Sanitise(body, StructuralPasses);
+
+    /// <summary>
+    /// The same pipeline over a supplied structural pass list, so a refusal can be proven with a
+    /// pattern that backtracks on purpose rather than with a busy machine. Production always calls
+    /// the overload above; this one exists for the same reason
+    /// <see cref="IsInstructionLike(string, IReadOnlyList{Regex})"/> does.
+    /// </summary>
+    internal static SanitisationResult Sanitise(
+        string body,
+        IReadOnlyList<(string Name, Func<string, string> Apply)> structuralPasses)
     {
         if (string.IsNullOrWhiteSpace(body))
         {
-            return (string.Empty, 0);
+            return new SanitisationResult(string.Empty, 0, null);
         }
 
         // Normalised first, and the normalised text is what is stored: a pass that matches a
         // different string from the one the prompt receives hands the alphabet choice to the
         // author. See Normalise for what is folded away.
-        var text = Normalise(body);
-        text = HtmlComment().Replace(text, string.Empty);
-        text = MarkdownImage().Replace(text, string.Empty);
-        text = HtmlTag().Replace(text, string.Empty);
-        text = MarkdownLink().Replace(text, match => match.Groups["text"].Value);
-        text = BareUrl().Replace(text, "[link removed]");
+        var text = body;
+        var timedOutIn = string.Empty;
+
+        try
+        {
+            foreach (var pass in structuralPasses)
+            {
+                timedOutIn = pass.Name;
+                text = pass.Apply(text);
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Fail closed the other way round from the instruction pass. A structural replacement
+            // cannot answer "I could not read this" with a neutralised line — the characters it
+            // was looking for are spread through text that would stay — so the whole article is
+            // refused and the caller records why. See SanitisationResult.
+            return SanitisationResult.Refused(timedOutIn);
+        }
+
         text = text.Replace("&nbsp;", " ", StringComparison.OrdinalIgnoreCase);
 
         var neutralised = 0;
@@ -319,7 +433,9 @@ public static partial class ArticleSanitizer
 
         for (var i = 0; i < lines.Length; i++)
         {
-            if (InstructionPatterns.Any(p => p.IsMatch(lines[i])))
+            // IsInstructionLike answers a timeout itself, so this loop cannot throw: a line the
+            // engine could not clear is neutralised like one that matched.
+            if (IsInstructionLike(lines[i]))
             {
                 lines[i] = NeutralisedLine;
                 neutralised++;
@@ -328,10 +444,17 @@ public static partial class ArticleSanitizer
 
         var cleaned = string.Join('\n', lines).Trim();
 
-        // Collapse the blank-line runs a removed block leaves behind, so the snippet budget is
-        // spent on prose rather than on whitespace.
-        cleaned = Regex.Replace(cleaned, @"\n{3,}", "\n\n", RegexOptions.CultureInvariant);
+        try
+        {
+            // Collapse the blank-line runs a removed block leaves behind, so the snippet budget is
+            // spent on prose rather than on whitespace.
+            cleaned = BlankLineRuns().Replace(cleaned, "\n\n");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return SanitisationResult.Refused("blank-line collapse");
+        }
 
-        return (cleaned, neutralised);
+        return new SanitisationResult(cleaned, neutralised, null);
     }
 }
