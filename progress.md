@@ -5328,3 +5328,20 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
 `f4436e2`: CI run `48674020695` passed `build-and-test`, `image-scan`, `auth-flows`,
 `runtime-images` and `restore-drill`, `secrets` `48674020653` passed over the history, and
 `release-rehearsal` `48674020752` passed. No pull request is open.
+
+## 2026-12-12 — Efficiency and security review (branch `efficiency-security-plan`)
+
+- **What landed.** W1–W7 and S12 of the review recorded in plan.md section 11: the production proxy is required and
+  trusted so each visitor gets their own rate limit; anonymous lookups never fall back to a full scan and serials
+  resolve in one query; the chooser acts on what the visitor typed; webhook bodies and provider responses are
+  bounded and provider error bodies are not logged; audit fingerprints are keyed (`MCP_AUDIT_HASH_KEY`, required in
+  Production); `get_customer_returns` pages in SQL; the dev sign-in is Development only and Production refuses
+  `AllowedHosts` `*`; BM25 statistics are computed once per load and `/retrieve` bounds its input; ingestion writes
+  a statement per batch (135 commands for the shipped corpus before); the development Keycloak image is
+  digest-pinned.
+- **Merged with `main` at `87f0d23`.** `plan.md` kept the owner's version with a new section 11;
+  `docker-compose.yml` kept the owner's container name and the digest pin. The rotation runbook gained the audit key.
+- **Gate:** `suite` 1032 passed, 0 skipped, 0 failed, no vulnerable packages; `images` all checks ok, the
+  production pack's web, mcp and rag healthy. The retrieval golden set is unchanged (recall@3 0.925, MRR 0.825).
+- **Not done:** E5 (template database), E7 (meter round trips) were optional; E8 (cron timing) needs the owner.
+  The `auth` gate was not run on this branch.
