@@ -403,6 +403,7 @@ value works. Do the steps in this order, and revoke the old value last.
 | `AI_API_KEY` | web | the model provider | `web` | one wizard triage completes |
 | `EMBEDDINGS_API_KEY` | web, `kb-ingest` | the embedding provider | `web` | `kb-ingest` exits 0 |
 | `MCP_CLIENT_ID` (allow-list) | mcp | the identity provider, then `prod.env` | `mcp` | 401 without a token, 200 with one |
+| `MCP_AUDIT_HASH_KEY` | mcp | `openssl rand -base64 32`, then `prod.env` | `mcp` | `mcp` reads `healthy` in `$COMPOSE ps`; new `mcp_tool_calls` rows carry fingerprints that differ from the old ones for the same argument |
 | `backup.age.key` | `scripts/backup.sh` | `age-keygen` on the host | nothing | `backup` then `fetch` |
 | `rclone.conf` | `scripts/backup.sh` | the storage provider | nothing | `scripts/backup.sh list` |
 
@@ -449,6 +450,15 @@ exist is not told they do.
 The RAG host is not published by Caddy, so its key has no outside endpoint to test. Its proof is
 that it starts: a placeholder or empty key stops the host at startup outside Development. Check
 `$COMPOSE ps rag` and `$COMPOSE logs rag --tail 20`.
+
+### MCP audit fingerprint key
+
+`MCP_AUDIT_HASH_KEY` keys the short fingerprints the tool server stores for each argument in
+`mcp_tool_calls`. There is nothing to revoke elsewhere: generate a new value, put it in `prod.env` and
+recreate `mcp`. The tool server refuses to start in Production without it, so a missing or malformed
+value shows as an unhealthy `mcp`. Rows written before the rotation stay comparable only with each other:
+repeated probing with one value is visible within a key, not across the change. Keep the key out of the
+database and its backups, or the table alone is enough to read low-entropy arguments back.
 
 ### Stripe webhook secret
 
