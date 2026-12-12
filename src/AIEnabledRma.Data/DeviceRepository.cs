@@ -159,22 +159,25 @@ public sealed class DeviceRepository(
         CancellationToken cancellationToken)
     {
         var trimmed = identifiers.Select(i => i.Trim()).ToList();
-        var uppers = trimmed.Select(i => i.ToUpperInvariant()).Distinct().ToList();
+        var distinct = trimmed.Distinct(StringComparer.Ordinal).ToList();
 
-        var bySerial = (await _db.Devices
-                .Include(d => d.Product)
-                .Include(d => d.Warranties)
-                .Include(d => d.AlternateIdentifiers)
-                .AsSplitQuery()
-                .Where(d => uppers.Contains(d.SerialNumber.ToUpper()))
-                .ToListAsync(cancellationToken))
-            .GroupBy(d => d.SerialNumber.ToUpperInvariant())
-            .ToDictionary(g => g.Key, g => g.First());
+        // Both sides upper-cased by PostgreSQL, as GetBySerialAsync does, so the batch and the
+        // single lookup agree on every character, not only ASCII. Each row comes back with the
+        // identifier it matched.
+        var matched = await _db.Devices
+            .Include(d => d.Product)
+            .Include(d => d.Warranties)
+            .Include(d => d.AlternateIdentifiers)
+            .AsSplitQuery()
+            .Where(d => distinct.Any(i => d.SerialNumber.ToUpper() == i.ToUpper()))
+            .ToListAsync(cancellationToken);
 
         var results = new List<DeviceLookupResult>(trimmed.Count);
         foreach (var identifier in trimmed)
         {
-            if (bySerial.TryGetValue(identifier.ToUpperInvariant(), out var device))
+            var device = matched.FirstOrDefault(d =>
+                string.Equals(d.SerialNumber, identifier, StringComparison.OrdinalIgnoreCase));
+            if (device is not null)
             {
                 results.Add(BuildResult(device, today, identifier, "serial", 1d));
                 continue;

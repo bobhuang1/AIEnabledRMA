@@ -84,9 +84,11 @@ public sealed class AnonymousLookupBoundsTests : IAsyncLifetime
 
         // One serial query (split into its include queries) plus the alternate-identifier path for
         // the one unknown line only, not one serial query per line.
-        var serialQueries = counter.Commands.Count(c => c.Contains("upper(d.serial_number)", StringComparison.OrdinalIgnoreCase)
-            && c.Contains("= ANY", StringComparison.OrdinalIgnoreCase));
-        Assert.True(serialQueries >= 1, "the batch did not resolve serials with one ANY query");
+        // The serial predicate is repeated in the main query and in each split include query (product,
+        // warranties, identifiers): four commands for the whole batch. One lookup per line would be
+        // four per identifier.
+        var serialQueries = counter.Commands.Count(c => c.Contains("upper(d.serial_number)", StringComparison.OrdinalIgnoreCase));
+        Assert.InRange(serialQueries, 1, 4);
         Assert.True(counter.Commands.Count <= 8, $"{counter.Commands.Count} commands for four identifiers");
     }
 

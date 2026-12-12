@@ -507,12 +507,8 @@ static async Task<SweepHealthDetails> ReconciliationHealthAsync(
     }
 }
 
-// Whether the response answers an address that carries a capability. The wizard has no accounts, so
-// what identifies one customer's progress is a value they hold: a return id in the route, or the
-// chooser's offer key. The offer key is the same kind of secret — it resolves server-side to the
-// accounts the visitor was shown, and the chooser hands back the account id to pick — so a cached
-// chooser lets the next person on that machine start a return as the previous customer without ever
-// knowing their address.
+// Reads a request body of at most maxBytes, or returns null when it is larger. The buffer grows with
+// what arrives instead of being allocated at the cap, so a small delivery costs a small buffer.
 static async Task<string?> ReadBoundedAsync(HttpContext context, int maxBytes)
 {
     if (context.Request.ContentLength > maxBytes)
@@ -520,18 +516,29 @@ static async Task<string?> ReadBoundedAsync(HttpContext context, int maxBytes)
         return null;
     }
 
-    var buffer = new byte[maxBytes + 1];
-    var total = 0;
+    using var body = new MemoryStream(
+        (int)Math.Min(context.Request.ContentLength ?? 4096, maxBytes + 1L));
+    var chunk = new byte[8192];
     int read;
-    while (total <= maxBytes
-           && (read = await context.Request.Body.ReadAsync(buffer.AsMemory(total, buffer.Length - total), context.RequestAborted)) > 0)
+    while ((read = await context.Request.Body.ReadAsync(chunk, context.RequestAborted)) > 0)
     {
-        total += read;
+        if (body.Length + read > maxBytes)
+        {
+            return null;
+        }
+
+        body.Write(chunk, 0, read);
     }
 
-    return total > maxBytes ? null : System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+    return System.Text.Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length);
 }
 
+// Whether the response answers an address that carries a capability. The wizard has no accounts, so
+// what identifies one customer's progress is a value they hold: a return id in the route, or the
+// chooser's offer key. The offer key is the same kind of secret — it resolves server-side to the
+// accounts the visitor was shown, and the chooser hands back the account id to pick — so a cached
+// chooser lets the next person on that machine start a return as the previous customer without ever
+// knowing their address.
 static bool AnswersWithACapability(HttpContext context)
 {
     if (!context.Request.Path.StartsWithSegments("/RmaWizard", StringComparison.OrdinalIgnoreCase))
