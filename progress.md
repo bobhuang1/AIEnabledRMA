@@ -5433,3 +5433,30 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   `MutationGateTests|CiWorkflowTests`. Setting the value back to `false` fails both group tests with
   `Expected: "${{ github.event_name == 'pull_request' }}" / Actual: "false"`, so the pin holds. The change
   is in the workflow and its pins, so no shard's config or budget moved.
+
+## 2026-12-13 — A docs-only change passes the gate like any other
+
+- **The gap.** `ci.yml` and `release-rehearsal.yml` carried `paths-ignore` for root markdown and
+  `docs/`, and a skipped path filter leaves a required check absent rather than green. Only
+  `history` (from `secrets.yml`, which has no filter) ran on a docs-only push, so the push needed the
+  admin bypass. Measured on the last docs-only push, `2f933d8`: one run, `secrets` `49071785386`.
+- **The fix.** Both workflows lose the filter. Every job starts, runs
+  `scripts/docs-only.sh <event> <before> <pr-base> <sha>` — one `git diff` — and every step that does
+  work waits for `steps.scope.outputs.documentation != 'true'`. A documentation-only change therefore
+  reports all seven checks green in seconds, and `branch protection` is satisfied with no bypass.
+  `knowledge-base/**/*.md` stays code: the retrieval tests read it.
+- **The script.** `scripts/docs-only.sh` keeps the rule in one place. Root-level markdown and `docs/`
+  are documentation; a manual dispatch always runs the whole gate; a missing base commit or a failed
+  `git diff` exits 2 instead of reporting "documentation" about a diff it never saw; `--paths` answers
+  from stdin so a test can check the table without repository history.
+- **Measured.** With `--paths`: `README.md` + `docs/` answers `documentation=true`;
+  `knowledge-base/kb-0001.md` and a docs file beside a source file answer false. Against real history:
+  the push diff `2f933d8...HEAD` answers false, an empty diff answers false, a dispatch answers false,
+  and a base that does not exist exits 2. All three workflows parse as YAML, and the parsed `ci.yml`
+  shows the scope step in each of its five jobs, the note step for a docs-only change, and the guard
+  on every step that does work. `dotnet build AIEnabledRma.slnx -warnaserror` is clean, and 105 tests
+  pass over `CiWorkflowTests|DependabotConfigTests|GateScriptTests|MutationGateTests|OperationsRunbookTests`.
+- **Pinned.** `CiWorkflowTests` asserts there is no `paths-ignore` key in the trigger, that every job
+  asks the script and guards its work, that `release-rehearsal.yml` does the same, and runs the
+  script's table as a theory. `DependabotConfigTests` now asserts no path filter at all, so a
+  Dependabot pull request always reaches the gate.

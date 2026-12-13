@@ -55,14 +55,12 @@ public sealed class DependabotConfigTests
 
         var trigger = workflow[start..end];
 
-        Assert.Contains("paths-ignore:", trigger, StringComparison.Ordinal);
-        Assert.Contains("\"*.md\"", trigger, StringComparison.Ordinal);
-        Assert.Contains("\"docs/**\"", trigger, StringComparison.Ordinal);
-
-        // The two files Dependabot edits, and the workflows it edits, are not ignored.
-        Assert.DoesNotContain(".github", trigger, StringComparison.Ordinal);
-        Assert.DoesNotContain("props", trigger, StringComparison.Ordinal);
-        Assert.DoesNotContain("lock", trigger, StringComparison.Ordinal);
+        // No path filter at all: every pull request runs the gate, so the configuration, the props
+        // file and the workflows Dependabot edits always reach it. The filter that ignored
+        // documentation is gone because a skipped run leaves a required check absent rather than
+        // green; `scripts/docs-only.sh` is what keeps a docs-only pull request cheap now.
+        Assert.DoesNotContain("paths-ignore", trigger, StringComparison.Ordinal);
+        Assert.DoesNotContain("paths:", trigger, StringComparison.Ordinal);
 
         // The restore that a stale lock file fails is the strict one: a bump that does not carry
         // its lock files is a red run, not a silent resolution.

@@ -1579,3 +1579,10 @@ and every secret's shipped value is refused by the rule for the setting it fills
 released the group. `cancel-in-progress` is now an expression that cancels on a pull request and stays
 `false` for the nightly and for dispatches, matching `ci.yml` and `secrets.yml`; `MutationGateTests`
 pins the expression.
+
+**A documentation-only change satisfies the required checks (2026-12-13).** The `paths-ignore`
+filters in `ci.yml` and `release-rehearsal.yml` were cheaper than a run, but they left six of the
+seven required checks absent on a docs-only push, so those commits reached `main` only through an
+admin bypass. Both workflows now start on every change: each job runs `scripts/docs-only.sh`, and
+every step that does work waits for its answer, so a documentation-only change reports all seven
+checks green in seconds. `knowledge-base/**/*.md` is still code, because the retrieval tests read it.

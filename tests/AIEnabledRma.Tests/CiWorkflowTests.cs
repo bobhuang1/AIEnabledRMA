@@ -23,8 +23,9 @@ public sealed class CiWorkflowTests
         var workflow = File.ReadAllText(
             Path.Combine(RepositoryRoot(), SecretScanPath));
 
-        // A separate workflow on purpose: ci.yml ignores *.md and docs/**, and a key pasted into a
-        // document is still a key. No paths-ignore may appear in the trigger block.
+        // A separate workflow on purpose: ci.yml starts on a documentation-only change and skips its
+        // steps, so nothing there reads the text - and a key pasted into a document is still a key.
+        // No paths-ignore may appear in the trigger block.
         var triggers = Triggers(workflow);
         Assert.Contains("push:", triggers, StringComparison.Ordinal);
         Assert.Contains("pull_request:", triggers, StringComparison.Ordinal);
@@ -219,6 +220,82 @@ public sealed class CiWorkflowTests
     }
 
     /// <summary>
+    /// A documentation-only change has to satisfy the same seven required checks as any other, so the
+    /// run must start and then skip the work. A `paths-ignore` filter was cheaper and left the check
+    /// absent, which is why a docs-only push to main needed an admin bypass.
+    /// </summary>
+    [Fact]
+    public void A_documentation_only_change_starts_every_job_and_skips_its_work()
+    {
+        var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
+
+        // The key, not the word: the file's own header explains what the filter used to be, and a
+        // search for the word would read that sentence as a filter.
+        var triggers = Triggers(workflow);
+        Assert.DoesNotContain("paths-ignore:", triggers, StringComparison.Ordinal);
+        Assert.DoesNotContain("paths:", triggers, StringComparison.Ordinal);
+
+        var jobs = JobBlocks(workflow);
+
+        Assert.Equal(
+            ["auth-flows", "build-and-test", "image-scan", "restore-drill", "runtime-images"],
+            jobs.Keys.Order(StringComparer.Ordinal));
+
+        foreach (var (name, block) in jobs)
+        {
+            Assert.True(
+                block.Contains("bash ./scripts/docs-only.sh", StringComparison.Ordinal),
+                $"{name} does not ask whether the change is documentation");
+            Assert.True(
+                block.Contains("if: steps.scope.outputs.documentation != 'true'", StringComparison.Ordinal),
+                $"{name} has no step that waits for the scope answer");
+            Assert.True(
+                block.Contains("Documentation only - nothing to run", StringComparison.Ordinal),
+                $"{name} does not say in a step of its own that it measured nothing");
+        }
+    }
+
+    /// <summary>
+    /// The same rule in the other workflow whose job name is one of the seven: a skipped run leaves
+    /// that check absent, so a docs-only change starts this job and skips the rehearsal.
+    /// </summary>
+    [Fact]
+    public void The_release_rehearsal_starts_on_a_documentation_only_change_too()
+    {
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), ".github", "workflows", "release-rehearsal.yml"));
+
+        Assert.DoesNotContain("paths-ignore", workflow, StringComparison.Ordinal);
+        Assert.Contains("bash ./scripts/docs-only.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("if: steps.scope.outputs.documentation != 'true'", workflow, StringComparison.Ordinal);
+        Assert.Contains("run: ./scripts/release-rehearsal.sh", workflow, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The decision itself, with no repository history: root-level markdown and docs/ are
+    /// documentation, and knowledge-base/ is not, because its markdown is corpus data the suite reads.
+    /// </summary>
+    [Theory]
+    [InlineData("README.md\ndocs/design.md\n", "documentation=true")]
+    [InlineData("plan.md\nprogress.md\n", "documentation=true")]
+    [InlineData("docs/design.md\ndocs/operations.md\n", "documentation=true")]
+    [InlineData("knowledge-base/kb-0001.md\n", "documentation=false")]
+    [InlineData("README.md\nsrc/AIEnabledRma.Web/Program.cs\n", "documentation=false")]
+    [InlineData("docs/design.md\ntools/DbAdmin/Program.cs\n", "documentation=false")]
+    [InlineData("LICENSE\n", "documentation=false")]
+    public void The_scope_script_says_which_changes_are_documentation_only(string changed, string expected)
+    {
+        var (exit, output, error) = RunWithInput(changed, "bash", "scripts/docs-only.sh", "--paths");
+
+        Assert.Equal(0, exit);
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+
+        // The decision is on stdout, where a caller reads it; a diagnostic on that stream would be
+        // read as the answer.
+        Assert.DoesNotContain("documentation=", error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The text between the top-level <c>on:</c> key and the next top-level key, so a <c>branches:</c>
     /// under some future step cannot satisfy the assertion.
     /// </summary>
@@ -233,6 +310,61 @@ public sealed class CiWorkflowTests
         Assert.True(end > start, "the on: block has no end");
 
         return workflow[start..end];
+    }
+
+    /// <summary>
+    /// The jobs of a workflow, keyed by name. Read from the <c>jobs:</c> key onwards, because the
+    /// workflow-level <c>concurrency:</c> block also carries two-space keys.
+    /// </summary>
+    private static Dictionary<string, string> JobBlocks(string workflow)
+    {
+        var start = workflow.IndexOf("\njobs:", StringComparison.Ordinal);
+
+        Assert.True(start >= 0, "the workflow has no jobs: block");
+
+        workflow = workflow[start..];
+
+        var headers = Regex.Matches(workflow, @"(?m)^  (?<name>[a-z][a-z0-9-]*):");
+        var jobs = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        for (var index = 0; index < headers.Count; index++)
+        {
+            var header = headers[index];
+            var end = index + 1 < headers.Count ? headers[index + 1].Index : workflow.Length;
+
+            jobs[header.Groups["name"].Value] = workflow[header.Index..end];
+        }
+
+        return jobs;
+    }
+
+    private static (int ExitCode, string Output, string Error) RunWithInput(
+        string input, string file, params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(file)
+        {
+            WorkingDirectory = RepositoryRoot(),
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException($"{file} could not be started.");
+
+        process.StandardInput.Write(input);
+        process.StandardInput.Close();
+
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, error);
     }
 
     private static string WorkflowFile(string root) => Path.Combine(root, ".github", "workflows", "ci.yml");

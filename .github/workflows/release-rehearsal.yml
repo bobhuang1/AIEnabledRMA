@@ -16,13 +16,9 @@ name: release-rehearsal
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "*.md"
-      - "docs/**"
   pull_request:
-    paths-ignore:
-      - "*.md"
-      - "docs/**"
+  # No path filter: a skipped run leaves a required check absent rather than green, and this job's
+  # check is one of the seven. A documentation-only change starts it and skips the rehearsal below.
   workflow_dispatch:
 
 permissions:
@@ -43,6 +39,21 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The scope step below diffs against the commit this change came from.
+          fetch-depth: 0
+
+      # A documentation-only change cannot break a rollback, but a path filter would leave this
+      # required check absent instead of green. So the job starts and asks, and the rehearsal waits
+      # for the answer.
+      - name: Does this change touch anything but documentation?
+        id: scope
+        run: bash ./scripts/docs-only.sh "${{ github.event_name }}" "${{ github.event.before }}" "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
+
+      - name: Documentation only - nothing to rehearse
+        if: steps.scope.outputs.documentation == 'true'
+        run: echo "This change touches only documentation, so no deploy and no rollback ran."
 
       - name: Deploy twice, roll back twice, and check what the rollback promised
+        if: steps.scope.outputs.documentation != 'true'
         run: ./scripts/release-rehearsal.sh

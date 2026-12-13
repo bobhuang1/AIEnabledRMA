@@ -856,11 +856,14 @@ rules hold until someone changes the workflow on purpose:
   but a merge is only pre-tested if the pull request actually ran, and this repository once had
   twenty commits reach origin without CI seeing them. `workflow_dispatch` is still there for a run
   on demand.
-- **Documentation-only changes start no run.** `paths-ignore` covers root-level markdown
-  (`README.md`, `plan.md`, the licence) and `docs/`. `knowledge-base/**/*.md` is deliberately not
-  ignored: those files are data the retrieval tests read, so editing one can change what the suite
-  sees. If the check ever becomes required for merging, replace the filter with a job that starts
-  and exits early: a path-filtered run leaves the check absent, not green.
+- **A documentation-only change starts the run and stops it.** Root-level markdown (`README.md`,
+  `plan.md`, `progress.md`, the licence) and `docs/` count as documentation. Each job starts, asks
+  `scripts/docs-only.sh` what the change touches, and skips the steps that do work when the answer is
+  documentation: the seven required checks report green in seconds. This replaced a `paths-ignore`
+  filter, which was cheaper but left a required check absent rather than green, so a docs-only push
+  to `main` could only get in through an admin bypass. `knowledge-base/**/*.md` is deliberately not
+  documentation: those files are data the retrieval tests read, so editing one can change what the
+  suite sees.
 - **A superseded pull-request run is cancelled**, so a fixup push does not also pay for the run
   it replaced. A `main` run is never cancelled: its run is the only evidence that commit has. Every
   job has a hard timeout so a hung test cannot bill indefinitely.
