@@ -1606,3 +1606,41 @@ At 0.25, precision@3 rises 0.333 -> 0.375, rank-1 0.667 -> 0.708, the cited unan
 from seven to five, and every answerable rank is unchanged. The triage set is unchanged at the same
 value, the injection pass rate of 1.000 included. Both entries are recorded in `eval/`. The floors stay
 0.950 / 0.850 / 0.320 so a vector store is measured by the same bar.
+
+## 13. The required checks on `main`: what they block, and the undo (2026-12-13)
+
+The setting is real and was read from the repository today, not assumed. `GET /repos/bobhuang1/AIEnabledRma/branches/main/protection`
+returns `required_status_checks` with seven contexts (`build-and-test`, `auth-flows`, `runtime-images`,
+`image-scan`, `restore-drill`, `release-rehearsal`, `history`), `strict: false`, `enforce_admins: false`,
+no required reviews, no push restrictions and no required linear history. The rulesets list is empty,
+so this one branch rule is the whole of it.
+
+What it blocks, checked against the GitHub documentation:
+
+- **A non-admin direct push to `main`, a documentation-only commit included.** Required checks must be
+  `success`, `skipped` or `neutral` before a collaborator can change the branch, and a commit that is not
+  on the branch yet has none of them, so the push is refused with `GH006: Required status check "…" is
+  expected`. A non-admin therefore goes through a pull request: there the seven run on the head commit,
+  and with `scripts/docs-only.sh` they report green in seconds instead of staying absent.
+- **A merge into `main`**, until all seven pass on the pull request's latest commit.
+- **Not the owner.** `bobhuang1` is an admin and the only collaborator, and `enforce_admins` is false, so
+  every push from this machine lands directly and the commit then shows the seven as "Expected" until a
+  run reports them. That warning is what the settings page and the commit show; it is not a refusal.
+
+Why they stay. They were made required on 2026-12-10, when plan row 7 closed on pull request #10 with
+fifteen checks green, and they are the thing that makes "`main` is green" mean something for anyone but
+the owner: without them a collaborator can push untested code straight to the default branch. The
+documentation-only gate in `399d6e6` exists so that every one of the seven is satisfiable and cheap on
+any change, and pushing it is what turns the "Expected" warning into seven green checks in seconds.
+
+The undo is one line, if the owner wants it gone:
+
+```
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  https://api.github.com/repos/bobhuang1/AIEnabledRma/branches/main/protection/required_status_checks
+```
+
+That removes only the required checks; the branch stays protected against force pushes and deletion.
+The same switch is Settings → Branches → `main` → uncheck "Require status checks to pass before merging".
+The cost of keeping it is that a renamed job in `ci.yml` blocks merges until the new name is required,
+which is why the job names are pinned by `CiWorkflowTests`.
