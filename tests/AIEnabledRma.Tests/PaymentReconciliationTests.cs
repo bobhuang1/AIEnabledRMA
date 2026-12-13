@@ -350,6 +350,30 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
         Assert.Equal(2, await check.ReviewItems.CountAsync(Ct));
     }
 
+    /// <summary>
+    /// The summary line is the only record a quiet run leaves. A filed item speaks for itself, but a
+    /// run that found nothing writes no item and no warning, so a log that says nothing and a run
+    /// that did nothing read the same from the operator's side.
+    /// </summary>
+    [Fact]
+    public async Task The_summary_line_counts_what_the_run_looked_at()
+    {
+        var agreed = await AuthoriseAsync();
+        await SeedAsync(RmaRequestStatus.AwaitingShipment, agreed, Now.AddDays(-3));
+
+        var drifted = await AuthoriseAsync();
+        await SeedAsync(RmaRequestStatus.Approved, drifted, Now.AddHours(-7));
+        Assert.True((await _gateway.CaptureAsync(drifted, Ct)).IsSuccess);
+
+        var log = new RecordingLogger();
+
+        await ReconcileAsync(logger: log);
+
+        Assert.Equal(
+            "Payment reconciliation: 2 checked, 1 agreed, 1 disagreed, 0 unanswered",
+            Assert.Single(log.Information));
+    }
+
     private async Task<string> AuthoriseAsync()
     {
         var receipt = await _gateway.AuthorizeAsync(
@@ -423,6 +447,8 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
     {
         public List<string> Warnings { get; } = [];
 
+        public List<string> Information { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -434,6 +460,11 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
+            if (logLevel == LogLevel.Information)
+            {
+                Information.Add(formatter(state, exception));
+            }
+
             if (logLevel == LogLevel.Warning)
             {
                 Warnings.Add(formatter(state, exception));

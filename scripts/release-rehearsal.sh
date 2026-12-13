@@ -161,6 +161,12 @@ AI_PROVIDER=openai-compatible
 AI_BASE_URL=https://llm.rehearsal.invalid/v1
 EOF
 
+# The audit fingerprint key (S4), derived from a phrase rather than written as a key: a literal
+# base64 value here would be the same shape as the secret it stands in for, and this file is
+# scanned for those. It is base64 of more than 32 bytes, and a value no deployment should hold.
+printf 'MCP_AUDIT_HASH_KEY=%s\n' \
+    "$(printf 'release-rehearsal-audit-hash-key-not-a-secret' | base64 | tr -d '\n')" >>"$ENV_FILE"
+
 # The one change to the pack: the proxy publishes nothing. The pack would otherwise take ports 80
 # and 443, which a host running the real stack is already using, and the rehearsal would fail to
 # start rather than rehearse. `!override` replaces the list instead of appending to it.

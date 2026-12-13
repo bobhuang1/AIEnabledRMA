@@ -880,8 +880,10 @@ rules hold until someone changes the workflow on purpose:
   saved tar rather than the daemon's socket, so the script is the same command on a workstation.
 - **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
   request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
-  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows the one README line that
-  names `OperatorAuth`'s settings, as a line regex rather than a path.
+  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows two published examples - the
+  README line that names `OperatorAuth`'s settings, and the base64 placeholder the example settings used to
+  ship for `MCP_AUDIT_HASH_KEY` - as regexes rather than path exclusions, so a real secret in either file
+  still fails.
 - **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
   names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
   unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate

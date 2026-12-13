@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using AIEnabledRma.Data;
+using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Mcp;
 using Microsoft.EntityFrameworkCore;
@@ -148,6 +149,46 @@ public sealed class AuditHashAndReturnsTests
 
         // The projection loads nothing into the change tracker: no aggregate was materialised.
         Assert.Empty(read.ChangeTracker.Entries());
+    }
+
+    /// <summary>
+    /// The example settings file is copied into a deployment, so the key it ships has to be one the
+    /// host refuses. It was not: the line was base64 of a phrase, which had the shape of a key, the
+    /// length of a key and the origin of a published example — and the secret scan found it before
+    /// any test did. The refusal reads the decoded text as well as the raw value.
+    /// </summary>
+    [Fact]
+    public void The_key_in_the_example_settings_is_refused_in_production()
+    {
+        const string name = "MCP_AUDIT_HASH_KEY=";
+
+        var value = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "prod.env.example"))
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.StartsWith(name, StringComparison.Ordinal))
+            .Select(line => line[name.Length..])
+            .Single();
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            AuditArgumentHasher.FromConfiguration(value, new Environment(Environments.Production)));
+
+        Assert.Equal(ProductionSecrets.Problem(AuditArgumentHasher.ConfigurationKey), error.Message);
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null
+               && !(Directory.Exists(Path.Combine(directory.FullName, "knowledge-base"))
+                    && File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx"))))
+        {
+            directory = directory.Parent;
+        }
+
+        Assert.NotNull(directory);
+
+        return directory!.FullName;
     }
 
     private sealed class Environment(string name) : IHostEnvironment

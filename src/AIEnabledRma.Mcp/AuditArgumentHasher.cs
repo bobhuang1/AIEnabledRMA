@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using AIEnabledRma.Domain.Configuration;
 using Microsoft.Extensions.Hosting;
 
 namespace AIEnabledRma.Mcp;
@@ -76,6 +77,18 @@ public sealed class AuditArgumentHasher
         catch (FormatException)
         {
             throw new InvalidOperationException($"{ConfigurationKey} is not valid base64.");
+        }
+
+        // A key of the right shape and the wrong origin is still the example's value. The settings
+        // file used to carry one: base64, longer than the floor, and published in this repository, so
+        // a deployment that copied the file started keyed with a secret anyone can read. The example
+        // is therefore refused by name, and the decoded text is checked as well as the raw value
+        // because the marker inside a base64 example is only visible after decoding.
+        if (environment.IsProduction()
+            && (ProductionSecrets.IsPlaceholder(configured)
+                || ProductionSecrets.IsPlaceholder(Encoding.UTF8.GetString(key))))
+        {
+            throw new InvalidOperationException(ProductionSecrets.Problem(ConfigurationKey));
         }
 
         return new AuditArgumentHasher(key);
