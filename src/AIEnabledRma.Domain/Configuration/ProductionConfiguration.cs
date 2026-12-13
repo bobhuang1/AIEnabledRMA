@@ -27,9 +27,11 @@ public static class ProductionConfiguration
     /// </param>
     /// <param name="requireDatabase">Whether this host must have a database at all.</param>
     /// <param name="checkAiProvider">
-    /// Whether this host selects a chat model. The tool server does not: its tools evaluate stored
-    /// data and policy, so it has no <c>Ai</c> section to be wrong about, and applying the rule to it
-    /// would refuse a valid Production deployment for a provider it never calls.
+    /// Whether this host selects a chat model, and so whether its provider and its API key are rules
+    /// this host can fail. The tool server does not: its tools evaluate stored data and policy, so it
+    /// has no <c>Ai</c> section to be wrong about, and applying the rule to it would refuse a valid
+    /// Production deployment for a provider it never calls. The embeddings key is not behind this
+    /// flag, because the corpus is embedded by every host that reads it.
     /// </param>
     /// <param name="checkAllowedHosts">
     /// Whether this host builds absolute URLs from the request's Host header (the wizard does, for
@@ -110,12 +112,19 @@ public static class ProductionConfiguration
         // non-empty and wrong. The example prints `EMBEDDINGS_API_KEY=replace-me` as a line to
         // uncomment, so a copy that did reaches the embedding provider with this repository's own
         // value and fails on its first call, after the deployment has already reported itself up.
-        foreach (var key in new[] { "Ai:OpenAiCompatible:ApiKey", "Embeddings:ApiKey" })
+        //
+        // The model's key sits behind the provider flag above. The tool server calls no model and
+        // passes `checkAiProvider: false` for that reason, so a key it never reads is not a fault it
+        // can act on. The embeddings key stays outside the flag: every host that opens the corpus
+        // embeds, the tool server included, so a placeholder there is refused everywhere.
+        if (checkAiProvider && ProductionSecrets.IsPlaceholder(configuration["Ai:OpenAiCompatible:ApiKey"]))
         {
-            if (ProductionSecrets.IsPlaceholder(configuration[key]))
-            {
-                problems.Add(ProductionSecrets.Problem(key));
-            }
+            problems.Add(ProductionSecrets.Problem("Ai:OpenAiCompatible:ApiKey"));
+        }
+
+        if (ProductionSecrets.IsPlaceholder(configuration["Embeddings:ApiKey"]))
+        {
+            problems.Add(ProductionSecrets.Problem("Embeddings:ApiKey"));
         }
 
         return problems;

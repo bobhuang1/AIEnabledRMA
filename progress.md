@@ -5589,3 +5589,19 @@ Checks: `KnowledgeIndexTests`, `KnowledgeBaseHardeningTests`, `TriagePipelineTes
 `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `TriageGateTests` and `ScopeGuardTests` — 95 passed,
 0 failed, so recall@3 0.950, the abstention count and the injection pass rate of 1.000 all held. A new
 red case, `Product_context_in_the_query_does_not_dilute_the_coverage_floor`, fails without the field.
+
+## 2026-12-13 — The model key rule follows the provider flag
+
+The placeholder rule added for `Ai:OpenAiCompatible:ApiKey` and `Embeddings:ApiKey` applied to every
+host. The tool server composes with `checkAiProvider: false` because its tools evaluate stored data
+and policy and never call a chat model, so the model key rule could refuse a valid Production
+deployment over a value nothing there reads.
+
+The model key now sits behind the same flag as `Ai:Provider`. The embeddings rule is unchanged and
+still applies wherever the rule set is applied. `ProductionConfigurationTests` pins both directions:
+the web host is told about both keys, the tool server about the embeddings key only. The walk test
+over `deploy/prod.env.example` still refuses every shipped secret by name, because it exercises the
+full rule set.
+
+Checks: build clean with `-warnaserror`; `ProductionConfigurationTests`, `ExampleSettingsTests`,
+`WebStartupTests` and the MCP suites — 101 passed, 4 skipped (live-database tests), 0 failed.

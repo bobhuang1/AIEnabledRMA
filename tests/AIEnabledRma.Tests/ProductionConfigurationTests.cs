@@ -102,6 +102,35 @@ public sealed class ProductionConfigurationTests
     }
 
     /// <summary>
+    /// Only the model's key follows the provider flag. The tool server composes with
+    /// `checkAiProvider: false` because its tools evaluate stored data and policy and never call a
+    /// chat model, so a key nothing reads is not a fault it can report. The embeddings rule is not
+    /// narrowed by this: it applies wherever the rule set is applied.
+    /// </summary>
+    [Fact]
+    public void The_model_key_rule_follows_the_provider_flag_and_the_embeddings_rule_does_not()
+    {
+        var config = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Ai:OpenAiCompatible:ApiKey", "replace-me"),
+            ("Embeddings:ApiKey", "replace-me"));
+
+        var web = ProductionConfiguration.Problems(config);
+        var tools = ProductionConfiguration.Problems(config, checkAiProvider: false);
+
+        // The host that calls a model is told about both keys.
+        Assert.Contains(web, p => p.Contains("Ai:OpenAiCompatible:ApiKey", StringComparison.Ordinal));
+        Assert.Contains(web, p => p.Contains("Embeddings:ApiKey", StringComparison.Ordinal));
+
+        // The host that calls no model is told about neither the provider nor its key, and is still
+        // told about the embeddings key, whose rule this change left where it was.
+        Assert.DoesNotContain(tools, p => p.Contains("Ai:OpenAiCompatible:ApiKey", StringComparison.Ordinal));
+        Assert.Contains(tools, p => p.Contains("Embeddings:ApiKey", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The example env file ships live-key placeholders. Compose only checks that a value is present,
     /// so without this rule a deployment copied from the example charges nothing and signs no
     /// webhook, and the first customer to pay finds out.
