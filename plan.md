@@ -1548,3 +1548,17 @@ carries a test that fails without it. Merged with `main` at `87f0d23` on 2026-12
 **Deployment note.** The production pack now needs one more secret, `MCP_AUDIT_HASH_KEY` (base64, at least
 32 bytes, for example `openssl rand -base64 32`), and the web host's `AllowedHosts` comes from `RMA_WEB_HOST`.
 Rotating the audit key starts a new fingerprint epoch; see `docs/mcp.md`.
+
+**The branch landed on 2026-12-13.** Pull request #11 brought `efficiency-security-plan` into `main` by
+fast-forward at `ddbdc71`, after all 15 pull-request checks passed on that tip: ci `49061605691`,
+release-rehearsal `49061605655`, secrets `49061605659` and mutation `49061605886`. The last shard,
+`domain-operations`, reported no result on two reschedules because its pull-request concurrency group never
+released; a manual dispatch (run `49064190811`, job `150922564337`) ran it and measured **130 mutants, 0
+survivors**. Row 7 is therefore closed for this branch as it was for the previous one, and `main` keeps the
+seven stable jobs as its required checks.
+
+The merge needed four fixes first, and each was made at its cause: the example audit key is now a value
+Production refuses by name, the rehearsal derives its own key, two payment mutants have a test that kills
+them, and the production network keeps the proxy's fixed address out of the dynamic pool. The nightly
+`mutation` and `mutation-trials-scheduled` failures seen on `87f0d23` are the same two payment survivors, so
+they pass on the merged tip. The owner items in the table above still stand unchanged.

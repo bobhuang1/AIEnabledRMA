@@ -5345,3 +5345,39 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   production pack's web, mcp and rag healthy. The retrieval golden set is unchanged (recall@3 0.925, MRR 0.825).
 - **Not done:** E5 (template database), E7 (meter round trips) were optional; E8 (cron timing) needs the owner.
   The `auth` gate was not run on this branch.
+
+## 2026-12-13 — `efficiency-security-plan` landed on `main`
+
+- **What landed.** Pull request #11 carried the branch into `main` by fast-forward: `main` moved `87f0d23` to
+  **`ddbdc71`**, pushed at 05:27 UTC, and the pull request closed as merged. The branch held 20 commits over
+  56 files at the tip. Run `49061605691` (ci), `49061605655` (release-rehearsal), `49061605659` (secrets) and
+  `49061605886` (mutation, attempt 2) all passed on `ddbdc71`, so the 15 pull-request checks were green before
+  the merge.
+- **Four red checks, each fixed at its cause.** `5c00058` and `ddbdc71` are the two commits that closed them.
+  The audit hash key in `deploy/prod.env.example` was refused by name in Production, so the example now ships
+  a base64 string that decodes to `replace-with-a-long-random-key` and `AuditArgumentHasher` refuses that
+  value on both the raw text and the decoded bytes. `scripts/release-rehearsal.sh` now writes a derived
+  `MCP_AUDIT_HASH_KEY` into its own settings file. Two payment mutants survived at `PaymentReconciler.cs`
+  lines 176 and 177; the new summary-line test kills them. The production network gained
+  `ip_range: 172.30.0.128/25` beside its subnet, so the proxy's fixed address is out of the dynamic pool,
+  and `ReverseProxyRequiredTests` proves the pool excludes it.
+- **The secret scan found the published placeholder, not a secret.** `.gitleaks.toml` now holds two
+  allowlists: the README line and the old base64 string, both limited to their path and match. Measured:
+  gitleaks reports "no leaks found" over 402 commits.
+- **Measured on this machine.** `dotnet build AIEnabledRma.slnx -warnaserror` clean; 25 tests pass over
+  `AuditHashAndReturnsTests|PaymentReconciliationTests`; 32 tests pass over
+  `ReverseProxyRequiredTests|ReleaseRehearsalScriptTests|ImageScanScriptTests|GateScriptTests`;
+  `MCP_PROJECTS=domain-payment ./scripts/mutation.sh` reports 0 survivors of 37 mutants, exit 0;
+  `./scripts/release-rehearsal.sh` exits 0 with every check ok; and
+  `docker compose -f docker-compose.prod.yml --env-file deploy/prod.env.example config` exits 0.
+- **The shard that held the merge.** `mutation domain-operations` reported no result for 46 minutes. Attempt 2
+  of run `49061605886` left the job `pending` with no runner, because its pull-request concurrency group never
+  released. A manual dispatch, run `49064190811`, job `150922564337`, started the shard at 03:58 and finished
+  at 04:44: **130 mutants, 0 survivors, 0 never executed**, within the budget.
+- **Two nightly jobs were red on `87f0d23`, and both are closed by the same commit.** `mutation` run
+  `49009908819` failed `domain-payment` with "surviving mutants rose: 2 > 0", which is the pair `5c00058`
+  kills, and `mutation-trials-scheduled` run `49012984945` failed with it. Both shards pass on `ddbdc71`.
+- **Not done.** The eight owner items do not move: the provider key for the real eval run, the Dataverse tenant,
+  the Stripe account and its card form, a deployment that pulls `qwen2.5:1.5b-instruct`, a registry for the
+  release images, a second host for key rotation, a real domain for certificate renewal, and a named corpus
+  reviewer.
