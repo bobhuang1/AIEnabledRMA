@@ -1570,3 +1570,12 @@ provider with the repository's own value. `ProductionConfiguration.Problems` now
 placeholder `Ai:OpenAiCompatible:ApiKey` and `Embeddings:ApiKey`, and `ExampleSettingsTests` walks the
 file: each uncommented line is classified, each `${VAR:?}` the pack requires is named by the example,
 and every secret's shipped value is refused by the rule for the setting it fills, naming that setting.
+
+**A pull request now cancels its own shard (2026-12-13).** A review of pull request #11 showed that
+`mutation domain-operations` was never waiting for a runner: it was waiting for
+`mutation-mutation-domain-operations-pr-11`, the group its own previous push still held. Run
+`49059786248` ran that shard from 03:12:23 to 04:02:17; the next push's shard could not start, showed as
+"queued" with no runner, and the attempt that finally ran started two seconds after the older job
+released the group. `cancel-in-progress` is now an expression that cancels on a pull request and stays
+`false` for the nightly and for dispatches, matching `ci.yml` and `secrets.yml`; `MutationGateTests`
+pins the expression.

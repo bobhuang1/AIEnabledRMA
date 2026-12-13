@@ -680,8 +680,10 @@ and a shard it cannot reach says so in a step of its own and measures nothing: e
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on the pull request rather than on the run: a review cannot be
 cancelled by — or wait hours behind — the nightly measurement of the same shard, and a second push
-supersedes its own waiting run instead of queueing another full set of shards behind the first, while a
-run that has started is never killed.
+cancels its own predecessor on the same shard instead of queueing behind it. That last part was learned
+the hard way on 2026-12-13: two pushes to one pull request put `domain-operations` in one group, the
+older held it for 50 minutes, and the newer job waited as "queued" with no runner until the older
+finished, so the flag now cancels on a pull request and stays false for the nightly and for dispatches.
 
 The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
 once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs

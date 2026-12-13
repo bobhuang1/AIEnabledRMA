@@ -5403,3 +5403,33 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   Replacing the audit key with 32 random bytes of base64 makes the walk fail alone, with
   "MCP_AUDIT_HASH_KEY's example value carries no marker a rule could recognise, so a copy would be
   accepted". No mutation shard mutates `Domain/Configuration`, so no filter and no budget changed.
+
+## 2026-12-13 — Why `mutation domain-operations` waited on pull request #11
+
+- **The shard was not waiting for a runner.** It was waiting for its concurrency group. Pull request #11
+  carried two pushes, and both put `domain-operations` in `mutation-mutation-domain-operations-pr-11`,
+  because the group is keyed on the pull request so a newer push supersedes a waiting one. Run
+  `49059786248` (head `5c00058`) started its `domain-operations` job `150908378200` at 03:12:23 and
+  finished at 04:02:17, so the group was held for 50 minutes.
+- **The next push could not start that one shard.** Run `49061605886` (head `ddbdc71`) began at 03:27:30.
+  Its seven other shards started at 03:27:33 and finished within two minutes, because their groups were
+  free. `domain-operations` could not start: `cancel-in-progress: false` protects the running job, so the
+  newer job queued behind it, and GitHub shows a queued job as "waiting for a runner". Re-running the
+  workflow did not help — the re-run joined the same group and queued in the same place, and GitHub
+  cancelled the first attempt's job `150914274095` at 03:52:49 as part of the re-run.
+- **The timing is exact.** Attempt 2's `domain-operations` job `150921280749` started at **04:02:19**, two
+  seconds after the older job released the group at 04:02:17, and ran to 04:41:23. That is 35 minutes of
+  waiting on a check that reads as a missing runner, and 39 minutes of work once it started.
+- **The fix.** `cancel-in-progress` on the mutation job is now
+  `${{ github.event_name == 'pull_request' }}`, the expression `ci.yml`, `secrets.yml` and
+  `release-rehearsal.yml` already use. A second push cancels its predecessor's shard and starts at once; a
+  nightly or a dispatch keeps `false`, because a measurement is the number itself and is not thrown away
+  for a newer dispatch. The cost is the cancelled shard on a commit the review has moved past.
+- **Pinned.** `MutationGateTests.The_concurrency_group_is_per_shard_so_one_dispatch_cannot_displace_another`
+  and `A_shard_this_dispatch_did_not_name_waits_in_its_own_group` now read the full `cancel-in-progress`
+  value and require the expression, so a bare `true` fails them. The workflow comment carries the run ids
+  and the timings, and `README.md` says the same.
+- **Measured.** `dotnet build AIEnabledRma.slnx -warnaserror` clean, 0 warnings; 69 tests pass over
+  `MutationGateTests|CiWorkflowTests`. Setting the value back to `false` fails both group tests with
+  `Expected: "${{ github.event_name == 'pull_request' }}" / Actual: "false"`, so the pin holds. The change
+  is in the workflow and its pins, so no shard's config or budget moved.

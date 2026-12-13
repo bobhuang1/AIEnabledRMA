@@ -589,6 +589,13 @@ public sealed class MutationGateTests
     /// `cancel-in-progress: false` set, because that flag protects a running job and not a pending
     /// one. The group names the shard now, so the only run a dispatch can displace is another
     /// dispatch for the same shard, which is the one it means to replace.
+    /// <para>
+    /// Since 2026-12-13 the flag is an expression, not `false`: a pull request cancels its own
+    /// predecessor on the shard. A predecessor that is still *running* is never cancelled by the
+    /// group, so the newer shard waited on pull request #11 for 35 minutes behind the older push's
+    /// domain-operations job and the check list showed it as queued with no runner. A measurement of
+    /// a replaced commit has no reader; a review's shard about the newest commit has one.
+    /// </para>
     /// </remarks>
     [Fact]
     public void The_concurrency_group_is_per_shard_so_one_dispatch_cannot_displace_another()
@@ -603,14 +610,20 @@ public sealed class MutationGateTests
 
         var jobGroup = Regex.Match(
             workflow,
-            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>\S+)",
+            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>[^\r\n]+)",
             RegexOptions.CultureInvariant);
 
         Assert.True(jobGroup.Success, "the mutation job declares no concurrency group");
 
         // Without the shard in the name every shard shares one group again, which is the bug.
         Assert.Contains("matrix.project", jobGroup.Groups["group"].Value, StringComparison.Ordinal);
-        Assert.Equal("false", jobGroup.Groups["cancel"].Value);
+        // A pull request cancels its predecessor on the same shard, and a measurement does not: a
+        // review's shard about a replaced commit is work with no reader, while a nightly or a
+        // dispatch is the number itself. The expression is written out, so a bare `true` - which
+        // would cancel a running measurement - fails here.
+        Assert.Equal(
+            "${{ github.event_name == 'pull_request' }}",
+            jobGroup.Groups["cancel"].Value);
     }
 
     /// <summary>
@@ -633,7 +646,7 @@ public sealed class MutationGateTests
 
         var jobGroup = Regex.Match(
             workflow,
-            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>\S+)",
+            @"(?m)^    concurrency:\r?\n      group: (?<group>[^\r\n]+)\r?\n      cancel-in-progress: (?<cancel>[^\r\n]+)",
             RegexOptions.CultureInvariant);
 
         Assert.True(jobGroup.Success, "the mutation job declares no concurrency group");
@@ -665,11 +678,19 @@ public sealed class MutationGateTests
         Assert.Contains("github.event.pull_request.number", group, StringComparison.Ordinal);
         Assert.DoesNotContain("github.run_id", group, StringComparison.Ordinal);
 
-        // Which is why cancel-in-progress can stay false: a newer push cancels the waiting run by
-        // joining its group, and the run that is executing - a running review or a measurement - is
-        // never killed. Two pull requests have different numbers, so one review cannot cancel another
-        // review's waiting run either.
-        Assert.Equal("false", jobGroup.Groups["cancel"].Value);
+        // A newer push cancels the waiting run by joining its group, and that was the only case the
+        // flag had to allow for until 2026-12-13: two pushes to pull request #11 ran domain-operations
+        // in one group, the older held it for 50 minutes, and the newer job sat queued with no runner
+        // until the older finished. So a pull request cancels its own predecessor on the shard, and a
+        // measurement - nightly or dispatch - still never is killed. Two pull requests have different
+        // numbers, so one review cannot cancel another review's shard.
+        // A pull request cancels its predecessor on the same shard, and a measurement does not: a
+        // review's shard about a replaced commit is work with no reader, while a nightly or a
+        // dispatch is the number itself. The expression is written out, so a bare `true` - which
+        // would cancel a running measurement - fails here.
+        Assert.Equal(
+            "${{ github.event_name == 'pull_request' }}",
+            jobGroup.Groups["cancel"].Value);
 
         // The whole expression, not its pieces: a fallback that returned the shard's own group, or a
         // branch that put `not-named-` where it does not name the stub's group, would still contain

@@ -76,8 +76,9 @@ jobs:
     # job ever started. `matrix` is not available in a workflow-level concurrency block, so the group
     # lives on the job: two dispatches for one shard still serialise and still replace each other's
     # waiting run, which is the same shard measuring twice, and two for different shards never meet.
-    # cancel-in-progress stays false — a running measurement is hours of work and a newer dispatch is
-    # not a reason to throw it away.
+    # cancel-in-progress stays false for a measurement — a running one is hours of work and a newer
+    # dispatch is not a reason to throw it away. A pull request is not a measurement, and it sets the
+    # flag to cancel its own predecessor (see the paragraphs below).
     #
     # A job takes its group before its steps run, so the stub every dispatch starts for a shard it did
     # not name holds that shard's group while it waits to skip its step, and a pending run in the group
@@ -100,13 +101,27 @@ jobs:
     # pull-request runs ever met, so each push queued a full set of shards behind the last and the
     # review's check list carried a run per push, most of them about code already replaced. With the
     # pull request in the group the newer push joins the group its predecessor is waiting in, and
-    # GitHub cancels that waiting run - the one cancellation `cancel-in-progress: false` does not stop,
-    # and the reason it can stay false: a run that has started is never killed, only one that had not.
-    # Two pull requests carry different numbers, so one review cannot cancel another review's waiting
-    # run either.
+    # GitHub cancels that waiting run. Two pull requests carry different numbers, so one review cannot
+    # cancel another review's waiting run either.
+    #
+    # A waiting run is not the only case, and on 2026-12-13 the other one blocked a review for 35
+    # minutes. Pull request #11 carried two pushes. Run 49059786248 started domain-operations at
+    # 03:12:23 and held `mutation-mutation-domain-operations-pr-11` until 04:02:17. The next push, run
+    # 49061605886, started at 03:27:30 and its seven other shards ran within seconds, because their
+    # groups were free; the operations job could not start at all. With `cancel-in-progress: false`
+    # the newer shard waits for the running one, and GitHub shows it as queued with no runner - which
+    # reads as an infrastructure fault, not as a queue. The attempt that finally ran started at
+    # 04:02:19, two seconds after the older job released the group, and re-running the workflow did
+    # not help: the re-run joined the same group and waited in the same place.
+    #
+    # So a pull request cancels its predecessor on the same shard, and the nightly and every dispatch
+    # keep `cancel-in-progress: false`. A review's shard about a commit the pull request has already
+    # replaced is work with no reader; a measurement is not, which is why the expression names the
+    # event rather than the flag being true everywhere. The cost is the cancelled run's shard on a
+    # commit the review has moved past, and the runner time already spent on it.
     concurrency:
       group: mutation-${{ github.workflow }}-${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && matrix.project || format('not-named-{0}', matrix.project) }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'shared' }}
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
     # One job per shard, because 360 minutes is a job's ceiling and not a run's. As one job the six
     # shards are the sum of their filters: costed from this runner's own measurement (121.6 minutes
