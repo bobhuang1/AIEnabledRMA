@@ -15,13 +15,13 @@ public sealed class AnonymousLookupBoundsTests : IAsyncLifetime
 {
     private static readonly DateOnly Anchor = DateOnly.FromDateTime(DateTime.UtcNow);
 
-    private readonly LiveDatabase _database = new("rma_lookup_bounds");
+    // Migrated and seeded once into a template, copied per test (plan E5).
+    private readonly LiveDatabase _database = new("rma_lookup_bounds", MigrateAndSeedTemplate);
 
-    public async ValueTask InitializeAsync()
+    public async ValueTask InitializeAsync() => await _database.InitializeAsync();
+
+    private static async Task MigrateAndSeedTemplate(RmaDbContext db)
     {
-        await _database.InitializeAsync();
-
-        await using var db = _database.CreateContext();
         await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
         await DemoDataSeeder.SeedAsync(db, TestContext.Current.CancellationToken, Anchor);
     }

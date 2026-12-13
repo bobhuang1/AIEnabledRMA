@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Tools.DbAdmin;
 using Microsoft.EntityFrameworkCore;
@@ -14,15 +15,14 @@ public sealed class DbAdminStatsTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 12, 0, 0, TimeSpan.Zero);
 
-    private readonly LiveDatabase _database = new("rma_stats");
+    // Migrated once into a template and copied per test (plan E5): the copy keeps a database per
+    // test, so no test reads another's rows, without paying for the migration each time.
+    private readonly LiveDatabase _database = new("rma_stats", MigrateTemplate);
 
-    public async ValueTask InitializeAsync()
-    {
-        await _database.InitializeAsync();
+    public async ValueTask InitializeAsync() => await _database.InitializeAsync();
 
-        await using var db = _database.CreateContext();
-        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
-    }
+    private static Task MigrateTemplate(RmaDbContext db) =>
+        db.Database.MigrateAsync(TestContext.Current.CancellationToken);
 
     public async ValueTask DisposeAsync() => await _database.DisposeAsync();
 

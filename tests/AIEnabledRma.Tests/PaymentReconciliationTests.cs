@@ -19,20 +19,19 @@ public sealed class PaymentReconciliationTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly LiveDatabase _database = new("rma_reconcile");
+    // Migrated once into a template and copied per test (plan E5): the copy keeps a database per
+    // test, so no test reads another's rows, without paying for the migration each time.
+    private readonly LiveDatabase _database = new("rma_reconcile", MigrateTemplate);
 
     private readonly AIEnabledRma.Ai.FakePaymentGateway _gateway =
         new(NullLogger<AIEnabledRma.Ai.FakePaymentGateway>.Instance);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public async ValueTask InitializeAsync()
-    {
-        await _database.InitializeAsync();
+    public async ValueTask InitializeAsync() => await _database.InitializeAsync();
 
-        await using var db = _database.CreateContext();
-        await db.Database.MigrateAsync(Ct);
-    }
+    private static Task MigrateTemplate(RmaDbContext db) =>
+        db.Database.MigrateAsync(Ct);
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
 
