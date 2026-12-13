@@ -1644,3 +1644,41 @@ That removes only the required checks; the branch stays protected against force 
 The same switch is Settings → Branches → `main` → uncheck "Require status checks to pass before merging".
 The cost of keeping it is that a renamed job in `ci.yml` blocks merges until the new name is required,
 which is why the job names are pinned by `CiWorkflowTests`.
+
+**The second signal, measured and rejected (2026-12-13).** A share that weights each word by the idf
+the score uses - so a word the corpus has never seen counts most - was measured the same way. At 0.15
+it keeps recall@3 0.950 and cuts the cited unanswerable questions from five to three (precision@3
+0.417, rank-1 0.750), better than the plain share on the retrieval set. On the triage set it fails the
+case the plain share passes: the injection pass rate falls to 0.500, because the triage question that
+case needs is long and most of its words are common, so the share reads thin. That is the raw score
+floor in a different coat - it reads the corpus's statistics - and the triage set refuses it. The
+plain share is the one both sets hold.
+
+**Why the floor cannot cite none of the eight.** The cases overlap on every lexical statistic. rq-029
+("the label is wrinkled and it beeps without reading the code") is a hit whose best article covers
+0.50 of the question with two words; rq-045 ("how do I change the email address on my subscription")
+covers exactly 0.50 with two words and is a question the corpus cannot answer. Two matches and three
+misses each. rq-046 matches "refund", which is in the corpus once, in an article that lists refunds
+only as something the assistant cannot decide. No share of shared words separates those pairs, and a
+rule built from the pairs that do would be fitted to the golden set. What is left is a vocabulary the
+corpus lacks or a model that reads the question, and that is a change of its own.
+
+**The proof: a red case and a mutant (2026-12-13).**
+
+- Red case:
+  `KnowledgeIndexTests.A_question_the_corpus_cannot_answer_returns_nothing_at_the_coverage_floor`.
+  The question "can I get a refund because the unit arrived late" shares one word, "unit", with a
+  one-article corpus. With the coverage test removed from `Search` the test fails with
+  `Assert.Empty() Failure: Collection was not empty`; with it restored the test passes and the same
+  article still answers "the unit will not power on". The other facts in the class pin the boundary
+  (an article at exactly the floor is kept) and the default (0.25).
+- Mutant: Stryker over `src/AIEnabledRma.Rag/KnowledgeIndex.cs`, with `KnowledgeIndexTests`,
+  `RetrievalGoldenSetTests`, `TriageGoldenSetTests` and `RetrievalCostTests` as the test filter (a
+  temporary `mutation/stryker-rag-retrieval.json`, not committed). Measured: 138 mutants, 95
+  detected, 43 survived, **none of the survivors on the new signal**. The abstention line alone
+  carries six mutants and all six are killed: `||` to `&&`, the negation, `Count == 0` to `!=`, `<` to
+  `>`, `<` to `<=`, and `Max` to `Min`. `Coverage` kills `Count == 0` to `!=`, `||` to `&&` and the
+  division to a multiplication; its one survivor is the empty-question guard, and removing it returns
+  NaN for a question with no words, which never reaches a candidate. The remaining survivors are in
+  ranking, related expansion and snippet code this change does not touch, so the run is a measurement
+  and not a budget, and no shard was added.

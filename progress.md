@@ -5489,3 +5489,30 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
 - **Pinned.** `KnowledgeIndexTests` adds four facts: an unanswerable question returns nothing at the
   floor, the same floor gives the same decision on a corpus of one article and one of six, an article
   covering exactly the floor is kept, and the default is the measured 0.25.
+
+## 2026-12-13 — The abstention floor, tried a second way, and proved
+
+- **The plain share stands.** `MinimumCoverage` 0.25 (a share of the question's own words) keeps
+  recall@3 0.950 (38/40), MRR 0.850, precision@3 0.375, rank-1 0.708 and cuts the cited unanswerable
+  questions from seven to five (rq-041 and rq-043 now abstain beside rq-042).
+- **The idf-weighted share was measured and rejected.** Weighing each word by the idf the score uses:
+  at 0.15, recall@3 0.950, precision@3 0.417, rank-1 0.750, cited unanswerable 3/8 — better on the
+  retrieval set. Measured on the triage set at the same 0.15: class agreement 0.957, recall@6 0.952,
+  **injection pass rate 0.500**. A long triage question with common words reads as thin coverage,
+  which is the failure the raw score floor had, so the weighting is out. Numbers from
+  `dotnet test ... --filter "FullyQualifiedName~The_registered_retriever_meets_the_recorded_recall_at_three|FullyQualifiedName~The_registered_pipeline_meets_the_recorded_triage_baseline"`
+  and from a temporary sweep in steps of 0.05 over both sets.
+- **Why five of eight still cite.** rq-029 (a hit) and rq-045 (unanswerable) both cover 0.50 of their
+  question with two words and miss three; rq-046's "refund" exists once in the corpus, in the article
+  that lists what the assistant cannot decide. The pairs overlap on every lexical statistic, so a
+  floor cannot separate them without being fitted to the set.
+- **The red case.** Deleting `&& scored.Max(x => x.Coverage) < _options.MinimumCoverage` from
+  `Search` makes `KnowledgeIndexTests.A_question_the_corpus_cannot_answer_returns_nothing_at_the_coverage_floor`
+  fail with `Assert.Empty() Failure: Collection was not empty` (one shared word, "unit", is enough for
+  a citation); restored, it passes, and the same article still answers the question it can answer.
+- **The mutant.** Stryker over `KnowledgeIndex.cs` with a temporary
+  `mutation/stryker-rag-retrieval.json` (deleted after the run; no shard or budget committed):
+  138 mutants, 95 detected, 43 survived, none on the new signal. The abstention line's six mutants are
+  all killed (`||`→`&&`, negation, `== 0`→`!=`, `<`→`>`, `<`→`<=`, `Max`→`Min`), and `Coverage` kills
+  three of its four. The survivors are in ranking, expansion and snippet code this change does not
+  touch.

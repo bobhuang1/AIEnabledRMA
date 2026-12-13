@@ -33,18 +33,26 @@ public sealed class KnowledgeIndexTests
 
     /// <summary>
     /// A question the corpus cannot answer comes back with nothing: the best article has to contain a
-    /// share of the question's own words, and a question about a refund shares almost none of them with
-    /// an article about a charging cradle.
+    /// share of the question's own words, and a question about a refund shares one word, "unit", with
+    /// an article about a unit that will not power on.
     /// </summary>
+    /// <remarks>
+    /// This is the red case for the floor. With the coverage test removed from
+    /// <see cref="KnowledgeIndex.Search"/> the first assertion fails with three citations for a
+    /// question the corpus cannot answer, because one shared word is enough for BM25 to rank it.
+    /// </remarks>
     [Fact]
     public void A_question_the_corpus_cannot_answer_returns_nothing_at_the_coverage_floor()
     {
         var index = Build(
-            [TestData.Article("kb-0001", body: "the charge light blinks amber when the cradle contacts are dirty")],
+            [TestData.Article("kb-0001", body: "the unit will not power on and the indicator is dark")],
             retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
 
+        // One shared word out of four is not an answer, and without the floor it is a citation.
         Assert.Empty(index.Search(Query("can I get a refund because the unit arrived late")).Articles);
-        Assert.NotEmpty(index.Search(Query("the charge light blinks amber")).Articles);
+
+        // The same article, asked about what it says, is still an answer.
+        Assert.NotEmpty(index.Search(Query("the unit will not power on")).Articles);
     }
 
     /// <summary>

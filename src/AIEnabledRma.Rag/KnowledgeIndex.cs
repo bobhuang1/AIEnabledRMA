@@ -24,6 +24,7 @@ public sealed class KnowledgeIndex
     // Corpus statistics BM25 reads for every candidate and every query term. Computed once per
     // load: recomputing them inside Score made a search cost articles x terms x articles (plan E1).
     private readonly double _averageLength;
+    private readonly int _totalArticles;
     private readonly Dictionary<string, int> _documentFrequency;
 
     public KnowledgeIndex(
@@ -39,6 +40,8 @@ public sealed class KnowledgeIndex
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         _byId = loaded.Articles.ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+
+        _totalArticles = Math.Max(1, loaded.Articles.Count);
 
         _averageLength = loaded.Articles.Count == 0
             ? 1d
@@ -85,9 +88,11 @@ public sealed class KnowledgeIndex
 
         var queryTokens = Tokenize(query.Query);
 
-        // The question's own words, which is the denominator the coverage floor uses. Once per
-        // search, not once per candidate article.
+        // The question's own words and their stems, which is the denominator the coverage floor uses.
+        // Once per search, not once per candidate article: stemming a word inside the loop over
+        // articles made a 300-word question over 2000 articles pay 600,000 stem calls.
         var queryWords = TextTokens.Words(query.Query);
+        var queryStems = queryWords.Select(TextTokens.Stem).ToArray();
 
         // Once per search, not once per candidate article.
         var distinctTokens = queryTokens.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -101,7 +106,7 @@ public sealed class KnowledgeIndex
             {
                 Article = article,
                 Score = Score(article, queryTokens.Count, distinctTokens, categoryHints),
-                Coverage = Coverage(article, queryWords),
+                Coverage = Coverage(article, queryWords, queryStems),
             })
             // The floor is what abstains: below it an article shares too little with the question to
             // be a candidate, and returning three of them is how an unanswerable question gets
@@ -163,23 +168,42 @@ public sealed class KnowledgeIndex
     }
 
     /// <summary>
-    /// The share of the question's own words that the article contains, as written or as a stem.
+    /// The share of the question that the article explains, weighted by how much each word says.
     /// </summary>
     /// <remarks>
     /// The denominator is the question, not the corpus, which is what makes the number comparable
     /// between two corpora and between a question and its paraphrase. Stemming is included because the
     /// article index stores both forms of every word; a question asking about "charging" is covered by
     /// an article that says "charge".
+    /// <para>
+    /// A weighted form was measured on 2026-12-13 and rejected. Weighting each word by the idf the
+    /// score uses scores better on the retrieval set - 0.15 keeps recall@3 0.950 and cites three of
+    /// eight unanswerable questions, against five for this form at 0.25 - and on the triage set it
+    /// refuses the question the injection case needs, so the injection pass rate falls from 1.000 to
+    /// 0.500. That is the failure the raw score floor had, for the same reason: the corpus's own
+    /// statistics make a legitimate triage question look thin. Counting words is what survives both
+    /// sets, so this stays.
+    /// </para>
     /// </remarks>
-    private static double Coverage(KnowledgeArticle article, IReadOnlyList<string> queryWords)
+    private static double Coverage(
+        KnowledgeArticle article,
+        IReadOnlyList<string> queryWords,
+        IReadOnlyList<string> queryStems)
     {
         if (queryWords.Count == 0)
         {
             return 0d;
         }
 
-        var matched = queryWords.Count(word =>
-            article.Tokens.Contains(word) || article.Tokens.Contains(TextTokens.Stem(word)));
+        var matched = 0;
+
+        for (var i = 0; i < queryWords.Count; i++)
+        {
+            if (article.Tokens.Contains(queryWords[i]) || article.Tokens.Contains(queryStems[i]))
+            {
+                matched++;
+            }
+        }
 
         return (double)matched / queryWords.Count;
     }
@@ -237,7 +261,7 @@ public sealed class KnowledgeIndex
         const double k1 = 1.5;
         var b = _options.LengthNormalisation;
 
-        var totalArticles = Math.Max(1, _loaded.Articles.Count);
+        var totalArticles = _totalArticles;
         var articleLength = Math.Max(1, article.Tokens.Count);
         var averageLength = _averageLength;
 
@@ -451,7 +475,9 @@ public sealed class RagRetrievalOptions
     /// <c>eval/retrieval-golden.json</c>: 0.20 and 0.25 keep every answerable hit (recall@3 0.950) and
     /// cut the cited unanswerable questions from seven to five; 0.30 costs four answerable questions
     /// (recall 0.850) and cannot be used. 0.25 is the last value on the plateau, so a corpus that scores
-    /// a little lower keeps its answers.
+    /// a little lower keeps its answers. An idf-weighted share beat it on the retrieval set and took the
+    /// triage injection pass rate to 0.500 at 0.15; the weighting is recorded on <c>Coverage</c> as the
+    /// measured negative it is, and this value is the one both sets hold.
     /// </remarks>
     public double MinimumCoverage { get; set; } = 0.25;
 
