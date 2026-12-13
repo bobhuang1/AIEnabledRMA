@@ -106,6 +106,18 @@ public static class ProductionConfiguration
             }
         }
 
+        // An API key the provider rejects is the same fault as a placeholder payment key: present,
+        // non-empty and wrong. The example prints `EMBEDDINGS_API_KEY=replace-me` as a line to
+        // uncomment, so a copy that did reaches the embedding provider with this repository's own
+        // value and fails on its first call, after the deployment has already reported itself up.
+        foreach (var key in new[] { "Ai:OpenAiCompatible:ApiKey", "Embeddings:ApiKey" })
+        {
+            if (ProductionSecrets.IsPlaceholder(configuration[key]))
+            {
+                problems.Add(ProductionSecrets.Problem(key));
+            }
+        }
+
         return problems;
     }
 

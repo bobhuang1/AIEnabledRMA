@@ -1562,3 +1562,11 @@ Production refuses by name, the rehearsal derives its own key, two payment mutan
 them, and the production network keeps the proxy's fixed address out of the dynamic pool. The nightly
 `mutation` and `mutation-trials-scheduled` failures seen on `87f0d23` are the same two payment survivors, so
 they pass on the merged tip. The owner items in the table above still stand unchanged.
+
+**Every secret in the example is refused by name (2026-12-13).** The audit key's rule was one line.
+The example also prints `# EMBEDDINGS_API_KEY=replace-me`, and the pack reads `AI_API_KEY` without
+naming it there; neither had a rule, so a copy that uncommented the first reached the embedding
+provider with the repository's own value. `ProductionConfiguration.Problems` now refuses a
+placeholder `Ai:OpenAiCompatible:ApiKey` and `Embeddings:ApiKey`, and `ExampleSettingsTests` walks the
+file: each uncommented line is classified, each `${VAR:?}` the pack requires is named by the example,
+and every secret's shipped value is refused by the rule for the setting it fills, naming that setting.

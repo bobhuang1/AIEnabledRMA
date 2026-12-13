@@ -5381,3 +5381,25 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   the Stripe account and its card form, a deployment that pulls `qwen2.5:1.5b-instruct`, a registry for the
   release images, a second host for key rotation, a real domain for certificate renewal, and a named corpus
   reviewer.
+
+## 2026-12-13 — Every secret the example ships is refused by name
+
+- **What the review found.** The audit key's rule covered one line. Walking the rest of
+  `deploy/prod.env.example` found one secret with no rule behind it: the file prints
+  `# EMBEDDINGS_API_KEY=replace-me` as a line to uncomment, and `AI_API_KEY` is read by the pack but
+  was not named in the example at all. A copy that uncommented either reached the provider with this
+  repository's own value and failed on its first call, after the deployment had reported itself up.
+- **The fix.** `ProductionConfiguration.Problems` now refuses a placeholder `Ai:OpenAiCompatible:ApiKey`
+  and `Embeddings:ApiKey` by name, beside the payment keys' rule. The example names `AI_API_KEY` beside
+  its base URL, and says that an empty value is valid for a local endpoint.
+- **The walk.** `ExampleSettingsTests` reads the file rather than one line. Every uncommented line must
+  be classified as a secret or as a setting that is not one, so a new line cannot arrive without a
+  decision. Every `${VAR:?}` in `docker-compose.prod.yml` must be named by the example. Then each
+  secret's own shipped value goes to the rule that guards the setting it fills and must be refused
+  with a message that names that setting; the audit key is decoded first, because base64 hides the
+  marker.
+- **Measured.** `dotnet build AIEnabledRma.slnx -warnaserror` clean, 0 warnings; 37 tests pass over
+  `ExampleSettingsTests|ProductionConfigurationTests|ConfigurationSurfaceTests|OperationsRunbookTests`.
+  Replacing the audit key with 32 random bytes of base64 makes the walk fail alone, with
+  "MCP_AUDIT_HASH_KEY's example value carries no marker a rule could recognise, so a copy would be
+  accepted". No mutation shard mutates `Domain/Configuration`, so no filter and no budget changed.
