@@ -1431,8 +1431,10 @@ they measured.**
   deduplication and the tie order.
 - **The front door has a smoke and the pack has a load probe.** `scripts/smoke-front-door.sh` checks the
   routes, the four security headers, the operator gate and the unsigned-webhook refusal, and guards each
-  check on the customer page answering 200 so a host that 404s everything cannot pass it. It runs no
-  JavaScript, so it is not a browser test: the Elements card form needs one, and that stays open.
+  check on the customer page answering 200 so a host that 404s everything cannot pass it.   It runs no
+  JavaScript, so it is not a browser test. The browser half landed on 2026-12-13 as `BrowserChatTests`
+  (section 14): it drives the customer's problem step and reads the answer. The Elements card form is
+  still not in the tree, so its test goes with decision D5.
   `scripts/load-probe.sh` prints p50, p95, the maximum, the statuses and the 429 count for a burst;
   measured against a local server: 40 requests, p50 0.036 s, p95 0.073 s, all 200.
 
@@ -1682,3 +1684,32 @@ corpus lacks or a model that reads the question, and that is a change of its own
   NaN for a question with no words, which never reaches a candidate. The remaining survivors are in
   ranking, related expansion and snippet code this change does not touch, so the run is a measurement
   and not a budget, and no shard was added.
+
+## 14. The real browser test of the customer's problem step (2026-12-13)
+
+Item 9 of the 2026-12-10 list left one thing open: `scripts/smoke-front-door.sh` calls the endpoints with
+curl, and nothing ran the pages. The browser half is `BrowserChatTests`, and what it drives is the
+problem step — the only customer page that talks to the assistant today. The Stripe Elements card form
+is still not in the tree: decision D5 needs the owner's Stripe account and a CSP change for
+`js.stripe.com`, so there is no card form to drive, and the browser test of that form goes with the form.
+Saying otherwise would be a test of a page that does not exist.
+
+What the test does, in a browser rather than an HTTP client: it starts the built Web host on a free
+loopback port as a child process, opens `/RmaWizard/Start`, fills the customer and a seeded serial,
+submits, picks the account on the chooser the way a visitor does, types "I spilled water on it and now
+it will not power on." into the problem page, submits, and asserts that the rendered answer contains
+"What we found", "We cannot take this return" and a verified article id, with no page error. The whole
+round trip is the browser's: the antiforgery token, the cookie, the redirect and the scripts the
+Content-Security-Policy allows.
+
+Three things have to exist, and each is a skip rather than a failure: PostgreSQL (the wizard stores every
+step), the built Web host, and a browser. The browser is one the machine already has — Edge, Chrome or
+Chromium on its usual path, or `RMA_BROWSER_PATH` — and the probe runs `--version` before using it,
+because on Ubuntu the `chromium` package installs a stub that only prints "requires the chromium snap"
+and exits 1. A file that exists but cannot answer is absent.
+
+Measured on 2026-12-13, inside the SDK container with the Playwright Chromium headless shell installed
+beside it and a throwaway PostgreSQL on a Docker network: the test passed in 18 seconds; with the same
+database and no browser it reported SKIP in 1 ms. `Microsoft.Playwright` 1.66.0 is a test project
+dependency, the lock file carries it, and `dotnet restore --locked-mode` was run against the committed
+lock afterwards.

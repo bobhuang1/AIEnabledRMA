@@ -26,12 +26,13 @@ public sealed class OperationsRunbookTests
     private const string RulesPath = "deploy/prometheus/rules.yml";
 
     /// <summary>
-    /// The four upper-case names the runbook sets for itself: an operator's own key value, the two
-    /// values a rotation compares, and the Git Bash switch that stops a container path being
-    /// rewritten. They are not settings, so no file in the pack has to know them.
+    /// The upper-case names the runbook sets for itself: an operator's own key value, the two
+    /// values a rotation compares, the Git Bash switch that stops a container path being
+    /// rewritten, and the browser `BrowserChatTests` reads when a machine keeps its browser
+    /// somewhere unusual. They are not settings, so no file in the pack has to know them.
     /// </summary>
     private static readonly string[] RunbookLocals =
-        ["OPERATOR_KEY", "NEW_KEY", "OLD_KEY", "MSYS_NO_PATHCONV"];
+        ["OPERATOR_KEY", "NEW_KEY", "OLD_KEY", "MSYS_NO_PATHCONV", "RMA_BROWSER_PATH"];
 
     [Fact]
     public void Every_script_the_runbook_runs_is_a_script_that_ships()

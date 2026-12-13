@@ -16,6 +16,11 @@
     <PackageReference Include="Microsoft.Extensions.Options" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <!-- Drives the customer's problem step in a real browser: the smoke script can only call the
+         endpoints, so it cannot see the form's own round trip, the antiforgery token the browser
+         sends, or the JavaScript the Content-Security-Policy allows. The browser is one the machine
+         already has; where there is none, BrowserChatTests skips. -->
+    <PackageReference Include="Microsoft.Playwright" />
   </ItemGroup>
 
   <ItemGroup>

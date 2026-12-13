@@ -72,6 +72,22 @@ response, `/metrics` is 404 without the key and 200 with it, and an unsigned pay
 refused. Each check is guarded on the page answering 200, because a host that answers 404 to every
 path would otherwise pass the refusal checks for the wrong reason.
 
+The browser half is a test, not a script: `BrowserChatTests` starts the built Web host on a loopback
+port, opens the customer pages in a Chromium-based browser the machine already has, fills the start
+form, picks the account on the chooser, types a fault on the problem step, submits it, and asserts the
+answer the assistant produced is in the rendered page. Run it like any other test:
+
+```bash
+RMA_TEST_CONNECTION=... dotnet test tests/AIEnabledRma.Tests --filter FullyQualifiedName~BrowserChatTests
+```
+
+It skips instead of failing when PostgreSQL is not reachable, when the Web host is not built, or when
+no Chromium-based browser answers `--version` (Edge, Chrome or Chromium on the usual paths, or
+`RMA_BROWSER_PATH`). That is why it is green in the SDK container, which has no browser, and why a
+workstation with Edge runs it. The card form is not in the tree yet (decision D5: the Stripe account and
+a CSP change for `js.stripe.com`), so there is no Elements form to drive; when there is one, it is one
+more step in the same test.
+
 ### A load probe
 
 ```bash

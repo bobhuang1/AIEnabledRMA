@@ -5516,3 +5516,24 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   all killed (`||`→`&&`, negation, `== 0`→`!=`, `<`→`>`, `<`→`<=`, `Max`→`Min`), and `Coverage` kills
   three of its four. The survivors are in ranking, expansion and snippet code this change does not
   touch.
+
+## 2026-12-13 — The browser test of the customer's problem step
+
+- **What landed.** `tests/AIEnabledRma.Tests/BrowserChatTests.cs` boots the built Web host on a free
+  loopback port, opens it in a Chromium-based browser, fills the start form, picks the account on the
+  chooser, types a fault on the problem step, and asserts on the answer in the rendered page: "What we
+  found", "We cannot take this return", a `kb-` citation, and no page error. `Microsoft.Playwright`
+  1.66.0 is a test dependency; the lock file and `Directory.Packages.props` carry it.
+- **The form the item named does not exist.** There is no Stripe Elements card form in the tree:
+  decision D5 needs the owner's Stripe account and a CSP change for `js.stripe.com`. The problem step is
+  the customer page that talks to the assistant, so that is what the test drives; the card form's test
+  goes with the card form.
+- **Measured.** With the Playwright Chromium headless shell and a throwaway PostgreSQL on a Docker
+  network: `dotnet test ... --filter FullyQualifiedName~BrowserChatTests` passed in 18 s, after the
+  first run failed at the start step because a known address goes through the chooser (now taken in the
+  browser). With the same database and no browser: SKIP in 1 ms.
+- **The probe matters.** Ubuntu's `chromium` package is a stub that exits 1 with "requires the chromium
+  snap"; the first run found it, launched it and failed. The candidate now has to answer `--version`
+  with a version, so an unusable stub reads as absent and the test skips cleanly.
+- **Locked restore checked.** `dotnet restore AIEnabledRma.slnx --locked-mode` passes against the
+  committed lock.
