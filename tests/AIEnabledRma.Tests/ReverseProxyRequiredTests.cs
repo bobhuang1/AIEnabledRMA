@@ -49,6 +49,37 @@ public sealed class ReverseProxyRequiredTests
         Assert.Equal(proxyAddress, trusted);
         Assert.Matches(@"ReverseProxy__Required:\s*""true""", pack);
         Assert.Matches(@"subnet:\s*172\.30\.0\.0/24", pack);
+
+        // The static address sits inside a subnet Docker also hands out dynamically, and the pool
+        // starts at the low end: a service started before the proxy takes .2, and the proxy then
+        // stops the deploy with "Address already in use". The rehearsal found that; the pool has to
+        // start clear of the address this pack fixes.
+        var pool = Regex.Match(pack, @"ip_range:\s*(?<range>[0-9./]+)").Groups["range"].Value;
+
+        Assert.NotEqual(string.Empty, pool);
+        Assert.False(
+            Contains(proxyAddress, pool),
+            $"the proxy's fixed address {proxyAddress} is inside the dynamic pool {pool}");
+    }
+
+    /// <summary>Whether an IPv4 address falls inside a CIDR block, as Docker reads the two.</summary>
+    private static bool Contains(string address, string cidr)
+    {
+        var parts = cidr.Split('/');
+        var network = System.Net.IPAddress.Parse(parts[0]).GetAddressBytes();
+        var candidate = System.Net.IPAddress.Parse(address).GetAddressBytes();
+        var bits = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+
+        for (var i = 0; i < bits; i++)
+        {
+            var mask = (byte)(0x80 >> (i % 8));
+            if ((network[i / 8] & mask) != (candidate[i / 8] & mask))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string RepositoryFile(string relativePath)

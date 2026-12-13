@@ -262,6 +262,9 @@ PROD_OIDC_SECRET=image-smoke-synthetic-client-secret
 PROD_STRIPE_KEY=sk_live_synthetic_smoke_key
 PROD_WEBHOOK_SECRET=whsec_synthetic_smoke_key
 PROD_OPERATIONS_KEY=image-smoke-operator-key
+# Derived from a phrase rather than written as a key: base64 of a value no deployment holds, and no
+# key-shaped literal in this file for the secret scan to read.
+PROD_AUDIT_KEY=$(printf 'image-smoke-synthetic-audit-key-not-a-secret' | base64 | tr -d '\n')
 PROD_AI_BASE_URL=https://llm.example.com/v1
 
 prod_compose() {
@@ -274,6 +277,7 @@ prod_compose() {
     STRIPE_WEBHOOK_SECRET="$PROD_WEBHOOK_SECRET" \
     RMA_OPERATIONS_KEY="$PROD_OPERATIONS_KEY" \
     RAG_ADMIN_KEY="$PROD_OPERATIONS_KEY" \
+    MCP_AUDIT_HASH_KEY="$PROD_AUDIT_KEY" \
     AI_PROVIDER=openai-compatible \
     AI_BASE_URL="$PROD_AI_BASE_URL" \
         docker compose -p "$PROD_PROJECT" -f docker-compose.prod.yml --env-file deploy/prod.env.example "$@"

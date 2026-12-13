@@ -233,9 +233,13 @@ volumes:
   caddy-data:
   caddy-config:
 
-# A fixed subnet, so the proxy's address (172.30.0.2) is known to the web host.
+# A fixed subnet, so the proxy's address (172.30.0.2) is known to the web host. The dynamic pool
+# starts at .128: Docker hands out addresses from the low end of the subnet, so a service started
+# before the proxy would take .2 and the proxy would then fail to start with "Address already in
+# use" — the release rehearsal found exactly that. The fixed address stays outside the pool.
 networks:
   default:
     ipam:
       config:
         - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
