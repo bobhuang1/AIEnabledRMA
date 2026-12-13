@@ -1420,7 +1420,7 @@ they measured.**
   `A_case_note_that_addresses_the_model_is_neutralised_before_it_is_indexed`: the note's instruction is
   gone, the count is in the report, and the troubleshooting text survives.
 - **The scale test runs at night.** `.github/workflows/hybrid-scale-scheduled.yml` builds the solution and
-  runs `HybridScaleTests` against a pgvector service at 03:47 UTC, which is the only gate that measures the
+  runs `HybridScaleTests` against a pgvector service at 04:47 UTC, which is the only gate that measures the
   store at 1,200 articles; it was excluded from CI and from `verify-all` and ran only by hand.
 - **Dependencies are audited weekly.** `.github/workflows/dependency-audit-scheduled.yml` restores from the
   lock files and runs the same `--vulnerable --include-transitive` check CI runs, so an advisory published

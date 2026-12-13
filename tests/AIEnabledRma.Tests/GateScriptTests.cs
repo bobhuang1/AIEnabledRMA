@@ -504,7 +504,7 @@ public sealed class GateScriptTests
         var workflow = File.ReadAllText(Path.Combine(
             RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
 
-        Assert.Contains("cron: \"17 3 * * *\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("cron: \"17 2 * * *\"", workflow, StringComparison.Ordinal);
         Assert.Contains("./scripts/verify-all.sh restore", workflow, StringComparison.Ordinal);
         Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
         Assert.Contains("timeout-minutes:", workflow, StringComparison.Ordinal);

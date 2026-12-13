@@ -448,7 +448,7 @@ are forward-only and `reset --force` drops the database rather than restoring it
 be restored into a scratch database is the failure with no other way back. It costs minutes rather
 than seconds (it publishes `DbAdmin` and moves a dump through two containers), so it runs last;
 `KEEP=1` leaves the container and the dump behind for inspection. It also runs from
-`.github/workflows/restore-drill-scheduled.yml` every night at 03:17 UTC and on demand, because a
+`.github/workflows/restore-drill-scheduled.yml` every night at 02:17 UTC and on demand, because a
 backup path breaks from outside the repository — a republished base image, a dump format change — on a
 day nobody edits anything; the run's summary carries the verdict, so a red night does not need a
 reviewer to say what failed. The production pack's

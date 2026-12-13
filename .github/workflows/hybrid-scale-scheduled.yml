@@ -14,9 +14,10 @@ name: hybrid-scale-scheduled
 
 on:
   schedule:
-    # 03:47 UTC. Off the hour like the other nightly jobs: GitHub's scheduler is busiest at :00, and a
-    # run that starts late is the same run.
-    - cron: "47 3 * * *"
+    # 04:47 UTC. Off the hour like the other nightly jobs: GitHub's scheduler is busiest at :00, and a
+    # run that starts late is the same run. An hour after the mutation trials (03:47), which shared
+    # this minute with it (plan E8).
+    - cron: "47 4 * * *"
   workflow_dispatch:
 
 permissions:

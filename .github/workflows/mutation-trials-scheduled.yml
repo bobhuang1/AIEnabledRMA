@@ -17,8 +17,10 @@ name: mutation-trials-scheduled
 # to a second copy of the set in this file.
 on:
   schedule:
-    # 03:47 UTC. Off the hour, and off the two 03:17 schedules: GitHub queues the top of the hour first,
-    # and three jobs starting together would wait on each other for a runner.
+    # 03:47 UTC. Off the hour, and off the mutation run's 03:17: GitHub queues the top of the hour
+    # first, and jobs starting together would wait on each other for a runner. Each nightly job now has
+    # a minute of its own: restore drill 02:17, mutation 03:17, these trials 03:47, hybrid scale 04:47,
+    # and the Monday audit 02:47 (plan E8).
     - cron: "47 3 * * *"
   workflow_dispatch:
 

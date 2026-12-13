@@ -13,9 +13,10 @@ name: dependency-audit-scheduled
 
 on:
   schedule:
-    # Mondays at 03:47 UTC. Weekly rather than nightly: an advisory is not a nightly event, and a red
-    # run every day for a finding nobody has patched yet is a check people learn to ignore.
-    - cron: "47 3 * * 1"
+    # Mondays at 02:47 UTC. Weekly rather than nightly: an advisory is not a nightly event, and a red
+    # run every day for a finding nobody has patched yet is a check people learn to ignore. Its own
+    # minute, between the restore drill (02:17) and the mutation run (03:17) (plan E8).
+    - cron: "47 2 * * 1"
   workflow_dispatch:
 
 permissions:
