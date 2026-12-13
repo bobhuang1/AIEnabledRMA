@@ -1,6 +1,8 @@
 using AIEnabledRma.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace AIEnabledRma.Mcp;
 
@@ -48,37 +50,59 @@ public sealed class PostgresCallMeter(IServiceScopeFactory scopes) : ICallMeter
         return await strategy.ExecuteAsync(async () =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+
+            // Two statements in one round trip, then the commit: the call used to spend a round
+            // trip each on the lock, the purge, the count and the insert (plan E7).
+            //
+            // The lock stays a statement of its own. A statement's snapshot is taken when the
+            // statement starts, so a count in the same statement as the lock could miss a stamp
+            // another replica committed while this one waited for it. The second statement starts
+            // after the lock is held and sees every committed stamp.
+            await using var batch = new NpgsqlBatch(connection, (NpgsqlTransaction)transaction.GetDbTransaction());
 
             // hashtext is stable for the life of the database, and this lock is scoped to the
             // transaction: two calls for one caller serialise, different callers do not.
-            await db.Database.ExecuteSqlAsync(
-                $"SELECT pg_advisory_xact_lock(hashtext({caller}))",
-                cancellationToken);
+            var lockCaller = new NpgsqlBatchCommand("SELECT pg_advisory_xact_lock(hashtext($1))");
+            lockCaller.Parameters.Add(new NpgsqlParameter { Value = caller });
+            batch.BatchCommands.Add(lockCaller);
 
             // Ageing out here, rather than on a timer, means no background job has to run for the
-            // window to move: a caller that never calls again leaves one window's rows, and the
-            // next caller-wide sweep removes them if it ever returns.
-            await db.Database.ExecuteSqlAsync(
-                $"DELETE FROM mcp_call_stamps WHERE caller = {caller} AND kind = {kind} AND at_utc <= {now - window}",
-                cancellationToken);
+            // window to move. The purge and the count share a snapshot, so the count reads only the
+            // stamps inside the window rather than relying on the purge having run. A refusal inserts
+            // nothing, so it cannot lengthen the window of the calls that follow; the expired rows it
+            // purges would have been purged by the next call anyway.
+            var take = new NpgsqlBatchCommand("""
+                WITH purged AS (
+                    DELETE FROM mcp_call_stamps WHERE caller = $1 AND kind = $2 AND at_utc <= $3
+                ),
+                taken AS (
+                    INSERT INTO mcp_call_stamps (id, caller, kind, at_utc)
+                    SELECT gen_random_uuid(), $1, $2, $4
+                    WHERE (SELECT count(*) FROM mcp_call_stamps
+                           WHERE caller = $1 AND kind = $2 AND at_utc > $3) < $5
+                    RETURNING 1
+                )
+                SELECT count(*) FROM taken
+                """);
+            take.Parameters.Add(new NpgsqlParameter { Value = caller });
+            take.Parameters.Add(new NpgsqlParameter { Value = kind });
+            take.Parameters.Add(new NpgsqlParameter { Value = now - window });
+            take.Parameters.Add(new NpgsqlParameter { Value = now });
+            take.Parameters.Add(new NpgsqlParameter { Value = (long)limit });
+            batch.BatchCommands.Add(take);
 
-            var taken = await db.Database
-                .SqlQuery<long>(
-                    $"SELECT count(*) AS \"Value\" FROM mcp_call_stamps WHERE caller = {caller} AND kind = {kind}")
-                .SingleAsync(cancellationToken);
-
-            if (taken >= limit)
+            long inserted;
+            await using (var reader = await batch.ExecuteReaderAsync(cancellationToken))
             {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
+                // The lock's own (void) row first, then the count of stamps taken: 0 or 1.
+                await reader.NextResultAsync(cancellationToken);
+                await reader.ReadAsync(cancellationToken);
+                inserted = reader.GetInt64(0);
             }
 
-            await db.Database.ExecuteSqlAsync(
-                $"INSERT INTO mcp_call_stamps (id, caller, kind, at_utc) VALUES (gen_random_uuid(), {caller}, {kind}, {now})",
-                cancellationToken);
-
             await transaction.CommitAsync(cancellationToken);
-            return true;
+            return inserted == 1;
         });
     }
 }
