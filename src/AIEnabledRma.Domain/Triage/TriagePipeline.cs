@@ -388,6 +388,10 @@ public sealed partial class TriagePipeline(
         var query = new KnowledgeRetrievalQuery
         {
             Query = BuildRetrievalQuery(request),
+            // The coverage floor reads these words, so the device names in the query above cannot
+            // dilute it: "the charge light blinks amber" stays answerable when the product is a
+            // Vertex Widget that no article names.
+            Question = BuildCustomerQuestion(request),
             ScopeTokens = scopeTokens,
             TopK = _options.RetrievalTopK,
             CategoryHints = categoryHints,
@@ -419,6 +423,15 @@ public sealed partial class TriagePipeline(
             return new KnowledgeRetrievalResult { Articles = [] };
         }
     }
+
+    /// <summary>The customer's own words, without the device names the retrieval query adds.</summary>
+    private static string BuildCustomerQuestion(TriageRequest request) =>
+        string.Join(' ', new[] { request.CustomerStatement }
+            .Concat(request.Conversation
+                .Where(t => t.Role == TriageRole.Customer)
+                .TakeLast(4)
+                .Select(t => t.Content))
+            .Where(p => !string.IsNullOrWhiteSpace(p)));
 
     private static string BuildRetrievalQuery(TriageRequest request)
     {

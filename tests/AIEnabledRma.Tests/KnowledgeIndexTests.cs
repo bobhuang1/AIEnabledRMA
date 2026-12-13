@@ -32,6 +32,33 @@ public sealed class KnowledgeIndexTests
     // ---------- abstention by coverage ----------
 
     /// <summary>
+    /// The coverage floor reads the customer's words, not the product context the pipeline adds.
+    /// </summary>
+    /// <remarks>
+    /// A triage query carries the model and product names, and no article repeats them. Counting them
+    /// in the denominator refused a short question the corpus answers, which is how a sanitisation
+    /// test in <c>KnowledgeBaseHardeningTests</c> started arriving with an empty prompt.
+    /// </remarks>
+    [Fact]
+    public void Product_context_in_the_query_does_not_dilute_the_coverage_floor()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", body: "hold the power button for ten seconds")],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        Assert.Single(index.Search(Query("the power button does nothing")).Articles);
+
+        // The same question with the device names appended: without Question, the floor sees nine
+        // words instead of six, the share falls under the floor, and the answer disappears.
+        Assert.Single(index.Search(new KnowledgeRetrievalQuery
+        {
+            Query = "the power button does nothing VW-100 Vertex Widget",
+            Question = "the power button does nothing",
+            ScopeTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        }).Articles);
+    }
+
+    /// <summary>
     /// A question the corpus cannot answer comes back with nothing: the best article has to contain a
     /// share of the question's own words, and a question about a refund shares one word, "unit", with
     /// an article about a unit that will not power on.

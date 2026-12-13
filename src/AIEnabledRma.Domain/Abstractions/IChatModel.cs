@@ -74,6 +74,17 @@ public sealed record KnowledgeRetrievalQuery
 {
     public required string Query { get; init; }
 
+    /// <summary>
+    /// The words the customer wrote, when <see cref="Query"/> also carries product context.
+    /// </summary>
+    /// <remarks>
+    /// The coverage floor asks how much of the question an article explains. A query that also holds a
+    /// model name and a product name - words no article repeats - shrank that share for no reason, and
+    /// a short statement about a fault the corpus documents was refused as unanswerable. Coverage is
+    /// measured against this text when it is set, and against the whole query when it is not.
+    /// </remarks>
+    public string? Question { get; init; }
+
     public required IReadOnlySet<string> ScopeTokens { get; init; }
 
     public int TopK { get; init; } = 6;

@@ -91,7 +91,12 @@ public sealed class KnowledgeIndex
         // The question's own words and their stems, which is the denominator the coverage floor uses.
         // Once per search, not once per candidate article: stemming a word inside the loop over
         // articles made a 300-word question over 2000 articles pay 600,000 stem calls.
-        var queryWords = TextTokens.Words(query.Query);
+        //
+        // The customer's words, not the whole query: a triage query also carries the model and product
+        // names, which no article repeats, so counting them made the share smaller and refused short
+        // questions the corpus does answer. Ranking still uses the whole query.
+        var question = string.IsNullOrWhiteSpace(query.Question) ? query.Query : query.Question;
+        var queryWords = TextTokens.Words(question);
         var queryStems = queryWords.Select(TextTokens.Stem).ToArray();
 
         // Once per search, not once per candidate article.
@@ -471,7 +476,9 @@ public sealed class RagRetrievalOptions
     /// <remarks>
     /// This is the signal <see cref="ScoreFloor"/> is not: a share of the question is measured against
     /// the question, so one value survives a change of corpus size, while a raw BM25 score tuned on one
-    /// corpus refused a legitimate triage question on another. The sweep is recorded in
+    /// corpus refused a legitimate triage question on another. The share is measured against
+    /// <see cref="KnowledgeRetrievalQuery.Question"/> when the query also carries product context, so
+    /// device names cannot make a documented fault look unanswerable. The sweep is recorded in
     /// <c>eval/retrieval-golden.json</c>: 0.20 and 0.25 keep every answerable hit (recall@3 0.950) and
     /// cut the cited unanswerable questions from seven to five; 0.30 costs four answerable questions
     /// (recall 0.850) and cannot be used. 0.25 is the last value on the plateau, so a corpus that scores
