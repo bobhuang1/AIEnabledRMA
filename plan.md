@@ -1530,9 +1530,20 @@ carries a test that fails without it. Merged with `main` at `87f0d23` on 2026-12
 | E4 | Ingestion wrote one statement per document, chunk and vector (135 for the shipped corpus) | One document batch, one chunk insert over `unnest`, one update per embedding batch | `VectorStoreTests.Ingest_issues_a_statement_per_batch_not_per_chunk` |
 | S12 | The development Keycloak image was a moving tag | Pinned by digest | `ComposeImagePinTests` |
 
-**Not done, and why.** E5 (a template database per test run), E7 (the meter round trips) and E8 (the two
-scheduled jobs' timing) were optional; E8 needs the owner's agreement to move the schedules. They are
-left as they are.
+**The optional items, done 2026-12-12.**
+
+- E7: a budget check took six round trips (lock, purge, count, insert, commit); it is now one Npgsql batch
+  (the lock, then one CTE statement that purges, counts the window and inserts only under the limit) and the
+  commit. The lock stays its own statement so the count's snapshot starts after it is held.
+  `McpSharedBudgetTests` and the other budget tests pass unchanged.
+- E5: `LiveDatabase` already copied `WebWizardTests` from a template; five more fixtures that migrated a
+  fresh database per test (`DbAdminStatsTests`, `PaymentAuditTests`, `PaymentReconciliationTests`,
+  `RetentionPruneTests`, `AnonymousLookupBoundsTests`) now copy theirs. Fixtures that migrate inside a test
+  on purpose are unchanged.
+- E8: each scheduled job has its own minute: restore drill 02:17, Monday audit 02:47, mutation 03:17,
+  mutation trials 03:47, hybrid scale 04:47. Skipping the nightly mutation run when nothing changed is not
+  done: `MutationGateTests` pins the workflow's step conditions word for word, and the pull-request path
+  already runs only the shards a change reaches.
 
 **Deployment note.** The production pack now needs one more secret, `MCP_AUDIT_HASH_KEY` (base64, at least
 32 bytes, for example `openssl rand -base64 32`), and the web host's `AllowedHosts` comes from `RMA_WEB_HOST`.
