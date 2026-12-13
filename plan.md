@@ -1713,3 +1713,22 @@ beside it and a throwaway PostgreSQL on a Docker network: the test passed in 18 
 database and no browser it reported SKIP in 1 ms. `Microsoft.Playwright` 1.66.0 is a test project
 dependency, the lock file carries it, and `dotnet restore --locked-mode` was run against the committed
 lock afterwards.
+
+## 15. The follow-up list, ranked, with what each one still needs (2026-12-13)
+
+Read against the tree at `8a8199f`. Five commits are local and not pushed (`399d6e6`, `d57df7f`,
+`53960d2`, `e821aea`, `8a8199f`), so nothing below is on the remote yet.
+
+| Rank | Item | Why | State |
+|---|---|---|---|
+| 1 | Push the five local commits | The docs-only gate has never run live, and CI has never seen the browser test. | waiting on the owner |
+| 2 | Show the answer on the details step | The assistant's answer was only shown when the wizard ended; a partly useful answer vanished and the customer saw a blank page of questions. | **done 2026-12-13**, `RmaWizardController` carries it in `TempData`, `Problems.cshtml` renders it, `WebWizardTests` pins it |
+| 3 | Drive the whole wizard in the browser test | Start, chooser and problem were in a browser; the paid-repair path, payment and confirm were not. | **done 2026-12-13**, `A_paid_repair_is_authorised_and_confirmed_in_the_browser` walks details, shipping, payment and confirm |
+| 4 | Run the browser test on a clock | A browser test that only runs on a workstation with Edge will rot. | **done 2026-12-13**, `.github/workflows/browser-test-scheduled.yml` runs it weekly and fails on a skip |
+| 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | measured, not gated |
+| 6 | Say "no article covers this" instead of weak citations | Five of eight unanswerable questions still cite three articles; the honest answer is a topic gap and a person. | open, needs a product decision |
+| 7 | One real-provider eval run | Every number in `eval/` comes from the bundled model. | row 3, needs a key |
+| 8 | The Stripe Elements card form | The biggest product gap; the payment page takes a `pm_card_visa` text field. | row 5, needs the Stripe account |
+| 9 | Release images to a registry, one key rotation | A deployment still builds instead of pulls, and rotation has never been tried. | needs a host |
+| 10 | A signed corpus re-read | `docs-team` is a synthetic reviewer name, so the manifest proves bytes, not a person. | process, not code |
+| 11 | Measure coverage against the customer's words | Found while finishing: the floor counted the model and product names the pipeline adds, so a short question about a documented fault was refused as unanswerable. | **done 2026-12-13**, `KnowledgeRetrievalQuery.Question`; both golden sets unchanged, 95 related tests green |

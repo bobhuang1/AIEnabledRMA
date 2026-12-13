@@ -5537,3 +5537,55 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   with a version, so an unusable stub reads as absent and the test skips cleanly.
 - **Locked restore checked.** `dotnet restore AIEnabledRma.slnx --locked-mode` passes against the
   committed lock.
+
+## 2026-12-13 — The answer reaches the details step, and the browser test gets a clock
+
+Two entries from the ranked follow-up list in plan §15, both closed in code.
+
+**The answer on the details step.** Troubleshooting that does not settle a fault continues the
+return, and the controller redirected to the details page without the answer: the customer saw a page
+of questions and no sign that anything had read the description. The answer now travels in
+`TempData` (`RmaWizardController.TriageAnswerKey`), `Problems.cshtml` renders it under "What we
+found" with the article each step came from, and `TempData.Peek` keeps it across a refresh. A return
+with no triage behind it renders nothing. Pinned by
+`WebWizardTests.The_answer_travels_to_the_details_step_when_the_fault_is_not_resolved`.
+
+**The browser test on a clock.** `BrowserChatTests` skips without a browser, so it proved a page only
+on a workstation that had Edge.
+
+```
+.github/workflows/browser-test-scheduled.yml   Mondays 06:17 UTC, plus manual dispatch
+  services:  pgvector/pgvector:pg16            the image ci.yml uses
+  browser:   cli.js install --with-deps chromium, path from RMA_BROWSER_PATH
+  version:   read from Directory.Packages.props, so a bump moves the browser with it
+  gate:      "Passed: [1-9]" must appear and no [SKIP] may appear, or the job fails
+```
+
+`BrowserWorkflowTests` pins the clock, the filter, the skip check, the database and browser
+variables, and the read-only permission with every `uses:` on a full commit. `docs/operations.md`
+says how to start it by hand.
+
+Checks: build clean with `-warnaserror`; `BrowserWorkflowTests`, `OperationsRunbookTests` and
+`PlanDocumentTests` green. The job itself has not run yet — it is on `main` only after a push.
+
+## 2026-12-13 — The coverage floor reads the question, not the product name
+
+Found by the full-suite run that followed the follow-up work, and fixed in the same session.
+
+`KnowledgeBaseHardeningTests.A_title_borne_injection_never_reaches_the_prompt` failed with an empty
+prompt. The cause was not the sanitiser. `TriagePipeline` builds the retrieval query as the statement
+plus `"{Model} {ProductName}"`, and the coverage floor from `d57df7f` counted those device words in its
+denominator. No article repeats a model or product name, so the share fell under 0.25 and the
+retriever abstained on a fault the corpus documents. In the product that is the worst kind of refusal:
+a short, plain report ("the charge light blinks amber") against a product name the articles do not
+carry would have answered "automated troubleshooting was unavailable".
+
+The fix: `KnowledgeRetrievalQuery.Question` carries the customer's own words (statement and the last
+four customer turns). `KnowledgeIndex.Search` measures coverage against it when it is set, and against
+the whole query when it is not, so the retrieval golden set, whose queries are the customer's words,
+measures exactly what it measured before. Ranking still uses the whole query.
+
+Checks: `KnowledgeIndexTests`, `KnowledgeBaseHardeningTests`, `TriagePipelineTests`,
+`TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `TriageGateTests` and `ScopeGuardTests` — 95 passed,
+0 failed, so recall@3 0.950, the abstention count and the injection pass rate of 1.000 all held. A new
+red case, `Product_context_in_the_query_does_not_dilute_the_coverage_floor`, fails without the field.

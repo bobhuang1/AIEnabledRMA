@@ -81,12 +81,24 @@ answer the assistant produced is in the rendered page. Run it like any other tes
 RMA_TEST_CONNECTION=... dotnet test tests/AIEnabledRma.Tests --filter FullyQualifiedName~BrowserChatTests
 ```
 
+A second test in the same class walks the paid path end to end: the details page shows the answer the
+assistant carried from the problem step, the paid repair moves through shipping, the payment page takes
+a token, and the confirmation page prints the repair fee before the final click. So the whole wizard,
+not only the problem step, is proved in a browser.
+
 It skips instead of failing when PostgreSQL is not reachable, when the Web host is not built, or when
 no Chromium-based browser answers `--version` (Edge, Chrome or Chromium on the usual paths, or
 `RMA_BROWSER_PATH`). That is why it is green in the SDK container, which has no browser, and why a
 workstation with Edge runs it. The card form is not in the tree yet (decision D5: the Stripe account and
 a CSP change for `js.stripe.com`), so there is no Elements form to drive; when there is one, it is one
 more step in the same test.
+
+A skip is useful to a workstation and useless to a gate, so a scheduled job gives the test what it
+skips without. `.github/workflows/browser-test-scheduled.yml` runs it every Monday at 06:17 UTC: it
+starts a `pgvector/pgvector:pg16` service, installs the Chromium the pinned Playwright package drives,
+exports `RMA_BROWSER_PATH`, runs the one test, and **fails when the test skips**. The version comes from
+`Directory.Packages.props`, so a package bump moves the browser with it. Start it by hand from the
+Actions tab with **Run workflow**.
 
 ### A load probe
 
