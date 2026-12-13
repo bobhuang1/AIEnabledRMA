@@ -1716,12 +1716,14 @@ lock afterwards.
 
 ## 15. The follow-up list, ranked, with what each one still needs (2026-12-13)
 
-Read against the tree at `8a8199f`. Five commits are local and not pushed (`399d6e6`, `d57df7f`,
-`53960d2`, `e821aea`, `8a8199f`), so nothing below is on the remote yet.
+Read against the tree at `8eea9d5`. Ten commits are local and not pushed (`399d6e6`, `d57df7f`,
+`53960d2`, `e821aea`, `8a8199f`, `9a511db`, `6f611f7`, `5a644a3`, `704b785`, `8eea9d5`), so nothing
+below is on the remote yet. Every item that needs no owner input is done; what is left is the push and
+the rows that name the input they wait for.
 
 | Rank | Item | Why | State |
 |---|---|---|---|
-| 1 | Push the five local commits | The docs-only gate has never run live, and CI has never seen the browser test. | waiting on the owner |
+| 1 | Push the ten local commits | The docs-only gate has never run live, and CI has never seen the browser test. | waiting on the owner |
 | 2 | Show the answer on the details step | The assistant's answer was only shown when the wizard ended; a partly useful answer vanished and the customer saw a blank page of questions. | **done 2026-12-13**, `RmaWizardController` carries it in `TempData`, `Problems.cshtml` renders it, `WebWizardTests` pins it |
 | 3 | Drive the whole wizard in the browser test | Start, chooser and problem were in a browser; the paid-repair path, payment and confirm were not. | **done 2026-12-13**, `A_paid_repair_is_authorised_and_confirmed_in_the_browser` walks details, shipping, payment and confirm |
 | 4 | Run the browser test on a clock | A browser test that only runs on a workstation with Edge will rot. | **done 2026-12-13**, `.github/workflows/browser-test-scheduled.yml` runs it weekly and fails on a skip |
@@ -1732,3 +1734,4 @@ Read against the tree at `8a8199f`. Five commits are local and not pushed (`399d
 | 9 | Release images to a registry, one key rotation | A deployment still builds instead of pulls, and rotation has never been tried. | needs a host |
 | 10 | A signed corpus re-read | `docs-team` is a synthetic reviewer name, so the manifest proves bytes, not a person. | process, not code |
 | 11 | Measure coverage against the customer's words | Found while finishing: the floor counted the model and product names the pipeline adds, so a short question about a documented fault was refused as unanswerable. | **done 2026-12-13**, `KnowledgeRetrievalQuery.Question`; both golden sets unchanged, 95 related tests green |
+| 12 | Apply the model key rule only where a model is called | Found while finishing: the placeholder rule for `Ai:OpenAiCompatible:ApiKey` ran in the tool server too, which passes `checkAiProvider: false` and never reads that key. | **done 2026-12-13**, the rule sits inside the flag; the embeddings rule stays where it belongs, and the walk test over the example settings still passes |
