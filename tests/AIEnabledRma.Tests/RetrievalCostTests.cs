@@ -39,7 +39,9 @@ public sealed class RetrievalCostTests
 
         var index = new KnowledgeIndex(
             new KnowledgeBaseLoadResult { Articles = articles },
-            Options.Create(new RagRetrievalOptions()),
+            // Cost, not abstention: 300 random words out of 3000 share little with any one article,
+            // so the coverage floor is off here and only the search work is measured.
+            Options.Create(new RagRetrievalOptions { MinimumCoverage = 0 }),
             Options.Create(new RagOptions()));
 
         var query = new KnowledgeRetrievalQuery

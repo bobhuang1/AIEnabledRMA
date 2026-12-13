@@ -63,6 +63,22 @@ public static partial class TextTokens
     /// BM25's length normalisation absorbs.
     /// </remarks>
     public static IReadOnlyList<string> Tokenize(string? value) =>
+        Words(value)
+            .SelectMany(Forms)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    /// <summary>
+    /// The surviving words, before each is expanded into its surface form and its stem.
+    /// </summary>
+    /// <remarks>
+    /// The denominator a coverage ratio needs. <see cref="Tokenize"/> returns up to two entries per
+    /// word, so a share of its output is a share of forms, not of the question: an article that matches
+    /// "charge" but not "charging" would read as half a match. A coverage floor on the question's own
+    /// words is a number that travels between corpora, because the question is on both sides of the
+    /// comparison.
+    /// </remarks>
+    public static IReadOnlyList<string> Words(string? value) =>
         string.IsNullOrWhiteSpace(value)
             ? []
             : WordPattern()
@@ -70,7 +86,6 @@ public static partial class TextTokens
                 .Select(m => m.Value)
                 .Where(token => token.Length > 2)
                 .Where(token => !Stopwords.Contains(token))
-                .SelectMany(Forms)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 

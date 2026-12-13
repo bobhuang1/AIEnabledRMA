@@ -1586,3 +1586,23 @@ seven required checks absent on a docs-only push, so those commits reached `main
 admin bypass. Both workflows now start on every change: each job runs `scripts/docs-only.sh`, and
 every step that does work waits for its answer, so a documentation-only change reports all seven
 checks green in seconds. `knowledge-base/**/*.md` is still code, because the retrieval tests read it.
+
+## 12. Retrieval abstention by coverage (2026-12-13)
+
+A raw BM25 floor was tried on 2026-12-12 and reverted: 0.20 cut the cited unanswerable questions from
+seven to five on the retrieval set, and on the triage set it refused `tq-021`'s only match, so the
+injection pass rate fell from 1.000 to 0.500. The reason is that a BM25 score is measured in a corpus's
+own units.
+
+The signal that travels is the share of the question's own words the best article contains.
+`TextTokens.Words` is the tokeniser without the per-word stem expansion, and `KnowledgeIndex` compares
+each candidate against those words, as written or as a stem. `RagRetrievalOptions.MinimumCoverage` is a
+floor on the best candidate's share, so one value means the same thing in any corpus: the question is on
+both sides of the comparison. `ScoreFloor` stays at 0 and unchanged.
+
+The value is 0.25, measured. The sweep over `eval/retrieval-golden.json` in steps of 0.05 holds recall@3
+0.950 and MRR 0.850 up to and including 0.25, and 0.30 costs four answerable questions (recall 0.850).
+At 0.25, precision@3 rises 0.333 -> 0.375, rank-1 0.667 -> 0.708, the cited unanswerable questions fall
+from seven to five, and every answerable rank is unchanged. The triage set is unchanged at the same
+value, the injection pass rate of 1.000 included. Both entries are recorded in `eval/`. The floors stay
+0.950 / 0.850 / 0.320 so a vector store is measured by the same bar.

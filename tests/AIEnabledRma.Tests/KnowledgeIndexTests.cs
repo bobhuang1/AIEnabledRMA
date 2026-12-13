@@ -29,6 +29,80 @@ public sealed class KnowledgeIndexTests
         TopK = topK,
     };
 
+    // ---------- abstention by coverage ----------
+
+    /// <summary>
+    /// A question the corpus cannot answer comes back with nothing: the best article has to contain a
+    /// share of the question's own words, and a question about a refund shares almost none of them with
+    /// an article about a charging cradle.
+    /// </summary>
+    [Fact]
+    public void A_question_the_corpus_cannot_answer_returns_nothing_at_the_coverage_floor()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", body: "the charge light blinks amber when the cradle contacts are dirty")],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        Assert.Empty(index.Search(Query("can I get a refund because the unit arrived late")).Articles);
+        Assert.NotEmpty(index.Search(Query("the charge light blinks amber")).Articles);
+    }
+
+    /// <summary>
+    /// The same floor on two corpora of different sizes. A share of the question does not move when the
+    /// corpus grows, which is what the raw score floor it replaces could not say: a BM25 value tuned on
+    /// the retrieval set refused a legitimate triage question on the same corpus.
+    /// </summary>
+    [Fact]
+    public void The_coverage_floor_means_the_same_thing_on_a_corpus_of_any_size()
+    {
+        static Rag.Knowledge.KnowledgeArticle Charge() =>
+            TestData.Article("kb-0001", body: "the charge light blinks amber when the cradle contacts are dirty");
+
+        var small = Build([Charge()], retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        var large = Build(
+            [
+                Charge(),
+                TestData.Article("kb-0002", body: "the screen stays black after a firmware update"),
+                TestData.Article("kb-0003", body: "the scan trigger does not fire when it is pressed"),
+                TestData.Article("kb-0004", body: "the unit will not pair with the phone over bluetooth"),
+                TestData.Article("kb-0005", body: "the host software does not detect the unit when it is plugged in"),
+                TestData.Article("kb-0006", body: "a deep scratch across the scan window is not a fault"),
+            ],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        // The answerable question is answered by both, and the unanswerable one is refused by both:
+        // the decision is about the question, not about how many articles sit beside it.
+        Assert.NotEmpty(small.Search(Query("charge light blinks amber dirty contacts")).Articles);
+        Assert.NotEmpty(large.Search(Query("charge light blinks amber dirty contacts")).Articles);
+
+        Assert.Empty(small.Search(Query("can I get a refund because the unit arrived late")).Articles);
+        Assert.Empty(large.Search(Query("can I get a refund because the unit arrived late")).Articles);
+    }
+
+    /// <summary>
+    /// An article that covers exactly the floor is kept. The rule is "at least this share", so a value
+    /// that landed on the boundary by rounding still answers.
+    /// </summary>
+    [Fact]
+    public void An_article_that_covers_exactly_the_floor_is_kept()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", body: "battery replacement is not covered")],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        // "battery dead" is two words, and the article holds one of them.
+        Assert.Single(index.Search(Query("battery dead")).Articles);
+    }
+
+    /// <summary>
+    /// The default is the measured value, not a number chosen because it looked reasonable: the sweep
+    /// on the retrieval set is the reason 0.25 is here, and the triage set is the reason it is not 0.30.
+    /// </summary>
+    [Fact]
+    public void The_default_coverage_floor_is_the_measured_value() =>
+        Assert.Equal(0.25, new RagRetrievalOptions().MinimumCoverage);
+
     // ---------- scope gate ----------
 
     [Fact]

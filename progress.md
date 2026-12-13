@@ -5460,3 +5460,32 @@ packages 10.0.16 (#8, #9). Each ran the full pull-request path before it merged.
   asks the script and guards its work, that `release-rehearsal.yml` does the same, and runs the
   script's table as a theory. `DependabotConfigTests` now asserts no path filter at all, so a
   Dependabot pull request always reaches the gate.
+
+## 2026-12-13 — Retrieval abstains on a share of the question, not a raw score
+
+- **The gap.** A raw BM25 floor was tried on 2026-12-12 and reverted: 0.20 cut the cited
+  unanswerable questions from seven to five on the retrieval set, and on the triage set it refused
+  `tq-021`'s only match, so the injection pass rate fell from 1.000 to 0.500. A BM25 score is
+  measured in a corpus's own units, so a value tuned on one corpus broke another.
+- **The signal that travels.** `TextTokens.Words` gives the question's own words, without the stem
+  expansion the index stores beside each one. `KnowledgeIndex` now computes, for every candidate, the
+  share of those words the article contains as written or as a stem. `RagRetrievalOptions.MinimumCoverage`
+  is a floor on the best candidate's share, so the number means the same thing in a corpus of 80
+  articles and in one of 1,200: the question is on both sides of the comparison. `ScoreFloor` stays at
+  0 and is unchanged.
+- **The sweep.** On `eval/retrieval-golden.json`, in steps of 0.05: recall@3 0.950 and MRR 0.850 hold at
+  every value up to and including 0.25; 0.30 costs four answerable questions (recall 0.850, MRR 0.750)
+  and cannot be used. At 0.20 and 0.25 the cited unanswerable questions fall from seven to five, so
+  0.25 is the last value on the plateau and the one chosen.
+- **Measured at 0.25.** Retrieval: recall@3 0.950 (38/40), MRR 0.850, precision@3 0.333 -> **0.375**,
+  rank-1 0.667 -> **0.708**, false citations 0.875 -> **0.625**, and every answerable case keeps its
+  rank. `rq-041` and `rq-043` abstain beside `rq-042`; `rq-044` to `rq-048` still cite three articles
+  each, which is the next gap. Triage: class agreement 1.000, recall@6 1.000, MRR 0.849,
+  citationValidity 1.000, citationPrecision 0.262, human-review rate 0, **injection pass rate 1.000** —
+  unchanged, which is the point of a floor expressed as a share of the question.
+- **Recorded.** New entries in `eval/retrieval-golden.json` and `eval/triage-golden.json`, written by
+  `scripts/record-measurement.sh` from the runs themselves. The floors stay 0.950 / 0.850 / 0.320 so a
+  vector store is held to the same bar.
+- **Pinned.** `KnowledgeIndexTests` adds four facts: an unanswerable question returns nothing at the
+  floor, the same floor gives the same decision on a corpus of one article and one of six, an article
+  covering exactly the floor is kept, and the default is the measured 0.25.

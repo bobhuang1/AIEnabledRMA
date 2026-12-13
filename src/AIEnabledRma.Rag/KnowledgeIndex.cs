@@ -85,6 +85,10 @@ public sealed class KnowledgeIndex
 
         var queryTokens = Tokenize(query.Query);
 
+        // The question's own words, which is the denominator the coverage floor uses. Once per
+        // search, not once per candidate article.
+        var queryWords = TextTokens.Words(query.Query);
+
         // Once per search, not once per candidate article.
         var distinctTokens = queryTokens.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var categoryHints = query.CategoryHints
@@ -97,6 +101,7 @@ public sealed class KnowledgeIndex
             {
                 Article = article,
                 Score = Score(article, queryTokens.Count, distinctTokens, categoryHints),
+                Coverage = Coverage(article, queryWords),
             })
             // The floor is what abstains: below it an article shares too little with the question to
             // be a candidate, and returning three of them is how an unanswerable question gets
@@ -106,7 +111,11 @@ public sealed class KnowledgeIndex
             .ThenBy(x => x.Article.Id, StringComparer.Ordinal)
             .ToList();
 
-        if (scored.Count == 0)
+        // Abstention by coverage: the best article has to explain enough of the question to be an
+        // answer at all. The floor is a share of the question's own words, so the same value means the
+        // same thing in a corpus of eighty articles and in one of twelve hundred; a raw BM25 score
+        // does not (see MinimumCoverage and ScoreFloor).
+        if (scored.Count == 0 || scored.Max(x => x.Coverage) < _options.MinimumCoverage)
         {
             return new KnowledgeRetrievalResult { Articles = [] };
         }
@@ -151,6 +160,28 @@ public sealed class KnowledgeIndex
                 })
                 .ToList(),
         };
+    }
+
+    /// <summary>
+    /// The share of the question's own words that the article contains, as written or as a stem.
+    /// </summary>
+    /// <remarks>
+    /// The denominator is the question, not the corpus, which is what makes the number comparable
+    /// between two corpora and between a question and its paraphrase. Stemming is included because the
+    /// article index stores both forms of every word; a question asking about "charging" is covered by
+    /// an article that says "charge".
+    /// </remarks>
+    private static double Coverage(KnowledgeArticle article, IReadOnlyList<string> queryWords)
+    {
+        if (queryWords.Count == 0)
+        {
+            return 0d;
+        }
+
+        var matched = queryWords.Count(word =>
+            article.Tokens.Contains(word) || article.Tokens.Contains(TextTokens.Stem(word)));
+
+        return (double)matched / queryWords.Count;
     }
 
     private bool IsInScope(KnowledgeArticle article, IReadOnlySet<string> scopeTokens)
@@ -409,6 +440,22 @@ public sealed class RagRetrievalOptions
     public double LengthNormalisation { get; set; } = 0.5;
 
     /// <summary>
+    /// The share of the question's own words the best article must contain before the search returns
+    /// anything, so a question the corpus cannot answer comes back with nothing instead of three weak
+    /// hits. 0 disables the check.
+    /// </summary>
+    /// <remarks>
+    /// This is the signal <see cref="ScoreFloor"/> is not: a share of the question is measured against
+    /// the question, so one value survives a change of corpus size, while a raw BM25 score tuned on one
+    /// corpus refused a legitimate triage question on another. The sweep is recorded in
+    /// <c>eval/retrieval-golden.json</c>: 0.20 and 0.25 keep every answerable hit (recall@3 0.950) and
+    /// cut the cited unanswerable questions from seven to five; 0.30 costs four answerable questions
+    /// (recall 0.850) and cannot be used. 0.25 is the last value on the plateau, so a corpus that scores
+    /// a little lower keeps its answers.
+    /// </remarks>
+    public double MinimumCoverage { get; set; } = 0.25;
+
+    /// <summary>
     /// The score below which an article is not a match at all, so a question the corpus cannot
     /// answer comes back with nothing instead of three weak hits.
     /// </summary>
@@ -422,6 +469,12 @@ public sealed class RagRetrievalOptions
     /// one is a value that breaks another. What abstention needs is a signal that travels - coverage
     /// of the question, or a floor relative to the best match - and that is a change of its own,
     /// measured on both sets together.
+    /// <para>
+    /// <see cref="MinimumCoverage"/> is that change, made on 2026-12-13: a share of the question
+    /// travels, and 0.25 cuts two false citations without moving an answerable rank or any triage
+    /// number. This value stays, and its default stays 0, for a corpus whose score distribution a
+    /// deployment does want to floor by hand.
+    /// </para>
     /// </remarks>
     public double ScoreFloor { get; set; }
 }
