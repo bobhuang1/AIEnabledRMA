@@ -40,6 +40,20 @@ public sealed class BrowserChatTests : IAsyncLifetime
     /// </summary>
     private const string Statement = "I spilled water on it and now it will not power on.";
 
+    /// <summary>
+    /// A serial the seeder ships outside its warranty but inside the return window, so the wizard
+    /// quotes a paid repair: the one path that reaches the payment page.
+    /// </summary>
+    private const string PaidRepairSerial = "AX2-0001-0005";
+
+    /// <summary>
+    /// A fault the problem rules do not refuse. The return continues to the details step, which is
+    /// where the answer has to be waiting.
+    /// </summary>
+    private const string UnresolvedStatement = "The screen stays black although the fan is running.";
+
+    private const string Address = "Unit 4, Kingsway Court, Leeds LS1 2AB";
+
     private static readonly DateOnly SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow);
 
     private readonly LiveDatabase _database = new("rma_browser_test", MigrateAndSeedTemplate);
@@ -70,8 +84,95 @@ public sealed class BrowserChatTests : IAsyncLifetime
     [Fact(Timeout = 240_000)]
     public async Task The_customer_types_a_problem_and_the_answer_arrives_in_the_browser()
     {
-        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var session = await OpenAsync(TestContext.Current.CancellationToken);
+        var page = session.Page;
 
+        await BeginAsync(page, EligibleSerial);
+
+        // Step 2: the problem, typed into the page the customer sees.
+        await page.FillAsync("textarea[name='Statement']", Statement);
+        await SubmitAsync(page);
+
+        // The submit ends the wizard at the problem step when the rules refuse the fault, and the
+        // answer arrives on that rendered page. Waiting on the heading is waiting on the server's
+        // reply, not on a fixed delay.
+        await WaitForTextAsync(page, "What we found");
+
+        var answer = await page.InnerTextAsync("body");
+
+        // The answer is the assistant's, rendered from the pipeline's verdict: the heading, the
+        // summary it wrote, and at least one verified article it cited.
+        Assert.Contains("What we found", answer, StringComparison.Ordinal);
+        Assert.Contains("We cannot take this return", answer, StringComparison.Ordinal);
+        Assert.Matches(@"kb-\d{4}", answer);
+
+        // And the page ran its own scripts without a browser error: this is the half a request/response
+        // test cannot see.
+        Assert.Empty(session.Errors);
+    }
+
+    /// <summary>
+    /// The whole wizard in a browser: a paid repair from the problem step to the confirmation page.
+    /// </summary>
+    /// <remarks>
+    /// <c>WebWizardTests</c> walks the same path with an HTTP client and proves the state machine. This
+    /// is the other half: the details page shows the answer it carries, every button submits the form
+    /// it is on, the payment page takes a token, and the confirmation page prints the charge before the
+    /// final click. A page that renders but does not submit is invisible to the HTTP test.
+    /// </remarks>
+    [Fact(Timeout = 300_000)]
+    public async Task A_paid_repair_is_authorised_and_confirmed_in_the_browser()
+    {
+        await using var session = await OpenAsync(TestContext.Current.CancellationToken);
+        var page = session.Page;
+
+        await BeginAsync(page, PaidRepairSerial);
+
+        // The fault does not end the return, so the answer travels with it to the details step.
+        await page.FillAsync("textarea[name='Statement']", UnresolvedStatement);
+        await SubmitAsync(page);
+        await WaitForTextAsync(page, "Describe the problem");
+
+        var details = await page.InnerTextAsync("body");
+        Assert.Contains("What we found", details, StringComparison.Ordinal);
+        Assert.Contains("If none of these fixes it", details, StringComparison.Ordinal);
+
+        await page.FillAsync("textarea[name='Lines[0].Description']", "Screen stays black although the fan is running.");
+        await page.FillAsync("input[name='Lines[0].WhatCustomerTried']", "Reseated the cable and tried a second outlet.");
+        await SubmitAsync(page);
+
+        // Shipping, then the payment page: a paid repair cannot be confirmed before it is authorised.
+        await WaitForTextAsync(page, "Where should we send the replacement?");
+        Assert.Contains("/RmaWizard/Shipping/", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        await page.FillAsync("input[name='FreeTextAddress']", Address);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "One more step");
+        Assert.Contains("/RmaWizard/Payment/", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        await page.FillAsync("input[name='PaymentMethodToken']", "tok_test");
+        await SubmitAsync(page);
+
+        // The review page states the charge it will take, in the product's own currency.
+        await WaitForTextAsync(page, "Check this over");
+        var review = await page.InnerTextAsync("body");
+        Assert.Contains("Repair fee", review, StringComparison.Ordinal);
+        Assert.Contains("69.00 USD", review, StringComparison.Ordinal);
+
+        await SubmitAsync(page);
+        await WaitForTextAsync(page, "Confirmed");
+
+        Assert.Contains("confirmed", await page.InnerTextAsync("body"), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(session.Errors);
+    }
+
+    /// <summary>
+    /// The host and a browser, or a skip. The browser is checked first, so a machine without one does
+    /// not start a database connection and a host it cannot use.
+    /// </summary>
+    private async Task<BrowserSession> OpenAsync(CancellationToken cancellationToken)
+    {
         var browserPath = InstalledBrowser();
 
         if (browserPath is null)
@@ -84,34 +185,19 @@ public sealed class BrowserChatTests : IAsyncLifetime
         _host = new WebHost(_database.ConnectionString);
         await _host.StartAsync(cancellationToken);
 
-        var pageErrors = new List<string>();
+        return await BrowserSession.OpenAsync(browserPath, _host.BaseUrl);
+    }
 
-        using var playwright = await Playwright.CreateAsync();
-
-        // The executable is the machine's own browser: no browser download, so nothing in the
-        // repository grows by a hundred megabytes and the version is the one the user has.
-        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
-        {
-            ExecutablePath = browserPath,
-            Headless = true,
-            Args = ["--no-sandbox", "--disable-dev-shm-usage"],
-        });
-
-        await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
-        {
-            BaseURL = _host.BaseUrl,
-        });
-
-        var page = await context.NewPageAsync();
-        page.PageError += (_, error) => pageErrors.Add(error);
-
-        // Step 1: the start page, filled and submitted by the browser, so the antiforgery token and
-        // the form's own POST are exercised rather than replayed with an HTTP client.
+    /// <summary>
+    /// The start page and the chooser, filled and submitted by the browser, so the antiforgery token
+    /// and the form's own POST are exercised rather than replayed with an HTTP client.
+    /// </summary>
+    private static async Task BeginAsync(IPage page, string serial)
+    {
         await page.GotoAsync("/RmaWizard/Start");
         await page.FillAsync("input[name='Customer']", CustomerEmail);
-        await page.FillAsync("textarea[name='Identifiers']", EligibleSerial);
-        await page.ClickAsync("button[type='submit']");
-        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        await page.FillAsync("textarea[name='Identifiers']", serial);
+        await SubmitAsync(page);
 
         // A visitor whose address matches an account is shown the chooser: the account is picked
         // there, never inferred from the address alone. The browser takes that step too.
@@ -126,38 +212,32 @@ public sealed class BrowserChatTests : IAsyncLifetime
         {
             Assert.Fail($"the start step did not reach the problem step: {page.Url}{Environment.NewLine}{await StoryAsync(page)}");
         }
+    }
 
-        // Step 2: the problem, typed into the page the customer sees.
-        await page.FillAsync("textarea[name='Statement']", Statement);
+    /// <summary>Press the page's one submit button, and wait until the navigation settles.</summary>
+    private static async Task SubmitAsync(IPage page)
+    {
         await page.ClickAsync("button[type='submit']");
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+    }
 
-        // The submit ends the wizard at the problem step when the rules refuse the fault, and the
-        // answer arrives on that rendered page. Waiting on the heading is waiting on the server's
-        // reply, not on a fixed delay.
+    /// <summary>
+    /// Wait for text the next page renders, and fail with what the page actually showed when it never
+    /// arrives.
+    /// </summary>
+    private static async Task WaitForTextAsync(IPage page, string text)
+    {
         try
         {
-            await page.WaitForSelectorAsync("text=What we found", new PageWaitForSelectorOptions
+            await page.WaitForSelectorAsync($"text={text}", new PageWaitForSelectorOptions
             {
                 Timeout = 120_000,
             });
         }
         catch (TimeoutException)
         {
-            Assert.Fail($"no answer was rendered at {page.Url}:{Environment.NewLine}{await StoryAsync(page)}");
+            Assert.Fail($"\"{text}\" was not rendered at {page.Url}:{Environment.NewLine}{await StoryAsync(page)}");
         }
-
-        var answer = await page.InnerTextAsync("body");
-
-        // The answer is the assistant's, rendered from the pipeline's verdict: the heading, the
-        // summary it wrote, and at least one verified article it cited.
-        Assert.Contains("What we found", answer, StringComparison.Ordinal);
-        Assert.Contains("We cannot take this return", answer, StringComparison.Ordinal);
-        Assert.Matches(@"kb-\d{4}", answer);
-
-        // And the page ran its own scripts without a browser error: this is the half a request/response
-        // test cannot see.
-        Assert.Empty(pageErrors);
     }
 
     /// <summary>
@@ -241,6 +321,51 @@ public sealed class BrowserChatTests : IAsyncLifetime
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    /// <summary>A browser, a context on the test's host, and the errors its page raised.</summary>
+    private sealed class BrowserSession(
+        IPlaywright playwright,
+        IBrowser browser,
+        IBrowserContext context,
+        IPage page,
+        List<string> errors) : IAsyncDisposable
+    {
+        public IPage Page => page;
+
+        public IReadOnlyList<string> Errors => errors;
+
+        public static async Task<BrowserSession> OpenAsync(string executablePath, string baseUrl)
+        {
+            var errors = new List<string>();
+            var playwright = await Playwright.CreateAsync();
+
+            // The executable is the machine's own browser: no browser download, so nothing in the
+            // repository grows by a hundred megabytes and the version is the one the user has.
+            var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+            {
+                ExecutablePath = executablePath,
+                Headless = true,
+                Args = ["--no-sandbox", "--disable-dev-shm-usage"],
+            });
+
+            var context = await browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                BaseURL = baseUrl,
+            });
+
+            var page = await context.NewPageAsync();
+            page.PageError += (_, error) => errors.Add(error);
+
+            return new BrowserSession(playwright, browser, context, page, errors);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await context.CloseAsync();
+            await browser.CloseAsync();
+            playwright.Dispose();
         }
     }
 
