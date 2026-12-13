@@ -1799,6 +1799,40 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.StartsWith("/RmaWizard/Triage/", chosen.Path, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The assistant's answer survives the hop to the details step. Troubleshooting that does not
+    /// settle the fault continues the return, and the customer used to land on a page of questions
+    /// with no sign that anything had read their description.
+    /// </summary>
+    [Fact]
+    public async Task The_answer_travels_to_the_details_step_when_the_fault_is_not_resolved()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        var startStep = await BeginAsync(client, CustomerEmail, EligibleSerial, ct);
+        var rmaId = IdFromPath(startStep.Path);
+
+        var triagePage = await client.GetAsync($"/RmaWizard/Triage/{rmaId}", ct);
+        var triageStep = await PostStepAsync(
+            client,
+            $"/RmaWizard/Triage/{rmaId}",
+            TokenOf(await triagePage.Content.ReadAsStringAsync(ct)),
+            [("Statement", "The screen stays black although the fan is running.")],
+            ct);
+
+        Assert.Equal($"/RmaWizard/Problems/{rmaId}", triageStep.Path);
+
+        var html = await triageStep.Page.Content.ReadAsStringAsync(ct);
+
+        // The answer itself, not a promise of one: the heading, a step quoting the article it came
+        // from, and the sentence that sends the customer on to the rest of the return.
+        Assert.Contains("What we found", html, StringComparison.Ordinal);
+        Assert.Contains("Try these first", html, StringComparison.Ordinal);
+        Assert.Matches(@"kb-\d{4}", html);
+        Assert.Contains("If none of these fixes it", html, StringComparison.Ordinal);
+    }
+
     private HttpClient CreateClient()
     {
         Assert.NotNull(_factory);

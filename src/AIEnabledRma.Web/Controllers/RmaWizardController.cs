@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Rma;
@@ -37,6 +38,23 @@ public sealed class RmaWizardController(
     Microsoft.Extensions.Options.IOptions<WizardOptions> wizardOptions,
     Microsoft.Extensions.Caching.Memory.IMemoryCache chooserOffers) : Controller
 {
+    /// <summary>Where the answer the assistant gave travels to the details step.</summary>
+    private const string TriageAnswerKey = "rma-triage-answer";
+
+    /// <summary>
+    /// The assistant's answer, carried from the problem step to the details step.
+    /// </summary>
+    /// <remarks>
+    /// A fault that is not resolved by troubleshooting continues the wizard, and that continuation
+    /// used to drop the answer: the customer read "try these" nowhere and was asked for bench notes
+    /// instead. It travels in <c>TempData</c> because it belongs to one return, not to a session, and
+    /// the redirect that follows is the only hop it has to survive.
+    /// </remarks>
+    public sealed record WizardAnswer(string Summary, IReadOnlyList<WizardAnswerStep> Steps);
+
+    /// <summary>One step of the assistant's answer, with the article it came from.</summary>
+    public sealed record WizardAnswerStep(string Instruction, string? ArticleId);
+
     [HttpGet]
     public IActionResult Start() => View(new StartReturnForm());
 
@@ -377,6 +395,14 @@ public sealed class RmaWizardController(
             return View("Outcome", ToViewModel(applied, triageResult));
         }
 
+        // The return continues, so the answer has to travel with it. Without this the details step
+        // was a page of questions and the assistant's work was invisible.
+        TempData[TriageAnswerKey] = JsonSerializer.Serialize(new WizardAnswer(
+            triageResult.Verdict.Summary,
+            triageResult.Verdict.Steps
+                .Select(step => new WizardAnswerStep(step.Instruction, step.ArticleId))
+                .ToList()));
+
         return RedirectToAction(nameof(Problems), new { id });
     }
 
@@ -392,6 +418,14 @@ public sealed class RmaWizardController(
         if (RefuseIfExpired(request) is { } expiredProblems)
         {
             return expiredProblems;
+        }
+
+        // Peek rather than read: a refresh of this step keeps the answer, and a return with no triage
+        // behind it simply has none to show.
+        if (TempData.Peek(TriageAnswerKey) is string json
+            && JsonSerializer.Deserialize<WizardAnswer>(json) is { } answer)
+        {
+            ViewBag.Answer = answer;
         }
 
         return View(new ProblemsForm

@@ -1,3 +1,4 @@
+@using AIEnabledRma.Web.Controllers
 @model ProblemsForm
 @{
     ViewData["Title"] = "Describe the problem";
@@ -16,6 +17,41 @@
 <p class="lede">
     The repair bench works from these notes, so please be as specific as you can about each item.
 </p>
+
+@* What the assistant said on the problem step. The return continues because troubleshooting did not
+   settle it, but an answer the customer was never shown is work thrown away. It is read from the
+   request's own TempData, so a return with no triage behind it renders nothing here. *@
+@if (ViewBag.Answer is RmaWizardController.WizardAnswer answer)
+{
+    <div class="card">
+        <h2>What we found</h2>
+        <p>@answer.Summary</p>
+
+        @if (answer.Steps.Count > 0)
+        {
+            <h3>Try these first</h3>
+            <ol class="steps-list">
+                @foreach (var step in answer.Steps)
+                {
+                    <li>
+                        @step.Instruction
+                        @if (!string.IsNullOrEmpty(step.ArticleId))
+                        {
+                            <br />
+                            <span class="muted">
+                                From article <span class="mono">@step.ArticleId</span>
+                            </span>
+                        }
+                    </li>
+                }
+            </ol>
+        }
+
+        <p class="muted">
+            If none of these fixes it, carry on below and we will continue with the return.
+        </p>
+    </div>
+}
 
 <form method="post" asp-controller="RmaWizard" asp-action="Problems">
     <input asp-for="RmaId" type="hidden" />
