@@ -5605,3 +5605,16 @@ full rule set.
 
 Checks: build clean with `-warnaserror`; `ProductionConfigurationTests`, `ExampleSettingsTests`,
 `WebStartupTests` and the MCP suites — 101 passed, 4 skipped (live-database tests), 0 failed.
+
+## 2026-12-13 — The follow-up list now matches the tree, and the push waits
+
+plan.md §15 was read against `8a8199f`, and five commits were local then. Eleven are local now, so the
+header names the current tree and every commit, and the model key rule has row 12 for the same reason as
+row 11: it was found while finishing.
+
+The owner was asked to push the eleven commits, because the docs-only gate and the weekly browser job
+have never run on the remote. The answer was no. Nothing was pushed, and row 1 stays open with that
+answer recorded.
+
+Checks: a docs-only change, so the plan text was read back against `git log` and `git status`; the working
+tree is clean and `main` is eleven commits ahead of `origin/main`.
