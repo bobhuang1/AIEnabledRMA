@@ -26,8 +26,8 @@
 
     <div class="field">
         <label asp-for="PaymentMethodToken"></label>
-        <input asp-for="PaymentMethodToken" autocomplete="off" />
-        <p class="hint">
+        <input asp-for="PaymentMethodToken" autocomplete="off" aria-describedby="token-hint" />
+        <p class="hint" id="token-hint">
             A token from the payment provider, never a card number. No payment provider is
             wired up in this build, so the sample gateway accepts any value and authorises
             nothing.

@@ -27,27 +27,31 @@
 
     @if (addresses is { Count: > 0 })
     {
-        <p class="muted">Pick a saved address, or type a different one below.</p>
+        <p class="muted" id="address-choice">Pick a saved address, or type a different one below.</p>
 
-        foreach (var address in addresses.OrderByDescending(a => a.IsDefault))
-        {
-            <label class="radio-card">
-                <input type="radio" name="AddressId" value="@address.Id" />
-                <span>
-                    @if (!string.IsNullOrWhiteSpace(address.Label))
-                    {
-                        <strong>@address.Label</strong>
-                        <br />
-                    }
-                    @address.Masked
-                    @if (address.IsDefault)
-                    {
-                        <br />
-                        <span class="muted">Default address</span>
-                    }
-                </span>
-            </label>
-        }
+        <fieldset class="radio-group" aria-describedby="address-choice">
+            <legend class="visually-hidden">Saved addresses</legend>
+
+            @foreach (var address in addresses.OrderByDescending(a => a.IsDefault))
+            {
+                <label class="radio-card">
+                    <input type="radio" name="AddressId" value="@address.Id" />
+                    <span>
+                        @if (!string.IsNullOrWhiteSpace(address.Label))
+                        {
+                            <strong>@address.Label</strong>
+                            <br />
+                        }
+                        @address.Masked
+                        @if (address.IsDefault)
+                        {
+                            <br />
+                            <span class="muted">Default address</span>
+                        }
+                    </span>
+                </label>
+            }
+        </fieldset>
     }
     else
     {

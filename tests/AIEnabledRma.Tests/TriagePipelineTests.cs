@@ -67,13 +67,15 @@ public sealed class TriagePipelineTests
         IReadOnlyList<RetrievedArticle>? articles = null,
         Exception? throwFromModel = null,
         ILogger<TriagePipeline>? logger = null,
-        INameRecognizer? nameRecognizer = null)
+        INameRecognizer? nameRecognizer = null,
+        KnowledgeRetrievalResult? retrieval = null,
+        ITriageRefusalLog? refusalLog = null)
     {
         var model = throwFromModel is not null
             ? new StubChatModel(throwFromModel)
             : new StubChatModel(new ChatCompletion { Text = modelOutput ?? DefaultVerdictJson() });
 
-        var retriever = new FakeRetriever { Articles = articles ?? [Article()] };
+        var retriever = new FakeRetriever { Articles = articles ?? [Article()], Result = retrieval };
 
         // The words this fixture treats as on-topic, spelled out so a pipeline test never
         // depends on what the shipped corpus happens to contain.
@@ -93,7 +95,8 @@ public sealed class TriagePipelineTests
             Microsoft.Extensions.Options.Options.Create(new TriagePipelineOptions()),
             new FakeClock(DateTimeOffset.UtcNow),
             logger ?? NullLogger<TriagePipeline>.Instance,
-            nameRecognizer: nameRecognizer);
+            refusalLog,
+            nameRecognizer);
 
         return (pipeline, model);
     }
@@ -604,11 +607,113 @@ public sealed class TriagePipelineTests
         Assert.Contains(logger.Entries, entry => entry.Contains("name pass", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("Harrison", model.Requests[^1].Messages[^1].Content, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The row 6 case: retrieval found the session's articles and none covers the question, so the
+    /// customer is told so and the case goes to a person instead of being refused as off-topic.
+    /// </summary>
+    /// <remarks>
+    /// The class matters as much as the text. A refusal is "your question is not ours"; this is "we
+    /// have no article for it yet", and the confidence of zero is what turns it into the review item
+    /// the message promises. Removing the abstention branch in <c>TriagePipeline</c> makes the result
+    /// a refusal again, which is the regression this pins.
+    /// </remarks>
+    [Fact]
+    public async Task A_question_no_article_covers_is_handed_to_a_person_not_refused()
+    {
+        var (pipeline, model) = Build(
+            retrieval: new KnowledgeRetrievalResult { Articles = [], Abstained = true, BestCoverage = 0d });
+
+        var result = await pipeline.TriageAsync(
+            Request("the indicator light is dark and it will not turn on"),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.RefusedByScopeGuard);
+        Assert.True(result.AbstainedFromCoverage);
+        Assert.False(result.Verdict.OutOfScope);
+        Assert.False(result.Verdict.Resolved);
+
+        // Below the policy threshold, so the workflow files a review item for a person.
+        Assert.True(result.Verdict.Confidence < new RmaPolicyOptions().HumanReviewConfidenceThreshold);
+
+        Assert.Contains("No support article covers this yet", result.Verdict.Summary, StringComparison.Ordinal);
+        Assert.Contains("support specialist", result.Verdict.Summary, StringComparison.Ordinal);
+        Assert.Empty(result.Sources);
+
+        // No article means nothing to ground an answer on, so the model is not called at all.
+        Assert.Empty(model.Requests);
+    }
+
+    /// <summary>
+    /// A question that shares a few words with an article and still falls below the floor gets one
+    /// question back instead of a flat refusal: the customer's words are close enough to narrow.
+    /// </summary>
+    [Fact]
+    public async Task A_question_that_shares_a_few_words_gets_one_question_back()
+    {
+        var (pipeline, model) = Build(
+            retrieval: new KnowledgeRetrievalResult { Articles = [], Abstained = true, BestCoverage = 0.2d });
+
+        var result = await pipeline.TriageAsync(
+            Request("the indicator light is dark and it will not turn on"),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.AbstainedFromCoverage);
+        Assert.False(result.RefusedByScopeGuard);
+        Assert.Contains("Can you tell me what the unit does", result.Verdict.Summary, StringComparison.Ordinal);
+        Assert.Contains("support specialist", result.Verdict.Summary, StringComparison.Ordinal);
+        Assert.Empty(model.Requests);
+    }
+
+    /// <summary>
+    /// The handoff is recorded as a knowledge gap, with the reason and the redacted statement, which is
+    /// what <c>DbAdmin gaps</c> groups by word and what an operator reads to decide the next article.
+    /// </summary>
+    /// <remarks>
+    /// A handoff that left no row would be a customer turned away with nothing said about why, which is
+    /// the state this record exists to end: the reason is the difference between "the corpus has never
+    /// heard of this" and "the corpus shares a word and no more".
+    /// </remarks>
+    [Fact]
+    public async Task A_handoff_is_recorded_as_a_knowledge_gap()
+    {
+        var log = new RecordingRefusalLog();
+        var (pipeline, _) = Build(
+            retrieval: new KnowledgeRetrievalResult { Articles = [], Abstained = true, BestCoverage = 0.2d },
+            refusalLog: log);
+
+        await pipeline.TriageAsync(
+            Request("the indicator light is dark and it will not turn on"),
+            TestContext.Current.CancellationToken);
+
+        var row = Assert.Single(log.Rows);
+
+        Assert.Equal("thin-coverage", row.Reason);
+        Assert.Contains("indicator light is dark", row.Statement, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+internal sealed class RecordingRefusalLog : ITriageRefusalLog
+{
+    public List<TriageRefusal> Rows { get; } = [];
+
+    public Task RecordAsync(TriageRefusal refusal, CancellationToken cancellationToken = default)
+    {
+        Rows.Add(refusal);
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class FakeRetriever : IKnowledgeRetriever
 {
     public IReadOnlyList<RetrievedArticle> Articles { get; set; } = [];
+
+    /// <summary>
+    /// The whole result, when a test needs a flag the article list cannot carry: an abstention is
+    /// an empty list plus the reason it is empty, and a fake that can only say "no articles" cannot
+    /// tell that apart from a corpus with nothing in scope.
+    /// </summary>
+    public KnowledgeRetrievalResult? Result { get; set; }
 
     public Exception? ThrowFrom { get; set; }
 
@@ -621,6 +726,6 @@ internal sealed class FakeRetriever : IKnowledgeRetriever
 
         return ThrowFrom is not null
             ? Task.FromException<KnowledgeRetrievalResult>(ThrowFrom)
-            : Task.FromResult(new KnowledgeRetrievalResult { Articles = Articles });
+            : Task.FromResult(Result ?? new KnowledgeRetrievalResult { Articles = Articles });
     }
 }

@@ -1,9 +1,9 @@
 {
-  "measured": "2026-12-07",
-  "stryker": "5.1.0",
+  "measured": "2026-12-13",
   "projects": {
     "privacy": {
       "measured": "2026-12-06",
+      "stryker": "5.1.0",
       "mutants": 192,
       "survivors": 5,
       "noCoverage": 0,
@@ -24,6 +24,7 @@
     },
     "namepass": {
       "measured": "2026-12-06",
+      "stryker": "5.1.0",
       "mutants": 45,
       "survivors": 1,
       "noCoverage": 0,
@@ -36,6 +37,7 @@
     },
     "domain-retention": {
       "measured": "2026-12-03",
+      "stryker": "5.1.0",
       "mutants": 23,
       "survivors": 0,
       "noCoverage": 0,
@@ -44,6 +46,7 @@
     },
     "domain-payment": {
       "measured": "2026-12-03",
+      "stryker": "5.1.0",
       "mutants": 35,
       "survivors": 0,
       "noCoverage": 0,
@@ -52,6 +55,7 @@
     },
     "domain-webhooks": {
       "measured": "2026-12-04",
+      "stryker": "5.1.0",
       "mutants": 18,
       "survivors": 1,
       "noCoverage": 0,
@@ -64,6 +68,7 @@
     },
     "domain-operations": {
       "measured": "2026-12-05",
+      "stryker": "5.1.0",
       "mutants": 130,
       "survivors": 0,
       "noCoverage": 0,
@@ -72,6 +77,7 @@
     },
     "domain-policy": {
       "measured": "2026-12-05",
+      "stryker": "5.1.0",
       "mutants": 95,
       "survivors": 1,
       "noCoverage": 0,
@@ -84,7 +90,17 @@
     },
     "domain-scope": {
       "measured": "2026-12-07",
+      "stryker": "5.1.0",
       "mutants": 34,
+      "survivors": 0,
+      "noCoverage": 0,
+      "survivingMutants": [],
+      "reasons": {}
+    },
+    "rag-retrieval": {
+      "measured": "2026-12-13",
+      "stryker": "5.2.0",
+      "mutants": 153,
       "survivors": 0,
       "noCoverage": 0,
       "survivingMutants": [],

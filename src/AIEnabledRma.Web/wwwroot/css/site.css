@@ -262,6 +262,31 @@ th, td { overflow-wrap: break-word; }
 
 .payment { font-variant-numeric: tabular-nums; }
 
+/*
+ * A radio group is a fieldset so a screen reader announces the question once and then each choice,
+ * which is what a sighted reader gets from the heading above the list. The border a fieldset draws by
+ * default would make it look like a second card, so it is removed rather than restyled.
+ */
+.radio-group {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+/* The group's own question, kept for the screen reader: the page already shows it as a heading. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .radio-card {
     display: block;
     border: 1px solid var(--line);

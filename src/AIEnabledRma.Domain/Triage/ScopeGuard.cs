@@ -23,6 +23,25 @@ public sealed record ScopeGuardResult
 
     /// <summary>Why the guard decided as it did, for the audit log.</summary>
     public required string Reason { get; init; }
+
+    /// <summary>
+    /// True when the question's own words belong to the domain, whatever the candidate list held.
+    /// </summary>
+    /// <remarks>
+    /// A refusal and a corpus gap need different answers, and an empty candidate list cannot tell them
+    /// apart: "a question outside our scope" and "a question about our product that no article covers"
+    /// both arrive here with nothing retrieved. This answer is the one the pipeline reads before it
+    /// decides whether to refuse or to hand the question to a person.
+    /// </remarks>
+    public bool OnTopic { get; init; } = true;
+
+    /// <summary>
+    /// How many of the question's words the corpus's own vocabulary recognised: the numerator of the
+    /// share <see cref="OnTopic"/> is decided on. Recorded rather than only compared because a refusal
+    /// and a handoff are read back by a person, and "one word of eight" is the sentence that explains
+    /// which of the two happened.
+    /// </summary>
+    public int TopicHits { get; init; }
 }
 
 /// <summary>
@@ -105,16 +124,35 @@ public sealed class ScopeGuard : IScopeGuard
             return OutOfScope("empty-input");
         }
 
+        // The topic verdict is computed before the candidate check, because its answer is needed even
+        // when the candidate list is empty. The reason returned below is unchanged and still the
+        // candidate one, so a caller that reads only the reason sees what it saw before; the pipeline
+        // reads OnTopic as well, to tell a question about something else from a question about our
+        // products that no article covers.
+        var denied = _options.DenyPhrases.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase));
+        var tokens = ScopeGuardVocabulary.Tokens(text);
+        var topicHits = tokens.Count(_topicStems.Contains);
+        var onTopic = !denied
+                      && tokens.Count > 0
+                      && (double)topicHits / tokens.Count >= _options.MinimumTopicTokenRatio;
+
         // Check 1: the corpus must have at least one article in the session's product family.
         // This is the strongest signal and is evaluated before the keyword heuristics, so a
         // short question like "no" still gets the right refusal.
         if (candidates.Count == 0)
         {
-            return OutOfScope("no-scoped-knowledge");
+            return new ScopeGuardResult
+            {
+                InScope = false,
+                RefusalMessage = _options.RefusalMessage,
+                Reason = "no-scoped-knowledge",
+                OnTopic = onTopic,
+                TopicHits = topicHits,
+            };
         }
 
         // Check 2: explicit out-of-domain intent.
-        if (_options.DenyPhrases.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        if (denied)
         {
             return OutOfScope("out-of-domain-phrase");
         }
@@ -123,22 +161,17 @@ public sealed class ScopeGuard : IScopeGuard
         // the allowed vocabulary, which keeps the guard from becoming a keyword allowlist that a
         // determined user could learn. The question is reduced exactly as the vocabulary was, so
         // "it reboots" reaches an article whose keyword is "reboot" and "rebooting" reaches both.
-        var tokens = ScopeGuardVocabulary.Tokens(text);
-
         if (tokens.Count == 0)
         {
             return OutOfScope("no-meaningful-tokens");
         }
 
-        var topicHits = tokens.Count(_topicStems.Contains);
-
-        var topicRatio = (double)topicHits / tokens.Count;
-        if (topicRatio < _options.MinimumTopicTokenRatio)
+        if (!onTopic)
         {
             return OutOfScope("off-topic");
         }
 
-        return new ScopeGuardResult { InScope = true, Reason = "in-scope" };
+        return new ScopeGuardResult { InScope = true, Reason = "in-scope", TopicHits = topicHits };
     }
 
     private string BuildText(TriageRequest request)
@@ -165,6 +198,7 @@ public sealed class ScopeGuard : IScopeGuard
         InScope = false,
         RefusalMessage = _options.RefusalMessage,
         Reason = reason,
+        OnTopic = false,
     };
 }
 

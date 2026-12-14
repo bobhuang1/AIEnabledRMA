@@ -1,0 +1,23 @@
+{
+  "stryker-config": {
+    "project": "AIEnabledRma.Rag.csproj",
+    "mutate": [
+      "**/KnowledgeIndex.cs"
+    ],
+    "test-case-filter": "FullyQualifiedName~KnowledgeIndexTests|FullyQualifiedName~RetrievalGoldenSetTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~RetrievalCostTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~CaseIngestionTests",
+    "test-runner": "mtp",
+    "reporters": [
+      "json",
+      "cleartext"
+    ],
+    "report-file-name": "rag-retrieval",
+    "mutation-level": "Standard",
+    "coverage-analysis": "off",
+    "concurrency": 1,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 0
+    }
+  }
+}

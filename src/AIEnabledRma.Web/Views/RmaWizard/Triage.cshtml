@@ -56,7 +56,7 @@
             <p>@partialMessage</p>
         }
 
-        <table>
+        <table aria-label="Items that are not part of this return">
             <thead>
                 <tr>
                     <th scope="col">Item you sent</th>
@@ -89,9 +89,9 @@
 <form method="post" asp-controller="RmaWizard" asp-action="Triage" asp-route-id="@Context.Request.RouteValues["id"]">
     <div class="field">
         <label asp-for="Statement"></label>
-        <textarea asp-for="Statement" rows="5"
+        <textarea asp-for="Statement" rows="5" aria-describedby="statement-hint"
                   placeholder="For example: the screen stays black after a restart."></textarea>
-        <p class="hint">
+        <p class="hint" id="statement-hint">
             Describe it in your own words. We look for a fix in our support articles first; if
             nothing fits, we continue with the return.
         </p>

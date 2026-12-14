@@ -1728,7 +1728,7 @@ the input they wait for.
 | 2 | Show the answer on the details step | The assistant's answer was only shown when the wizard ended; a partly useful answer vanished and the customer saw a blank page of questions. | **done 2026-12-13**, `RmaWizardController` carries it in `TempData`, `Problems.cshtml` renders it, `WebWizardTests` pins it |
 | 3 | Drive the whole wizard in the browser test | Start, chooser and problem were in a browser; the paid-repair path, payment and confirm were not. | **done 2026-12-13**, `A_paid_repair_is_authorised_and_confirmed_in_the_browser` walks details, shipping, payment and confirm |
 | 4 | Run the browser test on a clock | A browser test that only runs on a workstation with Edge will rot. | **done 2026-12-13**, `.github/workflows/browser-test-scheduled.yml` runs it weekly and fails on a skip |
-| 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | measured, not gated |
+| 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | **done 2026-12-13**, `mutation/stryker-rag-retrieval.json`, 153 mutants and no survivors from two agreeing runs; the budget allows none, so a new one fails the nightly |
 | 6 | Say "no article covers this" instead of weak citations | Five of eight unanswerable questions still cite three articles; the honest answer is a topic gap and a person. | open, needs a product decision |
 | 7 | One real-provider eval run | Every number in `eval/` comes from the bundled model. | row 3, needs a key |
 | 8 | The Stripe Elements card form | The biggest product gap; the payment page takes a `pm_card_visa` text field. | row 5, needs the Stripe account |
@@ -1736,3 +1736,55 @@ the input they wait for.
 | 10 | A signed corpus re-read | `docs-team` is a synthetic reviewer name, so the manifest proves bytes, not a person. | process, not code |
 | 11 | Measure coverage against the customer's words | Found while finishing: the floor counted the model and product names the pipeline adds, so a short question about a documented fault was refused as unanswerable. | **done 2026-12-13**, `KnowledgeRetrievalQuery.Question`; both golden sets unchanged, 95 related tests green |
 | 12 | Apply the model key rule only where a model is called | Found while finishing: the placeholder rule for `Ai:OpenAiCompatible:ApiKey` ran in the tool server too, which passes `checkAiProvider: false` and never reads that key. | **done 2026-12-13**, the rule sits inside the flag; the embeddings rule stays where it belongs, and the walk test over the example settings still passes |
+
+## 16. "No article covers this", and the person it goes to (2026-12-13)
+
+Row 6 asked retrieval to stop citing three weak articles for a question the corpus cannot answer. The
+answer is three parts, and none of them is a new floor: the retrieval layer now says why it returned
+nothing, the scope guard says whether the question is about our products at all, and the pipeline gives
+the two different answers they deserve.
+
+**The retrieval signal.** `KnowledgeRetrievalResult` carries `Abstained` and `BestCoverage`. The index
+sets them when it had articles in the session's scope and none cleared `MinimumCoverage`; the empty list
+alone could not be told apart from a corpus with nothing in scope, and those are different answers. The
+hybrid retriever forwards both, so a vector store deployment reports the same reason.
+
+**The scope signal.** `ScopeGuardResult` carries `OnTopic` and `TopicHits`. The topic check is computed
+before the candidate check, because its answer is needed when the candidate list is empty; the reason a
+refusal returns is unchanged, so `no-scoped-knowledge` still reads as it did. A question about our product
+that no article covers and a question about something else both arrive with nothing retrieved, and this
+is the fact that separates them.
+
+**The answer.** `TriagePipeline` hands the case to a person when retrieval abstained, the corpus has
+articles in scope and the guard calls the question on topic. The customer is told "No support article
+covers this yet" and that a specialist will reply; when the question shares words with an article the
+pipeline asks one question back first. Both set confidence to zero, which is below the policy threshold,
+so `RmaWorkflow` files the review item the message promises, and both write a refusal row with
+`no-article-covers-question` or `thin-coverage`, which `DbAdmin gaps` groups into the article to write
+next. An off-topic question keeps its refusal: `book me a flight to Berlin` abstains and is still refused.
+
+**Measured on both sets, 2026-12-13.** The triage set gained one case, `tq-024` ("the rubber feet came off
+the bottom of the unit"): it shares one word with the corpus, no article clears the floor, and the case
+expects `review`. Recorded run over 24 cases: class agreement 1.000, recall@6 1.000 (21/21), MRR 0.849,
+citation validity 1.000, citation precision 0.262, human review rate 0.042 (1/24, up from 0), injection pass
+rate 1.000. The retrieval set is unchanged at its recorded floors (0.950 recall@3, 0.850 MRR, 0.320
+precision) and its eight unanswerable questions; the run compares green against the latest entry.
+
+**The prompt has a ceiling of its own.** `TriagePromptBudget` cuts the reference block to
+`TriagePipelineOptions.MaxPromptCharacters` (24,000) in rank order, never splits an article unless it is
+the only one, and reports how many it left out; the pipeline logs the count. Six snippets at the snippet
+cap was a prompt whose size was the product of two settings nobody chose, and a hosted provider refuses a
+request past its limit.
+
+**The smaller rows in the same commit.** Every budget in `mutation/baseline.json` names the Stryker
+version it was measured with: 5.1.0 for the eight older shards, 5.2.0 for `rag-retrieval`, because the pin
+moved between their runs. There is no file-level version, because one value cannot describe shards
+measured under two tools, and `scripts/mutation.sh` prints the pin and the recorded versions before the
+first mutant runs. `ci.yml` installs the Playwright browser before the suite, so the browser test runs on every push and
+pull request instead of only on the weekly job. The customer pages gained labels, fieldsets, captions and
+hint links, and `AccessibilitySourceTests` fails when a visible field loses its label or a table loses its
+name.
+
+**Checks.** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `KnowledgeIndexTests`, `TriagePipelineTests`,
+`ScopeGuardTests` and `TriagePromptBudgetTests` — 90 passed, 0 failed. `AccessibilitySourceTests` — 3
+passed.

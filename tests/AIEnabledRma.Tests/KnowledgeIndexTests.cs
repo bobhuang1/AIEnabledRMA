@@ -138,6 +138,49 @@ public sealed class KnowledgeIndexTests
     public void The_default_coverage_floor_is_the_measured_value() =>
         Assert.Equal(0.25, new RagRetrievalOptions().MinimumCoverage);
 
+    /// <summary>
+    /// An abstention says so, and says how close it was. An empty list alone cannot be told apart
+    /// from a corpus with nothing in scope, and the caller owes the customer a different sentence for
+    /// each: "no article covers this" is a gap to fill, "we have no articles for your product" is a
+    /// refusal the scope guard already makes.
+    /// </summary>
+    [Fact]
+    public void A_question_below_the_floor_is_reported_as_an_abstention_with_its_coverage()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", body: "the unit will not power on and the indicator is dark")],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0.5 });
+
+        var result = index.Search(Query("can I get a refund because the unit arrived late"));
+
+        Assert.Empty(result.Articles);
+        Assert.True(result.Abstained);
+        Assert.False(result.CorpusOutOfScope);
+
+        // Some words of the question did reach the article, so the share is above zero and below the
+        // floor: the pipeline asks a question back rather than claiming the corpus has never heard of
+        // the topic. The exact share is the tokeniser's business, the band is the decision's.
+        Assert.True(result.BestCoverage > 0d);
+        Assert.True(result.BestCoverage < 0.5d);
+    }
+
+    /// <summary>
+    /// A corpus with nothing in the session's scope is not an abstention. The two are separate
+    /// signals because they are separate answers, and this is the one the scope guard refuses.
+    /// </summary>
+    [Fact]
+    public void A_corpus_with_nothing_in_scope_is_not_reported_as_an_abstention()
+    {
+        var index = Build(
+            [TestData.Article("kb-0018", body: "second slot not charging", scope: ["Vertex Widget"])],
+            enabledFamilies: ["Vertex Widget"]);
+
+        var result = index.Search(Query("second slot", ["Nimbus Beacon"]));
+
+        Assert.True(result.CorpusOutOfScope);
+        Assert.False(result.Abstained);
+    }
+
     // ---------- scope gate ----------
 
     [Fact]

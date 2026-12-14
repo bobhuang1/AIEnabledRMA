@@ -106,13 +106,22 @@ public sealed class KnowledgeIndex
             .Select(c => c.ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var scored = candidates
+        var scoredAll = candidates
             .Select(article => new
             {
                 Article = article,
                 Score = Score(article, queryTokens.Count, distinctTokens, categoryHints),
                 Coverage = Coverage(article, queryWords, queryStems),
             })
+            .ToList();
+
+        // The best share of the question any in-scope article explains. Reported with an abstention so
+        // the caller can tell a question that shares no word with the corpus from one that shares a
+        // few: the first is a topic the corpus has never heard of, the second is the same topic asked
+        // in words no article uses, and the customer is owed a different sentence for each.
+        var bestCoverage = scoredAll.Count == 0 ? 0d : scoredAll.Max(x => x.Coverage);
+
+        var scored = scoredAll
             // The floor is what abstains: below it an article shares too little with the question to
             // be a candidate, and returning three of them is how an unanswerable question gets
             // citations that read as an answer. At 0 nothing changes from before the setting existed.
@@ -124,10 +133,17 @@ public sealed class KnowledgeIndex
         // Abstention by coverage: the best article has to explain enough of the question to be an
         // answer at all. The floor is a share of the question's own words, so the same value means the
         // same thing in a corpus of eighty articles and in one of twelve hundred; a raw BM25 score
-        // does not (see MinimumCoverage and ScoreFloor).
-        if (scored.Count == 0 || scored.Max(x => x.Coverage) < _options.MinimumCoverage)
+        // does not (see MinimumCoverage and ScoreFloor). An abstention is reported rather than only
+        // being an empty list: an empty list is also what a corpus with nothing in scope returns, and
+        // the two are different answers to the customer.
+        if (scored.Count == 0 || bestCoverage < _options.MinimumCoverage)
         {
-            return new KnowledgeRetrievalResult { Articles = [] };
+            return new KnowledgeRetrievalResult
+            {
+                Articles = [],
+                Abstained = true,
+                BestCoverage = bestCoverage,
+            };
         }
 
         // Reserve part of the top-K budget for curated siblings before spending it on direct

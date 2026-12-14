@@ -119,6 +119,12 @@ public sealed record TriageResult
     /// <summary>True when the model call failed and the fallback decision was used.</summary>
     public bool UsedFallback { get; init; }
 
+    /// <summary>
+    /// True when retrieval found the session's articles and none covers the question, so the customer
+    /// was told that and the request was handed to a person instead of being refused as off-topic.
+    /// </summary>
+    public bool AbstainedFromCoverage { get; init; }
+
     public string? FailureReason { get; init; }
 }
 

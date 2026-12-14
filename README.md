@@ -623,11 +623,25 @@ static initializer that the runner's in-process execution initialises once and n
 every row of a trial is a fresh build. So the file is measured, its holes are pinned, and a shard over
 it would add a count that understates its tests.
 
+`rag-retrieval` is measured on 2026-12-13, the first shard over `KnowledgeIndex.cs` and the first run under
+Stryker 5.2.0: **153 mutants tested, 153 killed, none surviving and none that no test executed**, from two
+consecutive runs whose reports agree on all 153 (`compare`: "agree ... about all 153 mutants"). The filter
+names the five classes that reach the index - `KnowledgeIndexTests`, `RetrievalGoldenSetTests`,
+`TriageGoldenSetTests`, `RetrievalCostTests` and `KnowledgeBaseHardeningTests`, plus `CaseIngestionTests`
+for its own path through the corpus - and every kill comes from one of them: 548 from `KnowledgeIndexTests`,
+159 from the retrieval golden set, 149 from the cost cases, 77 from the triage golden set and 31 from the
+hardening cases. Nothing survives, so there is nothing to reason about: the budget allows no survivor, and
+a change that adds one fails the run. The earlier probe of the same file recorded 138 mutants, 95 detected
+and 43 surviving against four of those classes; the hardening and ingestion cases are what the survivors
+were waiting for, which is why the shard's filter names them even though they are slower per mutant.
+
 With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-scope`, `domain-retention`,
-`domain-payment`, `domain-webhooks`, `domain-operations` and `domain-policy`, and still names any
+`domain-payment`, `domain-webhooks`, `domain-operations`, `domain-policy` and `rag-retrieval`, and still names any
 shard that has no entry and fails a run in which nothing could be gated rather than passing with no
 number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
-it records and each project carries the day its own numbers came from.
+it records and each project carries the day its own numbers came from. Each entry also names the
+Stryker version its numbers came from - 5.1.0 for the eight older shards, 5.2.0 for `rag-retrieval` -
+and `scripts/mutation.sh` prints the pin beside the recorded versions before the first mutant runs.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The
 committed config carries `concurrency: 2`, and Stryker 5.x misattributes kills when several MTP sessions

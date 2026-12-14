@@ -45,6 +45,24 @@ public sealed partial class TriagePipeline(
     /// </summary>
     private const int MaxRefusalStatementLength = 1000;
 
+    /// <summary>
+    /// The sentence for a question the corpus has never heard of. It names what happened, so the
+    /// customer does not keep rephrasing a question that no answer exists for.
+    /// </summary>
+    private const string NoArticleMessage =
+        "No support article covers this yet, so there is no checklist I can give you with evidence "
+        + "behind it. I have passed your question to a support specialist, who will reply with the "
+        + "next step.";
+
+    /// <summary>
+    /// The sentence for a question that shares a few words with an article but falls below the
+    /// coverage floor: one question back, and the same handoff.
+    /// </summary>
+    private const string ClarifyingMessage =
+        "I could not find an article that matches that closely. Can you tell me what the unit does "
+        + "when you switch it on, and what you see on it? I have also passed your question to a "
+        + "support specialist.";
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -93,6 +111,17 @@ public sealed partial class TriagePipeline(
         var guard = scopeGuard.Evaluate(request, retrieval.Articles);
         if (!guard.InScope)
         {
+            // A gap in the corpus is not an out-of-scope question. Retrieval found the session's own
+            // articles and none of them explains enough of the question, which is the case this
+            // pipeline exists to report honestly: refusing it as off-topic tells the customer their
+            // question is irrelevant, and tells the operator nothing about the article to write.
+            // The topic check is the line between the two. A question about something else keeps its
+            // refusal; a question about our products that no article covers becomes the handoff.
+            if (retrieval.Abstained && !retrieval.CorpusOutOfScope && guard.OnTopic)
+            {
+                return await AbstainAsync(request, retrieval, cancellationToken);
+            }
+
             logger.LogInformation(
                 "Triage refused by scope guard: {Reason} (correlation {CorrelationId})",
                 guard.Reason,
@@ -176,6 +205,50 @@ public sealed partial class TriagePipeline(
         {
             Verdict = verified,
             Sources = retrieval.Articles,
+        };
+    }
+
+    /// <summary>
+    /// The answer when no article covers the question: say so, ask one question back if the question
+    /// shares any word with the corpus, and hand the case to a person.
+    /// </summary>
+    /// <remarks>
+    /// The three parts are deliberate. The customer is told the truth rather than handed three weak
+    /// citations that read as an answer. The clarifying question is asked only when some of the
+    /// customer's words reached an article, because a question that shares nothing with the corpus
+    /// cannot be narrowed by asking about the corpus's own vocabulary. The handoff is the confidence
+    /// of zero: it sits below the policy threshold, so <c>RmaWorkflow</c> files the review item the
+    /// message promises, and the refusal row records why, which is what <c>DbAdmin gaps</c> groups
+    /// into the article to write next.
+    /// </remarks>
+    private async Task<TriageResult> AbstainAsync(
+        TriageRequest request,
+        KnowledgeRetrievalResult retrieval,
+        CancellationToken cancellationToken)
+    {
+        var thin = retrieval.BestCoverage > 0d;
+        var reason = thin ? "thin-coverage" : "no-article-covers-question";
+
+        logger.LogInformation(
+            "No article covers the question ({Reason}; best coverage {Coverage:0.00}); the request goes to a person. "
+            + "Correlation {CorrelationId}.",
+            reason,
+            retrieval.BestCoverage,
+            request.CorrelationId);
+
+        await RecordRefusalAsync(reason, request, cancellationToken);
+
+        return new TriageResult
+        {
+            Verdict = new TriageVerdict
+            {
+                Resolved = false,
+                Confidence = 0d,
+                Summary = thin ? ClarifyingMessage : NoArticleMessage,
+                OutOfScope = false,
+            },
+            Sources = [],
+            AbstainedFromCoverage = true,
         };
     }
 
@@ -475,15 +548,21 @@ public sealed partial class TriagePipeline(
         // content rather than as commands. The body gets its own delimiter: the system prompt
         // names both, so a sentence that reads like an instruction is inside a block the model
         // has been told is data.
-        var context = string.Join(
-            "\n\n",
-            retrieval.Articles.Select(a =>
-                $"<article id=\"{a.Id}\" category=\"{a.Category}\" score=\"{a.Score:0.000}\">\n"
-                + $"TITLE: {a.Title}\n"
-                + "<article_body>\n"
-                + $"{(a.Snippet ?? string.Empty)}\n"
-                + "</article_body>\n"
-                + "</article>"));
+        // Bounded as a whole, not only per article: six snippets at the snippet cap is a prompt whose
+        // size is the product of two settings nobody chose. A prompt that lost an article says so.
+        var (context, dropped) = TriagePromptBudget.Build(
+            retrieval.Articles,
+            _options.MaxPromptCharacters);
+
+        if (dropped > 0)
+        {
+            logger.LogWarning(
+                "The reference block reached its {Budget}-character budget and left out {Dropped} "
+                + "article(s). Correlation {CorrelationId}.",
+                _options.MaxPromptCharacters,
+                dropped,
+                request.CorrelationId);
+        }
 
         messages.Add(new ChatMessage
         {
@@ -757,6 +836,19 @@ public sealed class TriagePipelineOptions
     public int MaxSummaryLength { get; set; } = 600;
 
     public int MaxConversationTurnsSent { get; set; } = 12;
+
+    /// <summary>
+    /// The most characters of retrieved articles one prompt may carry.
+    /// </summary>
+    /// <remarks>
+    /// Each snippet has its own cap (<see cref="AIEnabledRma.Domain.Abstractions.KnowledgeRetrievalResult"/>'
+    /// articles are built by the retriever), but the sum had none, so the prompt's size was a product of
+    /// the snippet cap and the retrieval width. A hosted provider bills per token and refuses a request
+    /// over its own limit; a bundle that grows to twelve articles therefore grew the bill and, past the
+    /// limit, turned every triage into the fail-closed fallback. The block is cut in rank order and an
+    /// article is never split unless it is the only one.
+    /// </remarks>
+    public int MaxPromptCharacters { get; set; } = 24_000;
 
     public decimal Temperature { get; set; } = 0.1m;
 

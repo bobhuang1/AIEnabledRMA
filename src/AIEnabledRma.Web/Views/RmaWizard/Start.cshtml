@@ -21,14 +21,14 @@
 <form method="post" asp-controller="RmaWizard" asp-action="Start">
     <div class="field">
         <label asp-for="Customer"></label>
-        <input asp-for="Customer" autocomplete="email" />
-        <p class="hint">We use this to find your account and your saved addresses.</p>
+        <input asp-for="Customer" autocomplete="email" aria-describedby="customer-hint" />
+        <p class="hint" id="customer-hint">We use this to find your account and your saved addresses.</p>
     </div>
 
     <div class="field">
         <label asp-for="Identifiers"></label>
-        <textarea asp-for="Identifiers" rows="4"></textarea>
-        <p class="hint">
+        <textarea asp-for="Identifiers" rows="4" aria-describedby="identifiers-hint"></textarea>
+        <p class="hint" id="identifiers-hint">
             One per line. A serial number, MAC address, IMEI, or product code all work.
             You can return more than one item in a single return.
         </p>
@@ -36,8 +36,8 @@
 
     <div class="field">
         <label asp-for="RegionCode"></label>
-        <input asp-for="RegionCode" placeholder="US" maxlength="8" />
-        <p class="hint">Optional. Some regions always need a person to review a return.</p>
+        <input asp-for="RegionCode" placeholder="US" maxlength="8" aria-describedby="region-hint" />
+        <p class="hint" id="region-hint">Optional. Some regions always need a person to review a return.</p>
     </div>
 
 

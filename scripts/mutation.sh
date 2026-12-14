@@ -60,6 +60,14 @@ PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
 NETWORK=rma-mutation
 DATABASE=rma-mutation-pg
 BASELINE=mutation/baseline.json
+
+# A budget is a measurement of one tool. Stryker 5.1 and 5.2 do not promise the same mutant set, so a
+# run of the pinned tool compared against numbers another version produced reports a harness change as
+# a code change, or the other way round. Both versions are printed before any mutant runs; the budgets
+# and the pin move together in the commit that re-measures them ("stryker" in mutation/baseline.json).
+PINNED_STRYKER=$(perl -0ne 'print $1 if /"dotnet-stryker"\s*:\s*\{[^}]*?"version"\s*:\s*"([^"]+)"/s' .config/dotnet-tools.json)
+BUDGET_STRYKER=$(perl -0ne 'while (/"stryker"\s*:\s*"([^"]+)"/g) { $seen{$1} = 1 } END { print join(q{,}, sort keys %seen) }' "$BASELINE")
+printf 'stryker: pinned %s, budgets measured with %s\n' "${PINNED_STRYKER:-unknown}" "${BUDGET_STRYKER:-unknown}"
 WORK=$(mktemp -d)
 TREE="$WORK/tree"
 # One project per concern rather than one for the whole Domain assembly, and what a shard's filter costs
@@ -76,7 +84,7 @@ TREE="$WORK/tree"
 # can be attributed, checked and budgeted on its own: the policy shard's wizard class left the filter on
 # 2026-12-05 once the two mutants it alone killed were pinned in the fast suite, and a class is only
 # ever where a mutant happens to die, which is a thing that can move.
-PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks namepass privacy domain-scope"}
+PROJECTS=${MUTATION_PROJECTS:-"domain-policy domain-operations domain-payment domain-retention domain-webhooks namepass privacy domain-scope rag-retrieval"}
 
 # A project with no budget cannot be gated, and the only way to give it one is to run it first.
 MEASURE=${MUTATION_MEASURE:-0}

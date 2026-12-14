@@ -54,6 +54,7 @@ public sealed class MutationGateTests
     [InlineData("mutation/stryker-privacy.json", "AIEnabledRma.Privacy.csproj", "**/PiiRedactor.cs")]
     [InlineData("mutation/stryker-namepass.json", "AIEnabledRma.Ai.csproj", "**/ModelNameRecognizer.cs")]
     [InlineData("mutation/stryker-domain-scope.json", "AIEnabledRma.Domain.csproj", "**/Triage/ScopeGuard.cs")]
+    [InlineData("mutation/stryker-rag-retrieval.json", "AIEnabledRma.Rag.csproj", "**/KnowledgeIndex.cs")]
     public void The_configs_mutate_the_types_the_gate_promises(string config, string project, string file)
     {
         var root = JsonDocument.Parse(RepositoryText(config)).RootElement.GetProperty("stryker-config");
@@ -111,6 +112,7 @@ public sealed class MutationGateTests
     [InlineData("mutation/stryker-privacy.json")]
     [InlineData("mutation/stryker-namepass.json")]
     [InlineData("mutation/stryker-domain-scope.json")]
+    [InlineData("mutation/stryker-rag-retrieval.json")]
     public void The_runner_that_can_activate_a_mutant_is_the_one_configured(string config)
     {
         var root = JsonDocument.Parse(RepositoryText(config)).RootElement.GetProperty("stryker-config");
@@ -440,6 +442,47 @@ public sealed class MutationGateTests
         {
             Directory.Delete(tree, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// A budget names the tool version its numbers came from, so a tool bump cannot silently change
+    /// the number a gate compares.
+    /// </summary>
+    /// <remarks>
+    /// The manifest pin is what a run uses; the budget is what the last run measured. They are two
+    /// facts, and the version belongs to the shard rather than to the file: all eight older shards were
+    /// measured under 5.1.0, and the retrieval shard under 5.2.0, because the pin moved between their
+    /// runs through Dependabot. A file-level version would have had to claim one of the two for the
+    /// other, which is the drift this field exists to prevent. The run prints the pin and the versions
+    /// the budgets were taken with before it starts, and the commit that re-measures a shard moves its
+    /// own `stryker` with its numbers.
+    /// </remarks>
+    [Fact]
+    public void Every_budget_names_the_stryker_version_it_was_measured_with()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+
+        // No version at the top of the file: one value there cannot describe shards measured under
+        // different tools, and the next shard to be re-measured would either be described wrongly or
+        // force eight false edits.
+        Assert.False(
+            baseline.TryGetProperty("stryker", out _),
+            "mutation/baseline.json names a version for the whole file; a version belongs to the shard that was measured");
+
+        foreach (var project in baseline.GetProperty("projects").EnumerateObject())
+        {
+            var own = project.Value.GetProperty("stryker").GetString();
+
+            Assert.Matches(@"^\d+\.\d+\.\d+$", own!);
+        }
+
+        // The pin and the recorded versions are printed in the run's own log rather than only in this
+        // file's comments, so a harness change is visible before any mutant runs.
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        Assert.Contains("budgets measured with", script, StringComparison.Ordinal);
+        Assert.Contains("PINNED_STRYKER", script, StringComparison.Ordinal);
+        Assert.Contains("BUDGET_STRYKER", script, StringComparison.Ordinal);
     }
 
     [Fact]

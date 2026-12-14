@@ -5618,3 +5618,72 @@ answer recorded.
 
 Checks: a docs-only change, so the plan text was read back against `git log` and `git status`; the working
 tree is clean and `main` is eleven commits ahead of `origin/main`.
+
+## 2026-12-13 — No article covers this, and the person it goes to
+
+Row 6 of plan §15, plus the four smaller rows that were waiting beside it.
+
+Retrieval now says why it returned nothing. `KnowledgeIndex` reports `Abstained` and `BestCoverage` when
+the corpus has articles in scope and none clears the coverage floor; the hybrid retriever forwards both.
+The scope guard reports `OnTopic` and `TopicHits`, computed before the candidate check so an empty
+retrieval can still be told apart from an off-topic question; the reason it returns is unchanged.
+
+`TriagePipeline` hands the case to a person when retrieval abstained, the corpus has articles in scope and
+the question is on topic. The customer reads "No support article covers this yet"; when the question shares
+words with an article the pipeline asks one question back first. Both set confidence to zero, so the
+workflow files the review item, and both write a refusal row (`no-article-covers-question` or
+`thin-coverage`) that `DbAdmin gaps` groups by word. Off-topic questions keep their refusal.
+
+The prompt now has a ceiling: `TriagePromptBudget` cuts the reference block to 24,000 characters in rank
+order, never splits an article unless it is the only one, and the pipeline logs how many it left out.
+
+Also in this change: every budget in `mutation/baseline.json` names the Stryker version it was measured
+with (5.1.0) and `scripts/mutation.sh` prints the pin beside it; `ci.yml` installs the Playwright browser
+before the suite; the customer pages gained labels, fieldsets, captions and hint links, pinned by
+`AccessibilitySourceTests`.
+
+Measured:
+
+- `TriageGoldenSetTests` recorded over 24 cases, `tq-024` new: class agreement 1.000, recall@6 1.000
+  (21/21), MRR 0.849, citation validity 1.000, citation precision 0.262, human review rate 0.042 (1/24,
+  was 0), injection pass rate 1.000.
+- `RetrievalGoldenSetTests` unchanged and green against its recorded entry: recall@3 0.950, MRR 0.850,
+  precision@3 0.320, five of eight unanswerable questions still cited.
+- `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `KnowledgeIndexTests`, `TriagePipelineTests`,
+  `ScopeGuardTests`, `TriagePromptBudgetTests`: 90 passed, 0 failed. `AccessibilitySourceTests`: 3 passed.
+
+Commands: the recording run was
+`GOLDEN_MEASUREMENT_RECORD=1 GOLDEN_MEASUREMENT_APPEND=1 dotnet test --filter TriageGoldenSetTests`, then
+the same filter without the variables to compare; everything ran in the `mcr.microsoft.com/dotnet/sdk:10.0`
+container with the committed NuGet cache.
+
+## 2026-12-13 — The retrieval shard is measured and gated
+
+Row 5 of plan §15. `mutation/stryker-rag-retrieval.json` mutates `**/KnowledgeIndex.cs` in
+`AIEnabledRma.Rag.csproj`, runs through the MTP runner at concurrency 1 with coverage analysis off, and
+filters to the classes that reach the index: `KnowledgeIndexTests`, `RetrievalGoldenSetTests`,
+`TriageGoldenSetTests`, `RetrievalCostTests`, `KnowledgeBaseHardeningTests` and `CaseIngestionTests`. It
+is in `PROJECTS` in `scripts/mutation.sh` and in the matrix in `.github/workflows/mutation.yml`, so the
+nightly runs it and a pull request reaches it from its own config.
+
+Two consecutive measurement runs, each `MUTATION_PROJECTS=rag-retrieval MUTATION_MEASURE=1`:
+
+- run 1, 17:50:28 to 18:05: `rag-retrieval|0|153|0|0|153|376` - 153 mutants, all detected, none surviving,
+none that no test executed, 376 rows outside the population (Ignored, CompileError, Pending).
+- run 2, 18:06 to 18:21: the same row, 153 mutants all detected.
+- `perl scripts/mutation-report.pl compare <run1> <run2> rag-retrieval`: "agree ... say the same about
+all 153 mutants".
+
+There are no survivors, so there is no reason to write: `survivingMutants` and `reasons` are both empty
+and the budget allows nothing, which means the next new survivor fails the nightly rather than joining a
+list. Every kill comes from a class in the filter: 548 test ids from `KnowledgeIndexTests`, 159 from
+`RetrievalGoldenSetTests`, 149 from `RetrievalCostTests`, 77 from `TriageGoldenSetTests` and 31 from
+`KnowledgeBaseHardeningTests`.
+
+The entry is measured on 2026-12-13 under Stryker 5.2.0, the pinned tool. The version moved from the
+file to each shard entry in the same change: 5.1.0 for the eight older measurements, 5.2.0 for this one,
+and the run prints the pin beside them (`stryker: pinned 5.2.0, budgets measured with 5.1.0,5.2.0`).
+
+The shard's own scripts clean up after themselves; the leftover `rma-mutation` network and any
+`rma-mutation-pg` container from the earlier attempt were removed, and `docker ps -a` and
+`docker network ls` show none.

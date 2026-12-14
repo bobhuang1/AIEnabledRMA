@@ -99,6 +99,20 @@ public sealed record KnowledgeRetrievalResult
 
     /// <summary>True when the corpus itself has no articles matching any scope token.</summary>
     public bool CorpusOutOfScope { get; init; }
+
+    /// <summary>
+    /// True when the corpus has articles in the session's scope and none of them explains enough of
+    /// the question. This is a gap in the corpus, not an out-of-scope question, and the two need
+    /// different answers: one is a person and an article to write, the other is a refusal.
+    /// </summary>
+    public bool Abstained { get; init; }
+
+    /// <summary>
+    /// The largest share of the question's own words that any in-scope article contained, 0 to 1. It
+    /// separates a question that shares nothing with the corpus from one that shares a few words and
+    /// still falls below the floor.
+    /// </summary>
+    public double BestCoverage { get; init; }
 }
 
 /// <summary>

@@ -30,16 +30,20 @@ else
         <input name="offer" type="hidden" value="@Model.Offer" />
         <input name="region" type="hidden" value="@Model.Region" />
 
-        @foreach (var match in Model.Matches)
-        {
-            <label class="radio-card">
-                <input type="radio" name="customerId" value="@match.Id" required />
-                <span>
-                    <strong>@match.Name</strong><br />
-                    <span class="muted">@match.Email &middot; @match.PhoneNumber</span>
-                </span>
-            </label>
-        }
+        <fieldset class="radio-group">
+            <legend class="visually-hidden">Accounts that match your details</legend>
+
+            @foreach (var match in Model.Matches)
+            {
+                <label class="radio-card">
+                    <input type="radio" name="customerId" value="@match.Id" required />
+                    <span>
+                        <strong>@match.Name</strong><br />
+                        <span class="muted">@match.Email &middot; @match.PhoneNumber</span>
+                    </span>
+                </label>
+            }
+        </fieldset>
 
         <div class="actions">
             <button class="btn" type="submit">Use this account</button>

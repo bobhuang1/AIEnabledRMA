@@ -145,6 +145,27 @@ jobs:
             --no-build \
             --configuration Debug
 
+      # The runner image is not trusted to carry a browser, and the suite runs BrowserChatTests, which
+      # needs one. The pin comes from Directory.Packages.props, so a Playwright bump moves the browser
+      # with it and this step cannot install a driver the test does not use. Without a browser the
+      # class skips, and the guard below turns that into a red run: correct, but a red run on every
+      # change. With one, the customer's pages are driven on every push and pull request.
+      - name: Install the browser the browser test names
+        if: steps.scope.outputs.documentation != 'true'
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/.*Include="Microsoft.Playwright" Version="\([^"]*\)".*/\1/p' Directory.Packages.props)
+          if [ -z "$version" ]; then
+            echo "::error::Directory.Packages.props does not pin Microsoft.Playwright."
+            exit 1
+          fi
+          package="$HOME/.nuget/packages/microsoft.playwright/$version/.playwright"
+          node "$package/node/linux-x64/node" "$package/package/cli.js" install --with-deps chromium
+          # The directory inside a build changed name between Playwright versions
+          # (`chrome-linux` to `chrome-linux64`), so both are matched rather than one.
+          browser=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)
+          echo "RMA_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
+
       # The same treatment as the build, for the same reason: a failed test is named in the step log,
       # and the step log needs a token. The failing lines are replayed as annotations, and test.log
       # stays beside them for whoever opens the run with one. On 2026-12-09 a red Test step cost two

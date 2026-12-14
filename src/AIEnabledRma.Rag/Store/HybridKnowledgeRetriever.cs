@@ -128,6 +128,11 @@ public sealed class HybridKnowledgeRetriever(
             {
                 Articles = [],
                 CorpusOutOfScope = lexical.CorpusOutOfScope && await store.CountInScopeAsync(allowed, cancellationToken) == 0,
+                // The lexical index is the ranked authority for articles, so its reason for abstaining
+                // travels with the empty list: a store that found nothing either still owes the caller
+                // the distinction between a gap and a corpus with nothing in scope.
+                Abstained = lexical.Abstained,
+                BestCoverage = lexical.BestCoverage,
             };
         }
 
@@ -199,6 +204,10 @@ public sealed class HybridKnowledgeRetriever(
                 .Take(query.TopK)
                 .Select(d => d.Article with { Score = Math.Round(d.Score, 6) })
                 .ToList(),
+            // An article the store added above the similarity floor is an answer, so the lexical
+            // abstention only stands when the fused list is empty too.
+            Abstained = lexical.Abstained && fused.Count == 0,
+            BestCoverage = lexical.BestCoverage,
         };
     }
 
