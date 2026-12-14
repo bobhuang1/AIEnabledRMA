@@ -5693,3 +5693,15 @@ The shard's own scripts clean up after themselves; the leftover `rma-mutation` n
 `rma-mutation-pg` container from the earlier attempt were removed, and `docker ps -a` and
 `docker network ls` show neither a mutation container nor the network. The scratch report copies under
 `/tmp/rma-mut*` were deleted after the numbers were written down.
+
+## 2026-12-13 — The plan read against the tree that holds the shard
+
+plan §15's header named `8eea9d5` and ten work commits; the tree is `e3723aa` with fourteen local commits,
+so the header now lists them. Row 5 is `done 2026-12-13` with its two agreeing runs and its gate run, and
+§16 carries the combined result: 90 passed for the six classes over the triage and retrieval work, 3 for
+`AccessibilitySourceTests`, 65 then 62 for `MutationGateTests` and `BrowserTestOnEveryChangeTests`, and the
+shard's comparison run at 153 mutants with no survivors.
+
+The combined run's log was a scratch file under `/tmp` and is gone; the numbers above come from its own
+summary line and from the shard's console output at the time. Nothing was pushed: the owner's answer of
+2026-12-13 stands.

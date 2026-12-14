@@ -1716,11 +1716,11 @@ lock afterwards.
 
 ## 15. The follow-up list, ranked, with what each one still needs (2026-12-13)
 
-Read against the tree at `8eea9d5`. Ten work commits are local and not pushed (`399d6e6`, `d57df7f`,
-`53960d2`, `e821aea`, `8a8199f`, `9a511db`, `6f611f7`, `5a644a3`, `704b785`, `8eea9d5`), with the plan and
-progress commits that follow them, so nothing below is on the remote yet. The owner was asked to push on 2026-12-13 and said no, so the commits
-stay local. Every item that needs no owner input is done; what is left is the push and the rows that name
-the input they wait for.
+Read against the tree at `e3723aa`. Fourteen commits are local and not pushed (`399d6e6`, `d57df7f`,
+`53960d2`, `e821aea`, `8a8199f`, `9a511db`, `6f611f7`, `5a644a3`, `704b785`, `8eea9d5`, `08e5402`,
+`35344a6`, `ed6ef77`, `e3723aa`), so nothing below is on the remote yet. The owner was asked to push on
+2026-12-13 and said no, so the commits stay local. Every item that needs no owner input is done; what is
+left is the push and the rows that name the input they wait for.
 
 | Rank | Item | Why | State |
 |---|---|---|---|
@@ -1785,6 +1785,13 @@ pull request instead of only on the weekly job. The customer pages gained labels
 hint links, and `AccessibilitySourceTests` fails when a visible field loses its label or a table loses its
 name.
 
-**Checks.** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `KnowledgeIndexTests`, `TriagePipelineTests`,
-`ScopeGuardTests` and `TriagePromptBudgetTests` — 90 passed, 0 failed. `AccessibilitySourceTests` — 3
-passed.
+**Checks, as they were last run together (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
+`KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests` and `TriagePromptBudgetTests` — 90 passed,
+0 failed, 0 skipped, 4 s of test time. `AccessibilitySourceTests` — 3 passed. `MutationGateTests` and
+`BrowserTestOnEveryChangeTests` — 64 of 65 passed on the first run, the red one being the README fact that
+names a shard with no budget, which is the gate refusing the shard until its run existed; after the budget
+was written, `MutationGateTests` alone was 62 passed, 0 failed.
+The shard's own comparison run printed `budget: 0 survivors, 0 never executed, of 153 mutants` and
+`mutation survivors within budget: rag-retrieval`, exit 0. The combined run's log was a scratch file under
+`/tmp` and was removed with the other scratch files after its numbers were written here; the numbers are
+the run's own summary line, not a later reconstruction.
