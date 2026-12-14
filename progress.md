@@ -5735,3 +5735,9 @@ against the service database" — a message about the wrong thing. `scripts/veri
 pinned Playwright Chromium into a volume and exports `RMA_BROWSER_PATH`, the same steps `ci.yml` runs, so
 the local gate and the runner test the pages alike. Third run: **1,074 passed, 0 skipped, exit 0, "all
 requested gates passed"**.
+
+The push ran seven checks; six passed and `build-and-test` failed at the browser install with
+`SyntaxError: Invalid or unexpected token`. The step ran `node "$package/node/linux-x64/node"`, which hands
+the runner's own Node an ELF binary to compile. Both workflows now call the package's bundled runtime
+directly. That is the same mistake the local gate had, and the local gate's version is what the third run
+above proved.

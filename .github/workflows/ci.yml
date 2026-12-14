@@ -160,7 +160,9 @@ jobs:
             exit 1
           fi
           package="$HOME/.nuget/packages/microsoft.playwright/$version/.playwright"
-          node "$package/node/linux-x64/node" "$package/package/cli.js" install --with-deps chromium
+          # The package carries its own Node runtime; a `node` from PATH would be handed this ELF
+          # binary as the script to run, which is how the first run failed with a SyntaxError.
+          "$package/node/linux-x64/node" "$package/package/cli.js" install --with-deps chromium
           # The directory inside a build changed name between Playwright versions
           # (`chrome-linux` to `chrome-linux64`), so both are matched rather than one.
           browser=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)

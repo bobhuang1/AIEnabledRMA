@@ -1804,6 +1804,14 @@ so the scope guard's trial rows named old numbers and `MutationTrialTests` refus
 the ratio in a named local (`topicRatio`), so the row that moves the boundary still names one line, and the
 fifteen rows were re-resolved against the new file.
 
+**The first pushed run found one more defect (2026-12-14).** `build-and-test` failed at
+"Install the browser the browser test names" with `SyntaxError: Invalid or unexpected token`: the step ran
+`node "$package/node/linux-x64/node"`, so the runner's own Node was handed the package's ELF runtime as
+the script to read. The package carries its runtime; the step now calls it directly. The weekly workflow
+had the same line, so both were fixed together, and the same defect is why the local gate needed the same
+change. Nineteen classes were unaffected; `BrowserTestOnEveryChangeTests`, `BrowserWorkflowTests` and
+`GateScriptTests` — 21 passed.
+
 **Checks, after the review pass (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
 `KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`,
 `AccessibilitySourceTests` and `BrowserTestOnEveryChangeTests` — 93 passed, 0 failed, 0 skipped, 4 s of test
