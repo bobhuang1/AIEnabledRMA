@@ -123,10 +123,10 @@ public sealed class ScopeGuard : IScopeGuard
         // products that no article covers.
         var denied = _options.DenyPhrases.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase));
         var tokens = ScopeGuardVocabulary.Tokens(text);
-        var onTopic = !denied
-                      && tokens.Count > 0
-                      && (double)tokens.Count(_topicStems.Contains) / tokens.Count
-                      >= _options.MinimumTopicTokenRatio;
+        var topicRatio = tokens.Count == 0
+            ? 0d
+            : (double)tokens.Count(_topicStems.Contains) / tokens.Count;
+        var onTopic = !denied && topicRatio >= _options.MinimumTopicTokenRatio;
 
         // Check 1: the corpus must have at least one article in the session's product family.
         // This is the strongest signal and is evaluated before the keyword heuristics, so a

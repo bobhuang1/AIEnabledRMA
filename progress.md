@@ -5722,3 +5722,16 @@ Checks after the cut: `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `Knowle
 `TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`, `AccessibilitySourceTests` and
 `BrowserTestOnEveryChangeTests` — 93 passed, 0 failed, 0 skipped. The triage golden set still compares
 against its recorded 2026-12-13 entry, and the retrieval set is unchanged.
+
+The full local gate then caught what the cut broke: `MutationTrialTests` failed on the scope guard's trial
+list, because a row names a line by number and the lines moved. The guard now keeps the ratio in a named
+local (`topicRatio`) so the row that moves the boundary still names one line, and the fifteen rows were
+re-resolved: `scripts/mutation-trial.sh --check ... scope-guard.txt` — 15 rows resolved, exit 0;
+`scripts/mutation-trials.sh --check` — 10 lists, 159 rows, exit 0.
+
+The second full run failed for a different reason: the suite container has no browser, so the two
+`BrowserChatTests` facts skipped, and the gate's skip check turned that into "the live suites must run
+against the service database" — a message about the wrong thing. `scripts/verify-all.sh` now installs the
+pinned Playwright Chromium into a volume and exports `RMA_BROWSER_PATH`, the same steps `ci.yml` runs, so
+the local gate and the runner test the pages alike. Third run: **1,074 passed, 0 skipped, exit 0, "all
+requested gates passed"**.

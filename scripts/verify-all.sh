@@ -89,6 +89,7 @@ suite() {
 
     MSYS_NO_PATHCONV=1 docker run --rm --network "$SUITE_NETWORK" \
         -v rma-verify-all-nuget:/root/.nuget/packages \
+        -v rma-verify-all-playwright:/root/.cache/ms-playwright \
         -v "$mount:/build" -w /build \
         -e RMA_TEST_CONNECTION="Host=$SUITE_DB;Port=5432;Database=rmadev;Username=rmauser;Password=rmapassword" \
         "$SDK_IMAGE" bash -lc '
@@ -103,6 +104,18 @@ suite() {
                 --project src/AIEnabledRma.Data \
                 --no-build \
                 --configuration Debug
+
+            # The browser test is a test of every change, so this gate names a browser the same way
+            # ci.yml does. A container has none, the test then skips, and the check below fails the
+            # run for a reason that has nothing to do with the database it names. The download and
+            # the browser it unpacks live in the volume above, so only a machine that has not run
+            # this gate with a browser pays for it.
+            browser_version=$(sed -n "s/.*Include=\"Microsoft.Playwright\" Version=\"\([^\"]*\)\".*/\1/p" Directory.Packages.props)
+            [ -n "$browser_version" ] || { echo "Directory.Packages.props does not pin Microsoft.Playwright." >&2; exit 1; }
+            browser_package=/root/.nuget/packages/microsoft.playwright/$browser_version/.playwright
+            [ -d "$browser_package" ] || { echo "Microsoft.Playwright $browser_version is not in the restored packages." >&2; exit 1; }
+            "$browser_package/node/linux-x64/node" "$browser_package/package/cli.js" install --with-deps chromium
+            export RMA_BROWSER_PATH=$(ls -d /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)
 
             # The scale rehearsal is excluded: it builds 1,200 synthetic articles and 240
             # questions, which is a measurement rather than a gate, and it is the slowest thing in

@@ -1794,6 +1794,16 @@ in that test. The two handoff facts became one theory with two rows, one per sen
 The browser install stays written twice, in `ci.yml` and the weekly job: a shared script would change the
 weekly job and the test that pins its install, for ten lines.
 
+**The gate names a browser too (2026-12-13).** `scripts/verify-all.sh suite` runs the suite in the SDK
+image, which has no browser, so `BrowserChatTests` skipped twice and the gate's own skip check failed the
+run with a message about the database. The gate now installs the pinned Playwright Chromium into a cached
+volume and exports `RMA_BROWSER_PATH`: the same two things `ci.yml` does, so the local gate and the runner
+agree about what the suite is. The run after that change printed `Passed: 1074`, `Skipped: 0` and
+`all requested gates passed`, exit 0. The same run first caught a move of mine: `ScopeGuard.cs` gained lines,
+so the scope guard's trial rows named old numbers and `MutationTrialTests` refused them. The guard keeps
+the ratio in a named local (`topicRatio`), so the row that moves the boundary still names one line, and the
+fifteen rows were re-resolved against the new file.
+
 **Checks, after the review pass (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
 `KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`,
 `AccessibilitySourceTests` and `BrowserTestOnEveryChangeTests` — 93 passed, 0 failed, 0 skipped, 4 s of test
