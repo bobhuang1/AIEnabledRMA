@@ -226,8 +226,8 @@ public sealed partial class TriagePipeline(
         KnowledgeRetrievalResult retrieval,
         CancellationToken cancellationToken)
     {
-        var thin = retrieval.BestCoverage > 0d;
-        var reason = thin ? "thin-coverage" : "no-article-covers-question";
+        var sharesWords = retrieval.BestCoverage > 0d;
+        var reason = sharesWords ? "thin-coverage" : "no-article-covers-question";
 
         logger.LogInformation(
             "No article covers the question ({Reason}; best coverage {Coverage:0.00}); the request goes to a person. "
@@ -244,7 +244,7 @@ public sealed partial class TriagePipeline(
             {
                 Resolved = false,
                 Confidence = 0d,
-                Summary = thin ? ClarifyingMessage : NoArticleMessage,
+                Summary = sharesWords ? ClarifyingMessage : NoArticleMessage,
                 OutOfScope = false,
             },
             Sources = [],
@@ -841,12 +841,11 @@ public sealed class TriagePipelineOptions
     /// The most characters of retrieved articles one prompt may carry.
     /// </summary>
     /// <remarks>
-    /// Each snippet has its own cap (<see cref="AIEnabledRma.Domain.Abstractions.KnowledgeRetrievalResult"/>'
-    /// articles are built by the retriever), but the sum had none, so the prompt's size was a product of
-    /// the snippet cap and the retrieval width. A hosted provider bills per token and refuses a request
-    /// over its own limit; a bundle that grows to twelve articles therefore grew the bill and, past the
-    /// limit, turned every triage into the fail-closed fallback. The block is cut in rank order and an
-    /// article is never split unless it is the only one.
+    /// Each snippet has its own cap, but the sum had none, so the prompt's size was a product of the
+    /// snippet cap and the retrieval width. A hosted provider bills per token and refuses a request over
+    /// its own limit, so a bundle that grew to twelve articles grew the bill and, past the limit, turned
+    /// every triage into the fail-closed fallback. <see cref="TriagePromptBudget"/> cuts the block in rank
+    /// order and splits an article only when it is the only one.
     /// </remarks>
     public int MaxPromptCharacters { get; set; } = 24_000;
 

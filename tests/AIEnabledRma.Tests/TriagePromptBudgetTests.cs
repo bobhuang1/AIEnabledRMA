@@ -32,7 +32,7 @@ public sealed class TriagePromptBudgetTests
     [Fact]
     public void The_budget_is_spent_in_rank_order_and_the_lost_articles_are_counted()
     {
-        // One block is just over 120 characters, so two cannot share a 200-character budget.
+        // One block is about 150 characters, so two cannot share a 200-character budget.
         var articles = new[] { Article("kb-0001"), Article("kb-0002"), Article("kb-0003") };
 
         var (block, dropped) = TriagePromptBudget.Build(articles, 200);

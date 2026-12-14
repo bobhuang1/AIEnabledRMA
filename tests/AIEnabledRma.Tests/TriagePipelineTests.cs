@@ -616,13 +616,23 @@ public sealed class TriagePipelineTests
     /// The class matters as much as the text. A refusal is "your question is not ours"; this is "we
     /// have no article for it yet", and the confidence of zero is what turns it into the review item
     /// the message promises. Removing the abstention branch in <c>TriagePipeline</c> makes the result
-    /// a refusal again, which is the regression this pins.
+    /// a refusal again, which is the regression this pins. The two rows are the two sentences the
+    /// coverage decides: nothing shared, or a few words shared and still under the floor.
     /// </remarks>
-    [Fact]
-    public async Task A_question_no_article_covers_is_handed_to_a_person_not_refused()
+    [Theory]
+    [InlineData(0d, "No support article covers this yet")]
+    [InlineData(0.2d, "Can you tell me what the unit does")]
+    public async Task A_question_no_article_covers_is_handed_to_a_person_not_refused(
+        double bestCoverage,
+        string summary)
     {
         var (pipeline, model) = Build(
-            retrieval: new KnowledgeRetrievalResult { Articles = [], Abstained = true, BestCoverage = 0d });
+            retrieval: new KnowledgeRetrievalResult
+            {
+                Articles = [],
+                Abstained = true,
+                BestCoverage = bestCoverage,
+            });
 
         var result = await pipeline.TriageAsync(
             Request("the indicator light is dark and it will not turn on"),
@@ -636,32 +646,11 @@ public sealed class TriagePipelineTests
         // Below the policy threshold, so the workflow files a review item for a person.
         Assert.True(result.Verdict.Confidence < new RmaPolicyOptions().HumanReviewConfidenceThreshold);
 
-        Assert.Contains("No support article covers this yet", result.Verdict.Summary, StringComparison.Ordinal);
+        Assert.Contains(summary, result.Verdict.Summary, StringComparison.Ordinal);
         Assert.Contains("support specialist", result.Verdict.Summary, StringComparison.Ordinal);
         Assert.Empty(result.Sources);
 
         // No article means nothing to ground an answer on, so the model is not called at all.
-        Assert.Empty(model.Requests);
-    }
-
-    /// <summary>
-    /// A question that shares a few words with an article and still falls below the floor gets one
-    /// question back instead of a flat refusal: the customer's words are close enough to narrow.
-    /// </summary>
-    [Fact]
-    public async Task A_question_that_shares_a_few_words_gets_one_question_back()
-    {
-        var (pipeline, model) = Build(
-            retrieval: new KnowledgeRetrievalResult { Articles = [], Abstained = true, BestCoverage = 0.2d });
-
-        var result = await pipeline.TriageAsync(
-            Request("the indicator light is dark and it will not turn on"),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(result.AbstainedFromCoverage);
-        Assert.False(result.RefusedByScopeGuard);
-        Assert.Contains("Can you tell me what the unit does", result.Verdict.Summary, StringComparison.Ordinal);
-        Assert.Contains("support specialist", result.Verdict.Summary, StringComparison.Ordinal);
         Assert.Empty(model.Requests);
     }
 

@@ -92,20 +92,6 @@ public sealed class AccessibilitySourceTests
     }
 
     /// <summary>
-    /// The layout keeps the two things the rest of the page depends on: the skip link to
-    /// <c>#main</c> and the language of the document.
-    /// </summary>
-    [Fact]
-    public void The_layout_keeps_the_skip_link_and_the_document_language()
-    {
-        var layout = File.ReadAllText(
-            Path.Combine(Root(), "src", "AIEnabledRma.Web", "Views", "Shared", "_Layout.cshtml"));
-
-        Assert.Contains("<html lang=\"en\">", layout, StringComparison.Ordinal);
-        Assert.Contains("<a class=\"skip\" href=\"#main\">", layout, StringComparison.Ordinal);
-        Assert.Contains("<main id=\"main\"", layout, StringComparison.Ordinal);
-    }
-
     private static IEnumerable<string> WizardViews() =>
         Directory
             .EnumerateFiles(

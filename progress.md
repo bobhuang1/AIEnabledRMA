@@ -5625,8 +5625,8 @@ Row 6 of plan §15, plus the four smaller rows that were waiting beside it.
 
 Retrieval now says why it returned nothing. `KnowledgeIndex` reports `Abstained` and `BestCoverage` when
 the corpus has articles in scope and none clears the coverage floor; the hybrid retriever forwards both.
-The scope guard reports `OnTopic` and `TopicHits`, computed before the candidate check so an empty
-retrieval can still be told apart from an off-topic question; the reason it returns is unchanged.
+The scope guard reports `OnTopic`, computed before the candidate check so an empty retrieval can still
+be told apart from an off-topic question; the reason it returns is unchanged.
 
 `TriagePipeline` hands the case to a person when retrieval abstained, the corpus has articles in scope and
 the question is on topic. The customer reads "No support article covers this yet"; when the question shares
@@ -5705,3 +5705,20 @@ shard's comparison run at 153 mutants with no survivors.
 The combined run's log was a scratch file under `/tmp` and is gone; the numbers above come from its own
 summary line and from the shard's console output at the time. Nothing was pushed: the owner's answer of
 2026-12-13 stands.
+
+## 2026-12-13 — The batch read again, and cut where it could be
+
+A second read of the abstention handoff, `TriagePromptBudget`, the accessibility views, the `ci.yml`
+browser step and their tests. Four things went, each because nothing depended on it: `TopicHits` on
+`ScopeGuardResult` (set, never read), the accessibility layout fact (markup this change did not touch), two
+browser-test facts about behaviour that already existed, and a corpus-out-of-scope fact whose one new
+assertion moved into the test that already existed. The two handoff facts are one theory with two rows.
+
+Kept on purpose: the two copies of the browser install, because a shared script would change the weekly
+job and the test that pins its install for ten lines; and `AbstainedFromCoverage`, because it is the one
+typed fact that says a handoff happened rather than a refusal.
+
+Checks after the cut: `TriageGoldenSetTests`, `RetrievalGoldenSetTests`, `KnowledgeIndexTests`,
+`TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`, `AccessibilitySourceTests` and
+`BrowserTestOnEveryChangeTests` — 93 passed, 0 failed, 0 skipped. The triage golden set still compares
+against its recorded 2026-12-13 entry, and the retrieval set is unchanged.

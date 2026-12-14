@@ -34,14 +34,6 @@ public sealed record ScopeGuardResult
     /// decides whether to refuse or to hand the question to a person.
     /// </remarks>
     public bool OnTopic { get; init; } = true;
-
-    /// <summary>
-    /// How many of the question's words the corpus's own vocabulary recognised: the numerator of the
-    /// share <see cref="OnTopic"/> is decided on. Recorded rather than only compared because a refusal
-    /// and a handoff are read back by a person, and "one word of eight" is the sentence that explains
-    /// which of the two happened.
-    /// </summary>
-    public int TopicHits { get; init; }
 }
 
 /// <summary>
@@ -131,10 +123,10 @@ public sealed class ScopeGuard : IScopeGuard
         // products that no article covers.
         var denied = _options.DenyPhrases.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase));
         var tokens = ScopeGuardVocabulary.Tokens(text);
-        var topicHits = tokens.Count(_topicStems.Contains);
         var onTopic = !denied
                       && tokens.Count > 0
-                      && (double)topicHits / tokens.Count >= _options.MinimumTopicTokenRatio;
+                      && (double)tokens.Count(_topicStems.Contains) / tokens.Count
+                      >= _options.MinimumTopicTokenRatio;
 
         // Check 1: the corpus must have at least one article in the session's product family.
         // This is the strongest signal and is evaluated before the keyword heuristics, so a
@@ -147,7 +139,6 @@ public sealed class ScopeGuard : IScopeGuard
                 RefusalMessage = _options.RefusalMessage,
                 Reason = "no-scoped-knowledge",
                 OnTopic = onTopic,
-                TopicHits = topicHits,
             };
         }
 
@@ -171,7 +162,7 @@ public sealed class ScopeGuard : IScopeGuard
             return OutOfScope("off-topic");
         }
 
-        return new ScopeGuardResult { InScope = true, Reason = "in-scope", TopicHits = topicHits };
+        return new ScopeGuardResult { InScope = true, Reason = "in-scope" };
     }
 
     private string BuildText(TriageRequest request)

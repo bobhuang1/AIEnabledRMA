@@ -1749,7 +1749,7 @@ sets them when it had articles in the session's scope and none cleared `MinimumC
 alone could not be told apart from a corpus with nothing in scope, and those are different answers. The
 hybrid retriever forwards both, so a vector store deployment reports the same reason.
 
-**The scope signal.** `ScopeGuardResult` carries `OnTopic` and `TopicHits`. The topic check is computed
+**The scope signal.** `ScopeGuardResult` carries `OnTopic`. The topic check is computed
 before the candidate check, because its answer is needed when the candidate list is empty; the reason a
 refusal returns is unchanged, so `no-scoped-knowledge` still reads as it did. A question about our product
 that no article covers and a question about something else both arrive with nothing retrieved, and this
@@ -1785,13 +1785,20 @@ pull request instead of only on the weekly job. The customer pages gained labels
 hint links, and `AccessibilitySourceTests` fails when a visible field loses its label or a table loses its
 name.
 
-**Checks, as they were last run together (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
-`KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests` and `TriagePromptBudgetTests` — 90 passed,
-0 failed, 0 skipped, 4 s of test time. `AccessibilitySourceTests` — 3 passed. `MutationGateTests` and
-`BrowserTestOnEveryChangeTests` — 64 of 65 passed on the first run, the red one being the README fact that
-names a shard with no budget, which is the gate refusing the shard until its run existed; after the budget
-was written, `MutationGateTests` alone was 62 passed, 0 failed.
-The shard's own comparison run printed `budget: 0 survivors, 0 never executed, of 153 mutants` and
-`mutation survivors within budget: rag-retrieval`, exit 0. The combined run's log was a scratch file under
-`/tmp` and was removed with the other scratch files after its numbers were written here; the numbers are
-the run's own summary line, not a later reconstruction.
+**What the review pass cut, and why.** Four things did not earn their place and were removed. `TopicHits`,
+the count behind `OnTopic`, was set and never read, so the property is gone and the decision is the one
+boolean. The accessibility test's layout fact guarded markup this change did not touch. The browser test's
+two extra facts asserted behaviour that already existed: the skip message, and the weekly workflow. The
+corpus-out-of-scope fact duplicated an existing test, so its one new assertion (`Abstained` is false) sits
+in that test. The two handoff facts became one theory with two rows, one per sentence the coverage decides.
+The browser install stays written twice, in `ci.yml` and the weekly job: a shared script would change the
+weekly job and the test that pins its install, for ten lines.
+
+**Checks, after the review pass (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
+`KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`,
+`AccessibilitySourceTests` and `BrowserTestOnEveryChangeTests` — 93 passed, 0 failed, 0 skipped, 4 s of test
+time. `MutationGateTests` — 62 passed, 0 failed; its earlier run was 64 of 65, the red one being the README
+fact that refuses a shard until its budget exists. The shard's comparison run printed `budget: 0 survivors,
+0 never executed, of 153 mutants` and `mutation survivors within budget: rag-retrieval`, exit 0. The
+combined run's log was a scratch file under `/tmp` and was removed with the other scratch files after its
+numbers were written here; the numbers are the run's own summary line, not a later reconstruction.

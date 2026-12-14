@@ -164,23 +164,6 @@ public sealed class KnowledgeIndexTests
         Assert.True(result.BestCoverage < 0.5d);
     }
 
-    /// <summary>
-    /// A corpus with nothing in the session's scope is not an abstention. The two are separate
-    /// signals because they are separate answers, and this is the one the scope guard refuses.
-    /// </summary>
-    [Fact]
-    public void A_corpus_with_nothing_in_scope_is_not_reported_as_an_abstention()
-    {
-        var index = Build(
-            [TestData.Article("kb-0018", body: "second slot not charging", scope: ["Vertex Widget"])],
-            enabledFamilies: ["Vertex Widget"]);
-
-        var result = index.Search(Query("second slot", ["Nimbus Beacon"]));
-
-        Assert.True(result.CorpusOutOfScope);
-        Assert.False(result.Abstained);
-    }
-
     // ---------- scope gate ----------
 
     [Fact]
@@ -258,6 +241,10 @@ public sealed class KnowledgeIndexTests
         var result = index.Search(Query("second slot", ["Nimbus Beacon"]));
 
         Assert.True(result.CorpusOutOfScope);
+
+        // Not an abstention: the two empty lists mean different things, and the pipeline answers them
+        // with a refusal and a handoff respectively.
+        Assert.False(result.Abstained);
     }
 
     // ---------- related-article expansion ----------
