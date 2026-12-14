@@ -1810,7 +1810,8 @@ fifteen rows were re-resolved against the new file.
 the script to read. The package carries its runtime; the step now calls it directly. The weekly workflow
 had the same line, so both were fixed together, and the same defect is why the local gate needed the same
 change. Nineteen classes were unaffected; `BrowserTestOnEveryChangeTests`, `BrowserWorkflowTests` and
-`GateScriptTests` — 21 passed.
+`GateScriptTests` — 21 passed. The push that carried the fix, `10b6d87`, ran every check green, and
+`build-and-test` shows the browser install, the suite and the skip guard all succeeding in one run.
 
 **Checks, after the review pass (2026-12-13).** `TriageGoldenSetTests`, `RetrievalGoldenSetTests`,
 `KnowledgeIndexTests`, `TriagePipelineTests`, `ScopeGuardTests`, `TriagePromptBudgetTests`,

@@ -5741,3 +5741,8 @@ The push ran seven checks; six passed and `build-and-test` failed at the browser
 the runner's own Node an ELF binary to compile. Both workflows now call the package's bundled runtime
 directly. That is the same mistake the local gate had, and the local gate's version is what the third run
 above proved.
+
+The push that fixed it, `10b6d87`, ran all seven checks green: `build-and-test` (browser installed, the
+suite ran, and the skip guard passed), `auth-flows`, `runtime-images`, `image-scan`, `restore-drill`,
+`release-rehearsal`, `history`. The browser test now drives the customer's pages on every push to `main`,
+not only in the weekly job.
