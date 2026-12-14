@@ -5684,6 +5684,12 @@ The entry is measured on 2026-12-13 under Stryker 5.2.0, the pinned tool. The ve
 file to each shard entry in the same change: 5.1.0 for the eight older measurements, 5.2.0 for this one,
 and the run prints the pin beside them (`stryker: pinned 5.2.0, budgets measured with 5.1.0,5.2.0`).
 
+The gate itself then ran on the committed tree, `MUTATION_PROJECTS=rag-retrieval bash
+./scripts/mutation.sh` with the comparison on rather than measuring: it printed `budget: 0 survivors,
+0 never executed, of 153 mutants`, `mutation survivors within budget: rag-retrieval`, exit 0. So the
+shard is gated, not only measured.
+
 The shard's own scripts clean up after themselves; the leftover `rma-mutation` network and any
 `rma-mutation-pg` container from the earlier attempt were removed, and `docker ps -a` and
-`docker network ls` show none.
+`docker network ls` show neither a mutation container nor the network. The scratch report copies under
+`/tmp/rma-mut*` were deleted after the numbers were written down.
