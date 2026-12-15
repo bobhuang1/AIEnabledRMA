@@ -5746,3 +5746,44 @@ The push that fixed it, `10b6d87`, ran all seven checks green: `build-and-test` 
 suite ran, and the skip guard passed), `auth-flows`, `runtime-images`, `image-scan`, `restore-drill`,
 `release-rehearsal`, `history`. The browser test now drives the customer's pages on every push to `main`,
 not only in the weekly job.
+
+## 2026-12-14 — The scope-guard list run again, and the ratio row still kills
+
+`scripts/mutation-trial.sh mutation/trials/scope-guard.txt --log mutation/trials/scope-guard.log`, one mutant
+at a time through docker: **15 rows, 15 killed, 0 survived, 0 unchanged, 0 without a verdict**, 1,157 s,
+exit 0. Control: `ScopeGuardTests` — 14 passed, 0 failed, 0 skipped.
+
+The row to watch was the ratio, since the guard now keeps the share in a named local. The row rewrites line
+129 from `topicRatio >= _options.MinimumTopicTokenRatio` to `topicRatio > _options.MinimumTopicTokenRatio`,
+and `A_ratio_exactly_at_the_minimum_is_still_in_scope` fails in 24 s. Killed.
+
+The other fourteen, all killed: the constructor null guards (76, 77), the empty-vocabulary message (94), the
+null request (105), four refusal reasons (110 `no-devices-in-session`, 116 `empty-input`, 140
+`no-scoped-knowledge`, 157 `no-meaningful-tokens`), `in-scope` (165), the conversation statement emptied with
+`Take(0)` (179), the role flipped to `!=` (180), `SkipLast` for `TakeLast` (181), and the two handoff
+sentences (210, 211).
+
+This machine is slower than the one the old log came from: the one-time build took 407 s, the first row
+127 s, and most rows 24 to 47 s. The list stayed inside its bounds — `TRIAL_TIMEOUT` 600 s a row, the 900 s
+stall clock — so no row reported TIMEOUT and none reported UNCHANGED, which is the check that the build
+really recompiled each mutant. `git status` after the run shows only the log changed, so every row put
+the source file back.
+
+The committed log is the run's own summary line, not a later reconstruction.
+
+## 2026-12-14 — Why the push landed with the checks still pending
+
+Three pushes to `main` printed `Bypassed rule violations for refs/heads/main: 7 of 7 required status checks
+are expected` and landed while the seven jobs were running. The workflows are not the cause. `main` carries
+classic branch protection with the seven contexts required, and `enforce_admins` was `false` — the switch
+GitHub labels "Do not allow bypassing the above settings". The only account with write access is
+`bobhuang1`, the repository owner with `admin: true`, so its pushes were exempt from its own rules. There is
+no repository ruleset and no organization ruleset on this repo.
+
+`POST /repos/bobhuang1/AIEnabledRMA/branches/main/protection/enforce_admins` turned the switch on. The
+endpoint now reads `enabled: true`, with the same seven required contexts, `strict: false` and no required
+review. Now no administrator can push a commit that lacks the checks.
+
+The consequence to expect: a direct push to `main` is refused with "Required status check is expected",
+because a check can only report once its commit exists. A change goes in through a branch and a pull
+request, which pull request #10 already proved on 2026-12-10.

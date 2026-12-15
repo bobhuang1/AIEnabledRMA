@@ -1088,7 +1088,7 @@ What remains is either a measurement or something only the owner can supply.
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
 | 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
-| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. The latest push, `1abbd1a`, is green on the same four jobs (`48233006456`) and on the secrets scan (`48233006448`). **Closed 2026-12-10:** pull request #10 (`pin-the-hybrid-top-k`, one live test that pins the lexical `TopK` hand-off) ran the whole pull-request path on a runner — 15 checks, every one green: `build-and-test`, `image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all eight `mutation` shards — and merged into `main` by fast-forward at `079c767`. The seven stable jobs are now the required status checks on `main`, with no required review and no required linear history, so an ordinary push to `main` is not blocked; a pull request cannot merge before they pass. | done |
+| 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. The latest push, `1abbd1a`, is green on the same four jobs (`48233006456`) and on the secrets scan (`48233006448`). **Closed 2026-12-10:** pull request #10 (`pin-the-hybrid-top-k`, one live test that pins the lexical `TopK` hand-off) ran the whole pull-request path on a runner — 15 checks, every one green: `build-and-test`, `image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all eight `mutation` shards — and merged into `main` by fast-forward at `079c767`. The seven stable jobs are now the required status checks on `main`, with no required review and no required linear history; a pull request cannot merge before they pass. The owner's own direct push was exempt until 2026-12-14, because admin bypass was on — that switch is now off (see below). | done |
 
 **Order.** The mutation budget first: every shard now passes its budget, so the dispatch on a pushed commit that the row names is done: `main` went up at `5c288c0` and two dispatches at that commit agree on all 192 mutants. Then the two
 owner-supplied items that unlock product behaviour (the corpus review, then the CRM tenant), then the real-provider
@@ -1821,3 +1821,36 @@ fact that refuses a shard until its budget exists. The shard's comparison run pr
 0 never executed, of 153 mutants` and `mutation survivors within budget: rag-retrieval`, exit 0. The
 combined run's log was a scratch file under `/tmp` and was removed with the other scratch files after its
 numbers were written here; the numbers are the run's own summary line, not a later reconstruction.
+
+**The scope-guard list run again, row for row (2026-12-14).** `scripts/mutation-trial.sh
+mutation/trials/scope-guard.txt --log mutation/trials/scope-guard.log` applied all fifteen mutants one at a
+time through docker and printed **15 row(s), 15 killed, 0 survived, 0 unchanged, 0 without a verdict in
+1157s**, with the control run green — `ScopeGuardTests`, 14 passed, 0 skipped — and exit 0. The row that
+changed since the last log is the ratio: the guard keeps the share in a named local, so the row now rewrites
+line 129 from `topicRatio >= _options.MinimumTopicTokenRatio` to `topicRatio >
+_options.MinimumTopicTokenRatio`, and `A_ratio_exactly_at_the_minimum_is_still_in_scope` fails on it in 24 s —
+a question exactly at the minimum is refused once the boundary moves by one, which is the pin this shard's
+budget rests on. The other fourteen name the file as it now stands (76, 77, 94, 105, 110, 116, 140, 157, 165,
+179, 180, 181, 210, 211) and every one killed: the two constructor null guards, the empty-vocabulary message,
+the null request, four reasons (`no-devices-in-session`, `empty-input`, `no-scoped-knowledge`,
+`no-meaningful-tokens`), `in-scope`, the conversation statement emptied with `Take(0)`, the role flipped to
+`!=`, `SkipLast` for `TakeLast`, and the two handoff sentences. This machine was slower than the run the old
+log recorded — the one-time build took 407 s and the slowest row 127 s (line 76, the first null guard),
+against about 20 s a row on 2026-12-13 — so the list cost 19 minutes here against 6 there. Its own bounds
+covered that: `TRIAL_TIMEOUT` at 600 s a row and the 900 s stall clock, so no row reported TIMEOUT, none
+reported UNCHANGED, and `git status` after the run shows only the log changed — every row put the source
+file back.
+
+**The owner's push no longer bypasses the checks (2026-12-14).** Three pushes to `main` — `5a97c49`,
+`10b6d87`, `0dee3bc` — printed `Bypassed rule violations for refs/heads/main: 7 of 7 required status checks
+are expected` and landed while the seven jobs were still running. The cause is the repository's branch
+protection, not the workflows: `main` names the seven contexts as required status checks, and
+`enforce_admins` read `false` — the setting GitHub labels "Do not allow bypassing the above settings" — so
+the one account with write access, `bobhuang1`, the repository owner with `admin: true`, was exempt from the
+rules that guard the branch. There is no repository ruleset and no organization ruleset here; the rules are
+classic branch protection. `POST /repos/bobhuang1/AIEnabledRMA/branches/main/protection/enforce_admins`
+turned the switch on, and the endpoint now reads `enabled: true` with the same seven contexts and `strict:
+false`. So no administrator can push a commit that does not carry the seven checks, and a pull request is
+the way into `main`: a direct push is refused with "Required status check is expected", because a check can
+only report after its commit exists. That is the path pull request #10 walked on 2026-12-10, and the one
+`scripts/mutation-touched.sh` exists for.
