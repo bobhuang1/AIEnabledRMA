@@ -5771,6 +5771,11 @@ the source file back.
 
 The committed log is the run's own summary line, not a later reconstruction.
 
+The committed logs now add up to 6,111 s (102 minutes), 789 s more than the 5,322 s the 2026-12-07 pass
+measured, because this run was slower. `MutationGateTests` reads that total from the logs and requires it in
+`scripts/mutation-trials.sh`, `README.md` and `plan.md`; the first pull-request run failed on the old
+5,322 s figure, so those three files now state 6,111 s and the measured ceilings sum to about 406 minutes.
+
 ## 2026-12-14 — Why the push landed with the checks still pending
 
 Three pushes to `main` printed `Bypassed rule violations for refs/heads/main: 7 of 7 required status checks
