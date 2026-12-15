@@ -602,9 +602,15 @@ killed**, control 16 passed), and the equivalent survivor is noted beside them t
 of a `}`, so the two can never be equal, no text exists that tells the two comparisons apart, and the
 budget allows the one.
 
-`domain-scope` is measured on 2026-12-07 from two consecutive runs of its own: **34 mutants tested, 34
+`domain-scope` is measured on 2026-12-15 from two consecutive runs of its own: **47 mutants tested, 47
 killed, none surviving and none that no test executed**, from two consecutive runs whose reports agree on
-all 34. Its fifteen holes came out of a probe of `ScopeGuard.cs` and `ScopeGuardVocabulary.cs` together
+all 47. The earlier 2026-12-07 budget of 34 mutants went stale on 2026-12-13, when `ScopeGuard.cs` gained
+the `OnTopic` flag and the ratio check; the next run found 47 mutants and four survivors, one per new
+decision: the default and the refusal value of `OnTopic`, a topic share below the minimum, and the
+zero-token ratio floor. Two new tests (`A_topic_word_below_the_ratio_is_still_off_topic` and
+`A_zero_ratio_floor_keeps_a_function_word_question_on_topic`) and two assertions on the existing
+in-scope and off-topic tests close those four. Its fifteen original holes came out of a probe of
+`ScopeGuard.cs` and `ScopeGuardVocabulary.cs` together
 (98 mutants, 23 detected, 75 surviving) and were pinned first, each applied alone and failing its own
 test: the two constructor guards, a vocabulary with no topic word refused with the whole message it
 states, the `request` guard, the reason each of the six refusals writes to the audit log, the boundary
@@ -623,24 +629,32 @@ static initializer that the runner's in-process execution initialises once and n
 every row of a trial is a fresh build. So the file is measured, its holes are pinned, and a shard over
 it would add a count that understates its tests.
 
-`rag-retrieval` is measured on 2026-12-13, the first shard over `KnowledgeIndex.cs` and the first run under
-Stryker 5.2.0: **153 mutants tested, 153 killed, none surviving and none that no test executed**, from two
+`rag-retrieval` is measured on 2026-12-15, the first shard over `KnowledgeIndex.cs` and the first run under
+Stryker 5.2.0: **153 mutants tested, 149 killed, four surviving and none that no test executed**, from two
 consecutive runs whose reports agree on all 153 (`compare`: "agree ... about all 153 mutants"). The filter
-names the five classes that reach the index - `KnowledgeIndexTests`, `RetrievalGoldenSetTests`,
-`TriageGoldenSetTests`, `RetrievalCostTests` and `KnowledgeBaseHardeningTests`, plus `CaseIngestionTests`
-for its own path through the corpus - and every kill comes from one of them: 548 from `KnowledgeIndexTests`,
-159 from the retrieval golden set, 149 from the cost cases, 77 from the triage golden set and 31 from the
-hardening cases. Nothing survives, so there is nothing to reason about: the budget allows no survivor, and
-a change that adds one fails the run. The earlier probe of the same file recorded 138 mutants, 95 detected
-and 43 surviving against four of those classes; the hardening and ingestion cases are what the survivors
-were waiting for, which is why the shard's filter names them even though they are slower per mutant.
+names the five deterministic classes that reach the index - `KnowledgeIndexTests`, `RetrievalGoldenSetTests`,
+`TriageGoldenSetTests`, `KnowledgeBaseHardeningTests`, plus `CaseIngestionTests` for its own path through the
+corpus. `RetrievalCostTests` was removed from the filter on 2026-12-15: its 200 ms bound fails on unmutated
+code on a slower machine, and Stryker counts that failing test as killing almost every mutant - 149 of 153
+on the machine that first measured the shard - while the faster CI runner passes it and leaves 42 real
+survivors. The four survivors the budget allows are equivalent, each with its reason in
+`mutation/baseline.json`: the zero-candidate arm of `KnowledgeIndex.cs:122:28` (the early return keeps
+`scoredAll` non-empty), the `TopK + 1` cap at `155:81` (a larger reservation cannot lower the clamped
+`directSlots`), the removed score-zero guard at `278:9` (the token loop already leaves `matched` at zero),
+and `categoryHints.Count >= 0` at `323:29` (a count is never negative and an empty hint set contains
+nothing). All other mutants are killed by deterministic assertions. The earlier 2026-12-13 run recorded 153
+killed and no survivors; it ran on the slow side of the timing bound and so did not measure the tests. The
+earlier probe of the same file recorded 138 mutants, 95 detected and 43 surviving against four of those
+classes; the hardening and ingestion cases are what the survivors were waiting for, which is why the
+shard's filter still names them.
 
 With that, every shard in the matrix has a budget: a run gates `privacy`, `namepass`, `domain-scope`, `domain-retention`,
 `domain-payment`, `domain-webhooks`, `domain-operations`, `domain-policy` and `rag-retrieval`, and still names any
 shard that has no entry and fails a run in which nothing could be gated rather than passing with no
 number behind it. Budgets arrived one shard at a time, so the file's `measured` date is the newest one
 it records and each project carries the day its own numbers came from. Each entry also names the
-Stryker version its numbers came from - 5.1.0 for the eight older shards, 5.2.0 for `rag-retrieval` -
+Stryker version its numbers came from - 5.1.0 for the seven older shards, 5.2.0 for `domain-scope` and
+`rag-retrieval` -
 and `scripts/mutation.sh` prints the pin beside the recorded versions before the first mutant runs.
 
 The disagreement that held the first budget back was not the mutant hand-off it looked like. The

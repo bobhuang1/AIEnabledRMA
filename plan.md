@@ -1728,7 +1728,7 @@ What is left is the rows that name the owner input they wait for.
 | 2 | Show the answer on the details step | The assistant's answer was only shown when the wizard ended; a partly useful answer vanished and the customer saw a blank page of questions. | **done 2026-12-13**, `RmaWizardController` carries it in `TempData`, `Problems.cshtml` renders it, `WebWizardTests` pins it |
 | 3 | Drive the whole wizard in the browser test | Start, chooser and problem were in a browser; the paid-repair path, payment and confirm were not. | **done 2026-12-13**, `A_paid_repair_is_authorised_and_confirmed_in_the_browser` walks details, shipping, payment and confirm |
 | 4 | Run the browser test on a clock | A browser test that only runs on a workstation with Edge will rot. | **done 2026-12-13**, `.github/workflows/browser-test-scheduled.yml` runs it weekly and fails on a skip |
-| 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | **done 2026-12-13**, `mutation/stryker-rag-retrieval.json`, 153 mutants and no survivors from two agreeing runs; the budget allows none, so a new one fails the nightly |
+| 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | **done 2026-12-15**, `mutation/stryker-rag-retrieval.json`, 153 mutants with 149 killed and four listed equivalent survivors from two agreeing runs; the timing test is out of the filter and the old 2026-12-13 count of no survivors is superseded |
 | 6 | Say "no article covers this" instead of weak citations | Five of eight unanswerable questions still cite three articles; the honest answer is a topic gap and a person. | **done 2026-12-13**, see §16: retrieval abstains, the guard calls the question on topic, and the pipeline hands it to a person |
 | 7 | One real-provider eval run | Every number in `eval/` comes from the bundled model. | row 3, needs a key |
 | 8 | The Stripe Elements card form | The biggest product gap; the payment page takes a `pm_card_visa` text field. | row 5, needs the Stripe account |
@@ -1781,7 +1781,8 @@ cap was a prompt whose size was the product of two settings nobody chose, and a 
 request past its limit.
 
 **The smaller rows in the same commit.** Every budget in `mutation/baseline.json` names the Stryker
-version it was measured with: 5.1.0 for the eight older shards, 5.2.0 for `rag-retrieval`, because the pin
+version it was measured with: 5.1.0 for the seven older shards, 5.2.0 for `domain-scope` and `rag-retrieval`,
+because the pin
 moved between their runs. There is no file-level version, because one value cannot describe shards
 measured under two tools, and `scripts/mutation.sh` prints the pin and the recorded versions before the
 first mutant runs. `ci.yml` installs the Playwright browser before the suite, so the browser test runs on every push and
@@ -1855,6 +1856,22 @@ rules that guard the branch. There is no repository ruleset and no organization 
 classic branch protection. `POST /repos/bobhuang1/AIEnabledRMA/branches/main/protection/enforce_admins`
 turned the switch on, and the endpoint now reads `enabled: true` with the same seven contexts and `strict:
 false`. So no administrator can push a commit that does not carry the seven checks, and a pull request is
-the way into `main`: a direct push is refused with "Required status check is expected", because a check can
-only report after its commit exists. That is the path pull request #10 walked on 2026-12-10, and the one
+the way into `main`: a direct push is refused with "Required status check is expected", because a check can only report after its commit exists. That is the path pull request #10 walked on 2026-12-10, and the one
 `scripts/mutation-touched.sh` exists for.
+
+**Both red shards re-measured (2026-12-15).** The nightly gate was red for `domain-scope` and
+`rag-retrieval`, and the recorded budgets did not describe either run. `domain-scope`'s 34-mutant budget
+was measured on 2026-12-07, before `ScopeGuard.cs` gained `OnTopic` and the ratio code on 2026-12-13; the
+run now mutates 47 and the four survivors (`36:42`, `126:26`, `128:15`, `192:19`) were real holes in the
+new code. Two assertions and two tests in `ScopeGuardTests` close them, and two fresh runs under Stryker
+5.2.0 each measured **47 mutants, 47 detected, 0 surviving, 0 never executed** with `compare` agreeing on
+all 47; the budget records 47/0. `rag-retrieval`'s 2026-12-13 budget of 153 mutants and no survivors came
+from a slow machine where `RetrievalCostTests` failed its 200 ms bound on unmutated code: Stryker counted
+the failing timing test as the killer of 149 mutants, so the run found no survivors, while the faster CI
+runner passes that test and finds 42 survivors. Removing `RetrievalCostTests` from the shard's filter and
+adding deterministic tests to `KnowledgeIndexTests` closes 38 of those 42; the first rerun then showed one
+more survivor (`260:20`, `Any` to `All` in the scope-token check) because the token list in one new test
+matched exactly and short-circuited the fuzzy arm. After that test was fixed, two fresh runs each measured
+**153 mutants, 149 detected, 4 surviving, 0 never executed** with `compare` agreeing on all 153; the four
+survivors (`122:28`, `155:81`, `278:9`, `323:29`) are equivalent and carry reasons in
+`mutation/baseline.json`.

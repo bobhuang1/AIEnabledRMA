@@ -5835,3 +5835,34 @@ Items 8, 9 and 10 are repository and Docker settings, so only the table and this
 
 Items 1, 5, 6 and 7 still need the owner: a real hostname and mailbox for the trial stack, a model
 provider key for an eval run, a Stripe account for the card form, and a host for the release images.
+
+## 2026-12-15 — Both red shards re-measured, and the timing test leaves the filter
+
+The nightly mutation gate was red for `domain-scope` and `rag-retrieval`, against recorded budgets
+that did not match either run.
+
+- `domain-scope`: the budget of 34 mutants and 0 survivors was measured on 2026-12-07. `ScopeGuard.cs`
+  gained `OnTopic` and the ratio code on 2026-12-13 (`ed6ef77`, `6a87bda`, `5a97c49`), so the run now
+  mutates 47 and the four survivors it found (`36:42` true, `126:26` conditional false, `128:15`
+  division to multiplication, `192:19` false to true) were real holes in the new code. `ScopeGuardTests`
+  gained `Assert.True`/`Assert.False` for `OnTopic` in the existing in-scope and off-topic tests and two
+  new tests, `A_topic_word_below_the_ratio_is_still_off_topic` and
+  `A_zero_ratio_floor_keeps_a_function_word_question_on_topic`. Two runs under Stryker 5.2.0 each
+  measured **47 mutants, 47 detected, 0 surviving, 0 never executed**; `compare` reported the runs agree
+  on all 47 mutants. `mutation/baseline.json` now records 47 mutants, 0 survivors, measured 2026-12-15.
+- `rag-retrieval`: the budget of 153 mutants and 0 survivors was measured on 2026-12-13 on a slow local
+  machine. The timing test `RetrievalCostTests.A_two_thousand_article_index_answers_a_long_query_quickly`
+  (`fastest < 200` ms) fails on unmutated code there, and Stryker counted that failing test as killing 149
+  mutants; the GitHub runner passes the test at baseline, so the nightly and pull request #13 found 111
+  detected and 42 survivors. A local run of the old tree reproduced 153 killed and 0 survivors, with the
+  cost test named as killer of 149 mutants. `mutation/stryker-rag-retrieval.json` no longer lists
+  `RetrievalCostTests`, and `KnowledgeIndexTests` gained 15 deterministic tests for the uncovered holes
+  plus a `categoryHints` parameter on its `Query` helper. The first rerun left 5 survivors; the extra
+  one (`260:20`, `Any` to `All` in the scope-token check) showed that the new multi-token test matched
+  one token exactly and short-circuited the fuzzy comparison, so the test now uses a longer token
+  (`Vertex Widget Pro`) that does not equal the family. Two final runs each measured **153 mutants, 149
+  detected, 4 surviving, 0 never executed**; `compare` reported agreement on all 153. The four survivors
+  are equivalent (`122:28`, `155:81`, `278:9`, `323:29`) and each has a reason in `mutation/baseline.json`.
+
+The README, plan §15/§16 and `mutation/trials/scope-guard.txt` header now carry the new numbers. The
+work is committed on the local branch and not pushed.

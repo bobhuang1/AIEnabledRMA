@@ -123,6 +123,36 @@ public sealed class ScopeGuardTests
         Assert.False(result.InScope);
         Assert.Equal("off-topic", result.Reason);
         Assert.Equal(DefaultRefusal, result.RefusalMessage);
+        Assert.False(result.OnTopic);
+    }
+
+    [Fact]
+    public void A_topic_word_below_the_ratio_is_still_off_topic()
+    {
+        // One topic word among six is a ratio below the default 0.2 minimum. Dividing by the token
+        // count refuses it; multiplying by the same count would count the one hit six times and
+        // let the question through.
+        var result = Guard("power").Evaluate(
+            Request(statement: "power alpha bravo charlie delta echo"), [Article()]);
+
+        Assert.False(result.InScope);
+        Assert.Equal("off-topic", result.Reason);
+    }
+
+    [Fact]
+    public void A_zero_ratio_floor_keeps_a_function_word_question_on_topic()
+    {
+        // The ratio of a question with no meaningful tokens is zero, not a division by zero. With a
+        // floor of zero that zero still clears it, and the question is refused for the missing
+        // corpus rather than for being off topic.
+        var options = new ScopeGuardOptions { MinimumTopicTokenRatio = 0d };
+        var guard = new ScopeGuard(options, [["power"]]);
+
+        var result = guard.Evaluate(Request(statement: "will not the these"), []);
+
+        Assert.False(result.InScope);
+        Assert.Equal("no-scoped-knowledge", result.Reason);
+        Assert.True(result.OnTopic);
     }
 
     [Fact]
@@ -132,6 +162,7 @@ public sealed class ScopeGuardTests
 
         Assert.True(result.InScope);
         Assert.Equal("in-scope", result.Reason);
+        Assert.True(result.OnTopic);
 
         // Nothing was refused, so nothing is quoted back to the customer.
         Assert.Null(result.RefusalMessage);

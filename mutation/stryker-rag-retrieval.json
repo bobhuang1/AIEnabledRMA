@@ -4,7 +4,7 @@
     "mutate": [
       "**/KnowledgeIndex.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~KnowledgeIndexTests|FullyQualifiedName~RetrievalGoldenSetTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~RetrievalCostTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~CaseIngestionTests",
+    "test-case-filter": "FullyQualifiedName~KnowledgeIndexTests|FullyQualifiedName~RetrievalGoldenSetTests|FullyQualifiedName~TriageGoldenSetTests|FullyQualifiedName~KnowledgeBaseHardeningTests|FullyQualifiedName~CaseIngestionTests",
     "test-runner": "mtp",
     "reporters": [
       "json",

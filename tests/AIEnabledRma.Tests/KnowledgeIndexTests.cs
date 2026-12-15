@@ -22,11 +22,12 @@ public sealed class KnowledgeIndexTests
             Options.Create(new RagOptions { EnabledProductFamilies = enabledFamilies ?? [] }));
 
     private static KnowledgeRetrievalQuery Query(
-        string text, string[]? scope = null, int topK = 3) => new()
+        string text, string[]? scope = null, int topK = 3, string[]? categoryHints = null) => new()
     {
         Query = text,
         ScopeTokens = scope?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [],
         TopK = topK,
+        CategoryHints = categoryHints ?? [],
     };
 
     // ---------- abstention by coverage ----------
@@ -162,6 +163,249 @@ public sealed class KnowledgeIndexTests
         // the topic. The exact share is the tokeniser's business, the band is the decision's.
         Assert.True(result.BestCoverage > 0d);
         Assert.True(result.BestCoverage < 0.5d);
+    }
+
+    // ---------- score and query shape ----------
+
+    [Fact]
+    public void An_empty_corpus_is_built_and_reports_out_of_scope()
+    {
+        var index = Build([]);
+
+        var result = index.Search(Query("power fault"));
+
+        Assert.True(result.CorpusOutOfScope);
+        Assert.Empty(result.Articles);
+    }
+
+    [Fact]
+    public void A_null_query_is_refused_before_the_corpus_is_read()
+    {
+        var index = Build([TestData.Article("kb-0001", body: "power fault")]);
+
+        Assert.Throws<ArgumentNullException>(() => index.Search(null!));
+    }
+
+    [Fact]
+    public void Scores_use_the_corpus_average_length_and_the_question_coverage()
+    {
+        var index = Build(
+            [
+                TestData.Article("kb-0001", title: "x", body: "power"),
+                TestData.Article("kb-0002", title: "x", body: "power noise other more extra"),
+            ]);
+
+        var result = index.Search(Query("power fault"));
+
+        Assert.Equal("kb-0001", result.Articles[0].Id);
+
+        // A two-article corpus with lengths 1 and 5 (average 3), b 0.5, and one matched word of
+        // two: the score depends on the average length, the BM25 term, and the coverage share.
+        var idf = Math.Log(1d + (0.5d / 2.5d));
+        var normalization = 1.5d * (1d - 0.5d + 0.5d * (1d / 3d));
+        var expected = Math.Round(0.5d * idf * (2.5d / (1d + normalization)), 3);
+
+        Assert.Equal(expected, result.Articles[0].Score, 3);
+    }
+
+    [Fact]
+    public void A_matching_category_hint_adds_its_boost_to_the_score()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", title: "power fault", body: "power fault", category: "power")]);
+
+        var result = index.Search(Query("power fault", categoryHints: ["power"]));
+
+        var idf = Math.Log(1d + (0.5d / 1.5d));
+        Assert.Equal(Math.Round((2d * idf) + 0.25d, 3), result.Articles[0].Score, 3);
+    }
+
+    [Fact]
+    public void A_non_matching_category_hint_adds_no_boost()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", title: "power fault", body: "power fault", category: "power")]);
+
+        var result = index.Search(Query("power fault", categoryHints: ["charging"]));
+
+        var idf = Math.Log(1d + (0.5d / 1.5d));
+        Assert.Equal(Math.Round(2d * idf, 3), result.Articles[0].Score, 3);
+    }
+
+    [Fact]
+    public void The_configured_term_and_coverage_weights_scale_the_score()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", title: "power fault", body: "power fault")],
+            retrieval: new RagRetrievalOptions { TermFrequencyWeight = 2d, CoverageWeight = 3d });
+
+        var result = index.Search(Query("power fault"));
+
+        var idf = Math.Log(1d + (0.5d / 1.5d));
+        Assert.Equal(Math.Round(2d * idf * 2d * 3d, 3), result.Articles[0].Score, 3);
+    }
+
+    [Fact]
+    public void A_related_expansion_score_decays_by_rank()
+    {
+        var index = Build(
+            [
+                TestData.Article("kb-0001", title: "power fault", body: "power fault", related: ["kb-0002"]),
+                TestData.Article("kb-0002", title: "zzzz", body: "qqqq"),
+            ]);
+
+        var result = index.Search(Query("power fault"));
+
+        Assert.Equal(["kb-0001", "kb-0002"], result.Articles.Select(a => a.Id));
+
+        var top = 2d * Math.Log(2d);
+        Assert.Equal(Math.Round(top, 4), result.Articles[0].Score, 4);
+        Assert.Equal(Math.Round(top / 2d, 4), result.Articles[1].Score, 4);
+    }
+
+    [Fact]
+    public void A_question_of_only_function_words_reports_zero_coverage()
+    {
+        var index = Build([TestData.Article("kb-0001", title: "power fault", body: "power fault")]);
+
+        var result = index.Search(Query("the and of"));
+
+        Assert.True(result.Abstained);
+        Assert.Equal(0d, result.BestCoverage);
+    }
+
+    [Fact]
+    public void Articles_with_the_same_score_are_ordered_by_id()
+    {
+        var index = Build(
+            [
+                TestData.Article("kb-0002", title: "power fault", body: "power fault"),
+                TestData.Article("kb-0001", title: "power fault", body: "power fault"),
+            ]);
+
+        var result = index.Search(Query("power fault"));
+
+        Assert.Equal(["kb-0001", "kb-0002"], result.Articles.Select(a => a.Id));
+    }
+
+    [Fact]
+    public void An_article_at_the_score_floor_is_kept()
+    {
+        var idf = Math.Log(1d + (0.5d / 1.5d));
+
+        var index = Build(
+            [TestData.Article("kb-0001", title: "power", body: "power")],
+            retrieval: new RagRetrievalOptions { ScoreFloor = idf });
+
+        var result = index.Search(Query("power"));
+
+        Assert.Single(result.Articles);
+    }
+
+    [Fact]
+    public void A_category_hint_cannot_turn_a_query_with_no_matching_word_into_a_candidate()
+    {
+        var index = Build(
+            [TestData.Article("kb-0001", title: "power fault", body: "power fault", category: "power")],
+            retrieval: new RagRetrievalOptions { MinimumCoverage = 0d });
+
+        var result = index.Search(Query("zzzz", categoryHints: ["power"]));
+
+        Assert.Empty(result.Articles);
+        Assert.True(result.Abstained);
+    }
+
+    [Fact]
+    public void A_scoped_article_with_two_families_matches_when_one_is_in_scope()
+    {
+        var index = Build(
+            [
+                TestData.Article(
+                    "kb-0018",
+                    body: "second slot not charging amber",
+                    scope: ["Vertex Widget", "Nimbus Beacon"]),
+            ],
+            enabledFamilies: ["Vertex Widget", "Nimbus Beacon"]);
+
+        var result = index.Search(Query("second slot not charging", ["Vertex Widget"]));
+
+        Assert.Single(result.Articles);
+    }
+
+    [Fact]
+    public void Scope_matching_uses_any_session_token_not_all_of_them()
+    {
+        // Neither session token is the family exactly, so the fuzzy match runs: the longer token
+        // reaches the family and the other token does not. Any accepts the article; All would drop it.
+        var index = Build(
+            [TestData.Article("kb-0018", body: "second slot not charging amber", scope: ["Vertex Widget"])],
+            enabledFamilies: ["Vertex Widget"]);
+
+        var result = index.Search(Query("second slot not charging", ["Nimbus Beacon", "Vertex Widget Pro"]));
+
+        Assert.Single(result.Articles);
+    }
+
+    // ---------- snippet ----------
+
+    [Fact]
+    public void Snippet_keeps_matching_paragraphs_and_headings_in_hit_order()
+    {
+        var body = string.Join(
+            "\n\n",
+            [
+                "unrelated filler paragraph",
+                " # Steps",
+                "power fault beta gamma delta",
+                "power fault alpha",
+                "power only",
+            ]);
+        var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
+
+        var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+
+        Assert.DoesNotContain("unrelated", snippet);
+        Assert.True(
+            snippet.IndexOf("power fault alpha", StringComparison.Ordinal)
+                < snippet.IndexOf("power fault beta gamma delta", StringComparison.Ordinal),
+            "the shorter paragraph with the same hits comes first");
+        Assert.True(
+            snippet.IndexOf("power fault beta gamma delta", StringComparison.Ordinal)
+                < snippet.IndexOf("power only", StringComparison.Ordinal),
+            "two hits rank above one");
+        Assert.True(
+            snippet.IndexOf("power only", StringComparison.Ordinal)
+                < snippet.IndexOf("# Steps", StringComparison.Ordinal),
+            "the heading is kept after the matching paragraphs");
+        Assert.Contains("# Steps", snippet.Split('\n').Select(line => line.TrimEnd('\r')));
+    }
+
+    [Fact]
+    public void A_snippet_stops_at_the_character_ceiling_without_a_truncation_marker()
+    {
+        var maximum = RagRetrievalOptions.MaxSnippetCharacters;
+        var first = "power fault " + new string('a', maximum - Environment.NewLine.Length - "power fault ".Length);
+        var body = first + "\n\n" + "power second";
+        var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
+
+        var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+
+        Assert.False(
+            snippet.EndsWith("…", StringComparison.Ordinal),
+            "a snippet that fits under the ceiling must not end with the truncation marker");
+    }
+
+    [Fact]
+    public void A_snippet_at_the_character_ceiling_is_truncated_with_its_marker()
+    {
+        var maximum = RagRetrievalOptions.MaxSnippetCharacters;
+        var body = "power fault " + new string('a', maximum - "power fault ".Length);
+        var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
+
+        var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+
+        Assert.Equal(maximum, snippet.Length);
+        Assert.EndsWith("…", snippet, StringComparison.Ordinal);
     }
 
     // ---------- scope gate ----------

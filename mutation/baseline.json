@@ -1,5 +1,5 @@
 {
-  "measured": "2026-12-13",
+  "measured": "2026-12-15",
   "projects": {
     "privacy": {
       "measured": "2026-12-06",
@@ -89,22 +89,32 @@
       }
     },
     "domain-scope": {
-      "measured": "2026-12-07",
-      "stryker": "5.1.0",
-      "mutants": 34,
+      "measured": "2026-12-15",
+      "stryker": "5.2.0",
+      "mutants": 47,
       "survivors": 0,
       "noCoverage": 0,
       "survivingMutants": [],
       "reasons": {}
     },
     "rag-retrieval": {
-      "measured": "2026-12-13",
+      "measured": "2026-12-15",
       "stryker": "5.2.0",
       "mutants": 153,
-      "survivors": 0,
+      "survivors": 4,
       "noCoverage": 0,
-      "survivingMutants": [],
-      "reasons": {}
+      "survivingMutants": [
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:122:28:Conditional (false) mutation:(false?0d :scoredAll.Max(x => x.Coverage))",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:155:81:Arithmetic mutation:query.TopK + 1",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:278:9:Block removal mutation:{}",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:323:29:Equality mutation:categoryHints.Count >= 0"
+      ],
+      "reasons": {
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:122:28:Conditional (false) mutation:(false?0d :scoredAll.Max(x => x.Coverage))": "The no-candidate case returns CorpusOutOfScope before scoring, so scoredAll always holds at least one row and both arms of this conditional compute the same Max over the same non-empty set.",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:155:81:Arithmetic mutation:query.TopK + 1": "The original reserved count is capped at TopK - 1, and once that cap binds directSlots is already clamped to one; a larger cap cannot lower it further, so the clamped slot count is identical for every TopK and expansion setting.",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:278:9:Block removal mutation:{}": "With this guard removed the token loop still runs zero times for an empty query, matched stays zero, and the matched == 0 check below returns zero before any score is used.",
+        "src/AIEnabledRma.Rag/KnowledgeIndex.cs:323:29:Equality mutation:categoryHints.Count >= 0": "A HashSet count is never negative, so the mutated condition is always true; an empty set contains no hint word either way and a non-empty set takes the same branch as before."
+      }
     }
   }
 }
