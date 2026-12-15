@@ -1128,12 +1128,13 @@ the 69-row list is eleven hours, and one hanging list would take the night; a ce
 the job has left after reserving every later list's measured time and a ten-minute deferral — a stop waits
 for the row in flight — so neither a list whose rows each hang nor the row that outlives its stop can spend
 the night the later ones need. The caps bound a list and not the night: the ten row-count defaults sum to
-686 minutes against the job's 300, and the measured ceilings to about 366, so a night several times slower
+686 minutes against the job's 300, and the measured ceilings to about 406, so a night several times slower
 than the committed logs cannot run every list to completion inside the job; the share above is what ends it,
 stopping the list whose time no longer fits while still attempting the ones after it - only a list with no
 time left to start is skipped - and only an overridden or absent share leaves the job timeout to kill the
-night. The full pass measured on 2026-12-07 took 5,322 s across the ten lists, 89 minutes end to end, which
-is what the job's 300 covers; a stopped list fails and the lists after it still run. Measured 2026-12-08 at
+night. The logs committed beside the ten lists add up to 6,111 s - 102 minutes end to end - which is what
+the job's 300 covers: the 2026-12-07 pass took 5,322 s, and the scope-guard list was re-run on 2026-12-14
+in 1,157 s on a slower machine; a stopped list fails and the lists after it still run. Measured 2026-12-08 at
 1/60 scale: a night four times slower than the committed logs (355 minutes of work) had four lists stopped at
 their own budgets, attempted all ten and ended at 255 s of a 300 s job; with the share overridden the job timeout killed the run mid-list and four lists never ran. A list
 also stops when it has produced no row verdict for fifteen minutes
@@ -1161,8 +1162,9 @@ row plus five for a list that has never run - so one hanging list costs that lis
 slower runner stretches each list's own history instead of tripping a hand-set rate. Each ceiling is also
 bounded by what the job has left after reserving every later list's measured time, five minutes and a
 ten-minute deferral for the row still in flight, so the night fits its 290-minute allowance. The ceilings
-are allowances rather than a budget the job is fitted to: the full pass measured on 2026-12-07 took 5,322 s
-across the ten lists, 89 minutes end to end, and a test reads each list's own total from the log committed
+are allowances rather than a budget the job is fitted to: the logs committed beside the lists add up to
+6,111 s across the ten lists, 102 minutes end to end, and a test reads each list's own total from the log
+committed
 beside it, requires it under that list's ceiling, and walks the lists in the driver's order to require the
 ceilings and their deferrals under the job's 290 minutes, so a slower run or a new list fails a sentence
 instead of a review. A live pass under those ceilings on 2026-12-08 took 3,937 s across the same ten lists —
