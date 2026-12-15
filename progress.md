@@ -5792,3 +5792,46 @@ review. Now no administrator can push a commit that lacks the checks.
 The consequence to expect: a direct push to `main` is refused with "Required status check is expected",
 because a check can only report once its commit exists. A change goes in through a branch and a pull
 request, which pull request #10 already proved on 2026-12-10.
+
+## 2026-12-15 — The follow-up list worked through, with two items set in GitHub
+
+Item 2: `scripts/mutation-totals.sh` sums the totals in `mutation/trials/*.log`, prints each list's total
+and ceiling, the pass and the measured ceilings, and checks that `scripts/mutation-trials.sh`, `README.md`
+and `plan.md` state the pass. It reads the ceiling factor and floor from the driver, not from a copy.
+`MutationGateTests.The_totals_script_prints_the_pass_and_names_a_file_that_does_not_state_it` runs it on
+the tree (6,111 s, 102 minutes; ceilings 24,333 s, 406 minutes) and on a temporary copy whose README omits
+the figure (exit 1, README named). `MutationGateTests` and `MutationTrialTests`: 87 passed, 0 failed,
+0 skipped, in the SDK container.
+
+Item 3 was already done: all five domain shards (`domain-policy`, `domain-operations`, `domain-payment`,
+`domain-retention`, `domain-webhooks`) exist, are in the matrix and have budgets in `mutation/baseline.json`.
+The comment in `scripts/mutation.sh` that said they were not yet measured, and that a project with no
+entry was refused, no longer matches the code. It is not edited in this change, for the reason below.
+
+Item 4: the ranked table in plan §15 read against the tree. Row 1 (push) is done by PR #12, row 6 (no
+article covers this) is done by §16, the header names `facd4e2`, and rows 13 to 16 record this session.
+The 5,322 s figure in the `MutationGateTests` comment describes the 2026-12-07 pass and stays.
+
+**Found on pull request #13: the nightly mutation gate is red, and was before this change.** Editing
+`scripts/mutation.sh` selects every shard (the gate itself is every shard's business), so the pull request
+ran all ten and two failed: `domain-scope` and `rag-retrieval`. The nightly runs of 2026-12-11 to
+2026-12-14 failed on the same two (with `domain-payment` on 12-11 and 12-12). `domain-scope` recorded 34
+mutants and 0 survivors on 2026-12-07; `ScopeGuard.cs` gained the `OnTopic` and ratio code on 2026-12-13,
+and the run now finds 47 mutants with 4 survivors: `ScopeGuard.cs:36:42` (true to false), `:126:26`
+(conditional false), `:128:15` (division to multiplication) and `:192:19` (false to true). `rag-retrieval`
+recorded 153 detected on 2026-12-13; both the nightly and the pull request find 111 detected and 42
+survivors, the same set each time (the nightly log of 2026-12-14 and this run agree). The comment fix in
+`scripts/mutation.sh` waits until those budgets are re-measured and the shards pass. A comment-only edit
+to a shard's own config (`mutation/stryker-<project>.json`) selects only that shard.
+
+Items 8, 9 and 10 are repository and Docker settings, so only the table and this entry record them:
+
+- `main`'s required status checks now have `strict: true`, so a pull request must be up to date with
+  `main` before it can merge. `enforce_admins` stays true.
+- The merged branch `record-the-scope-guard-run-and-the-bypass-fix` is deleted, and
+  `delete_branch_on_merge` is on.
+- All 432 dangling Docker volumes were removed (0 left). Docker Desktop was stopped when the session
+  began; starting it brought the trial stack containers back up. No attached volume was touched.
+
+Items 1, 5, 6 and 7 still need the owner: a real hostname and mailbox for the trial stack, a model
+provider key for an eval run, a Stripe account for the card form, and a host for the release images.

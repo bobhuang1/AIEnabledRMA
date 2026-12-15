@@ -1718,26 +1718,28 @@ lock afterwards.
 
 ## 15. The follow-up list, ranked, with what each one still needs (2026-12-13)
 
-Read against the tree at `e3723aa`. Fourteen commits are local and not pushed (`399d6e6`, `d57df7f`,
-`53960d2`, `e821aea`, `8a8199f`, `9a511db`, `6f611f7`, `5a644a3`, `704b785`, `8eea9d5`, `08e5402`,
-`35344a6`, `ed6ef77`, `e3723aa`), so nothing below is on the remote yet. The owner was asked to push on
-2026-12-13 and said no, so the commits stay local. Every item that needs no owner input is done; what is
-left is the push and the rows that name the input they wait for.
+Read against the tree at `facd4e2` on 2026-12-15. The commits that were local on 2026-12-13 were pushed and
+merged by pull request #12. `main` now takes a change only through a pull request whose checks are green.
+What is left is the rows that name the owner input they wait for.
 
 | Rank | Item | Why | State |
 |---|---|---|---|
-| 1 | Push the local commits | The docs-only gate has never run live, and CI has never seen the browser test. | waiting on the owner; asked 2026-12-13, answer was no, so the commits stay local |
+| 1 | Push the local commits | The docs-only gate has never run live, and CI has never seen the browser test. | **done 2026-12-14**, pushed and merged by pull request #12 (`facd4e2`) |
 | 2 | Show the answer on the details step | The assistant's answer was only shown when the wizard ended; a partly useful answer vanished and the customer saw a blank page of questions. | **done 2026-12-13**, `RmaWizardController` carries it in `TempData`, `Problems.cshtml` renders it, `WebWizardTests` pins it |
 | 3 | Drive the whole wizard in the browser test | Start, chooser and problem were in a browser; the paid-repair path, payment and confirm were not. | **done 2026-12-13**, `A_paid_repair_is_authorised_and_confirmed_in_the_browser` walks details, shipping, payment and confirm |
 | 4 | Run the browser test on a clock | A browser test that only runs on a workstation with Edge will rot. | **done 2026-12-13**, `.github/workflows/browser-test-scheduled.yml` runs it weekly and fails on a skip |
 | 5 | A mutation shard for `KnowledgeIndex.cs` | The measurement found 138 mutants and 43 survivors, and nothing stops a change from adding more. A shard needs two agreeing runs and a reason per survivor. | **done 2026-12-13**, `mutation/stryker-rag-retrieval.json`, 153 mutants and no survivors from two agreeing runs; the budget allows none, so a new one fails the nightly |
-| 6 | Say "no article covers this" instead of weak citations | Five of eight unanswerable questions still cite three articles; the honest answer is a topic gap and a person. | open, needs a product decision |
+| 6 | Say "no article covers this" instead of weak citations | Five of eight unanswerable questions still cite three articles; the honest answer is a topic gap and a person. | **done 2026-12-13**, see §16: retrieval abstains, the guard calls the question on topic, and the pipeline hands it to a person |
 | 7 | One real-provider eval run | Every number in `eval/` comes from the bundled model. | row 3, needs a key |
 | 8 | The Stripe Elements card form | The biggest product gap; the payment page takes a `pm_card_visa` text field. | row 5, needs the Stripe account |
 | 9 | Release images to a registry, one key rotation | A deployment still builds instead of pulls, and rotation has never been tried. | needs a host |
 | 10 | A signed corpus re-read | `docs-team` is a synthetic reviewer name, so the manifest proves bytes, not a person. | process, not code |
 | 11 | Measure coverage against the customer's words | Found while finishing: the floor counted the model and product names the pipeline adds, so a short question about a documented fault was refused as unanswerable. | **done 2026-12-13**, `KnowledgeRetrievalQuery.Question`; both golden sets unchanged, 95 related tests green |
 | 12 | Apply the model key rule only where a model is called | Found while finishing: the placeholder rule for `Ai:OpenAiCompatible:ApiKey` ran in the tool server too, which passes `checkAiProvider: false` and never reads that key. | **done 2026-12-13**, the rule sits inside the flag; the embeddings rule stays where it belongs, and the walk test over the example settings still passes |
+| 13 | A script that sums the trial logs | The gate reads the pass from the logs and requires it in three files; the pull request that moved one log failed on the stale figure. | **done 2026-12-15**, `scripts/mutation-totals.sh` prints the totals and names any file that does not state the pass; `MutationGateTests` runs it |
+| 14 | Require pull requests to be up to date | A green pull request can be stale against `main`. | **done 2026-12-15**, `strict: true` on `main`'s required status checks |
+| 15 | Remove merged branches | Merged branches stay on the remote. | **done 2026-12-15**, the merged trial branch is deleted and `delete_branch_on_merge` is on |
+| 16 | Remove the dangling Docker volumes | 432 unused volumes held about 26 GB. | **done 2026-12-15**, 432 volumes removed, 0 left |
 
 ## 16. "No article covers this", and the person it goes to (2026-12-13)
 
