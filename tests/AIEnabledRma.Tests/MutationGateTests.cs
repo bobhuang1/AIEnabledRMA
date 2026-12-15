@@ -866,7 +866,7 @@ public sealed class MutationGateTests
     /// </summary>
     /// <remarks>
     /// The first shape of this test required the ten caps to add up to less than the job's timeout, and the
-    /// full pass of 2026-12-07 took that apart. The night cost 5,322 s - 89 minutes, a third of the job - but
+    /// full pass took that apart. The committed logs now total 6,111 s - 102 minutes, a third of the job - but
     /// it was spent unevenly: name-pass used 867 s of its 930 s cap because two of its rows are 220 s, while a
     /// per-row allowance small enough to keep the caps under 300 minutes stops it. A sum of worst cases was
     /// never the night's cost. Each committed log now carries its list's own total, so this reads the pass
