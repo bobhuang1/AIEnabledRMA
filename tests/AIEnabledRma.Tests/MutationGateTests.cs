@@ -980,6 +980,63 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// The pass total the gate test reads is the sum of the totals in the trial logs, and three files
+    /// state it. A re-run of one list moves that figure in all three at once; the first pull-request
+    /// run failed because they still stated the previous one. This script prints the sum and names the
+    /// file that disagrees, so the next run edits them once.
+    /// </summary>
+    [Fact]
+    public void The_totals_script_prints_the_pass_and_names_a_file_that_does_not_state_it()
+    {
+        var (exit, output, error) = Run("bash", "scripts/mutation-totals.sh");
+
+        Assert.Equal(0, exit);
+        Assert.Equal(string.Empty, error);
+        Assert.Contains("pass total: 6,111 s", output, StringComparison.Ordinal);
+        Assert.Contains("measured ceilings: 24,333 s", output, StringComparison.Ordinal);
+
+        var directory = Directory.CreateTempSubdirectory("rma-mutation-totals-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "scripts"));
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "mutation", "trials"));
+
+            File.Copy(
+                Path.Combine(RepositoryRoot().FullName, "scripts", "mutation-totals.sh"),
+                Path.Combine(directory.FullName, "scripts", "mutation-totals.sh"));
+
+            // The ceiling factors are read from the driver, so the copy needs the one line it reads.
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "scripts", "mutation-trials.sh"),
+                "allowance=$((measured * 3 + 600))\n");
+            File.WriteAllText(Path.Combine(directory.FullName, "mutation", "trials", "one.txt"), "rows\n");
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "mutation", "trials", "one.log"),
+                "1 row(s), 1 killed, 0 survived, 0 unchanged, 0 without a verdict in 90s\n");
+            File.WriteAllText(Path.Combine(directory.FullName, "README.md"), "no total here\n");
+            File.WriteAllText(Path.Combine(directory.FullName, "plan.md"), "90 s\n");
+
+            var disagreeing = Run(
+                "bash",
+                Path.Combine(directory.FullName, "scripts", "mutation-totals.sh").Replace('\\', '/'));
+
+            Assert.Equal(1, disagreeing.ExitCode);
+            Assert.Contains(
+                "README.md does not state \"90 s\"",
+                disagreeing.Output + disagreeing.Error,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain(
+                "plan.md does not state",
+                disagreeing.Output + disagreeing.Error,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
     /// A run is checkable only through its report. A budget is written from two runs whose reports
     /// agree mutant for mutant, and Stryker writes into a temporary copy of the tree that the script
     /// deletes on the way out — so the script copies the JSON out and the job uploads it.

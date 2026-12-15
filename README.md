@@ -731,11 +731,13 @@ mutants surviving, and three of them — `not`, `please` and the null guard — 
 rebuilds the file, so on that shard they were never activated; the other 57 are words the tokeniser drops
 before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —
 `scripts/mutation-trials.sh --check` resolves every row against the file it names in about a second, without
-docker.
+docker. `scripts/mutation-totals.sh` sums the totals in those logs and names any of the three files that
+no longer states the pass.
 
 ```bash
 scripts/mutation-trials.sh            # every list, one mutant at a time
 scripts/mutation-trials.sh --check    # every row still resolves; no docker
+scripts/mutation-totals.sh            # sum the committed logs; check the three files state the pass
 ```
 
 ## Run the web wizard
