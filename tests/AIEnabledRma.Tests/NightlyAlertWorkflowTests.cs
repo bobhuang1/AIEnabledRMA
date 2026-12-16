@@ -25,6 +25,10 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("types: [completed]", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'failure'", alert, StringComparison.Ordinal);
 
+        // A named workflow also runs on pull requests, where a red run is already visible on the PR.
+        // The alert is for the scheduled run that nobody watched, so it must require that event.
+        Assert.Contains("github.event.workflow_run.event == 'schedule'", alert, StringComparison.Ordinal);
+
         // The repository token, not a personal access token: a secret nobody rotates is the way this
         // check stops working without anyone noticing.
         Assert.Contains("github.token", alert, StringComparison.Ordinal);
