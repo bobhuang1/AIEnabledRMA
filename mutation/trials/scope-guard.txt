@@ -5,7 +5,8 @@
 # survivors in `ScopeGuard.cs` and 60 in the vocabulary file. The shard is the guard, not the
 # vocabulary: the vocabulary's 60 are a separate concern for a separate measurement, and a shard
 # whose budget is mostly one file's derivation rules would report a number nobody can act on. So the
-# config mutates `ScopeGuard.cs` alone (34 mutants) and the fifteen rows below are what the guard's
+# config mutates `ScopeGuard.cs` alone (34 mutants on 2026-12-07, 47 after the 2026-12-13 additions) and the
+# fifteen rows below are what the guard's
 # own tests could not see.
 #
 #   <line>@<text in that line>@<replacement>@<test that must fail>

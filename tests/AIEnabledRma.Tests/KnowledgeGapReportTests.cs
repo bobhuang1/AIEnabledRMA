@@ -106,6 +106,23 @@ public sealed class KnowledgeGapReportTests
     }
 
     [Fact]
+    public void A_summary_report_lists_the_topics_without_the_example_lines()
+    {
+        var digest = new KnowledgeGapDigest(
+            [new GapTopic("cradle", 4, 4, ["the cradle shows amber with a second unit in it"])],
+            4,
+            new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero));
+
+        var full = KnowledgeGapReport.Format(digest);
+        var summary = KnowledgeGapReport.Format(digest, summaryOnly: true);
+
+        Assert.Contains(summary, line => line.Contains("cradle", StringComparison.Ordinal));
+        Assert.Contains(full, line => line.Contains("the cradle shows amber with a second unit in it", StringComparison.Ordinal));
+        Assert.DoesNotContain(summary, line => line.Contains("the cradle shows amber with a second unit in it", StringComparison.Ordinal));
+        Assert.Contains("4 refused statement", KnowledgeGapReport.Summary(digest), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_program_names_the_command_and_its_flags()
     {
         var program = File.ReadAllText(
@@ -114,7 +131,8 @@ public sealed class KnowledgeGapReportTests
 
         // A command nobody can find is a command nobody runs: the usage line is what an operator
         // reads after one typo.
-        Assert.Contains("gaps [--days <n>] [--take <n>]", program, StringComparison.Ordinal);
+        Assert.Contains("gaps [--days <n>] [--take <n>] [--summary]", program, StringComparison.Ordinal);
+        Assert.Contains("flag == \"--summary\"", program, StringComparison.Ordinal);
         Assert.Contains("case \"gaps\":", program, StringComparison.Ordinal);
     }
 

@@ -5835,3 +5835,67 @@ Items 8, 9 and 10 are repository and Docker settings, so only the table and this
 
 Items 1, 5, 6 and 7 still need the owner: a real hostname and mailbox for the trial stack, a model
 provider key for an eval run, a Stripe account for the card form, and a host for the release images.
+
+## 2026-12-15 — Both red shards re-measured, and the timing test leaves the filter
+
+The nightly mutation gate was red for `domain-scope` and `rag-retrieval`, against recorded budgets
+that did not match either run.
+
+- `domain-scope`: the budget of 34 mutants and 0 survivors was measured on 2026-12-07. `ScopeGuard.cs`
+  gained `OnTopic` and the ratio code on 2026-12-13 (`ed6ef77`, `6a87bda`, `5a97c49`), so the run now
+  mutates 47 and the four survivors it found (`36:42` true, `126:26` conditional false, `128:15`
+  division to multiplication, `192:19` false to true) were real holes in the new code. `ScopeGuardTests`
+  gained `Assert.True`/`Assert.False` for `OnTopic` in the existing in-scope and off-topic tests and two
+  new tests, `A_topic_word_below_the_ratio_is_still_off_topic` and
+  `A_zero_ratio_floor_keeps_a_function_word_question_on_topic`. Two runs under Stryker 5.2.0 each
+  measured **47 mutants, 47 detected, 0 surviving, 0 never executed**; `compare` reported the runs agree
+  on all 47 mutants. `mutation/baseline.json` now records 47 mutants, 0 survivors, measured 2026-12-15.
+- `rag-retrieval`: the budget of 153 mutants and 0 survivors was measured on 2026-12-13 on a slow local
+  machine. The timing test `RetrievalCostTests.A_two_thousand_article_index_answers_a_long_query_quickly`
+  (`fastest < 200` ms) fails on unmutated code there, and Stryker counted that failing test as killing 149
+  mutants; the GitHub runner passes the test at baseline, so the nightly and pull request #13 found 111
+  detected and 42 survivors. A local run of the old tree reproduced 153 killed and 0 survivors, with the
+  cost test named as killer of 149 mutants. `mutation/stryker-rag-retrieval.json` no longer lists
+  `RetrievalCostTests`, and `KnowledgeIndexTests` gained 15 deterministic tests for the uncovered holes
+  plus a `categoryHints` parameter on its `Query` helper. The first rerun left 5 survivors; the extra
+  one (`260:20`, `Any` to `All` in the scope-token check) showed that the new multi-token test matched
+  one token exactly and short-circuited the fuzzy comparison, so the test now uses a longer token
+  (`Vertex Widget Pro`) that does not equal the family. Two final runs each measured **153 mutants, 149
+  detected, 4 surviving, 0 never executed**; `compare` reported agreement on all 153. The four survivors
+  are equivalent (`122:28`, `155:81`, `278:9`, `323:29`) and each has a reason in `mutation/baseline.json`.
+
+The README, plan §15/§16 and `mutation/trials/scope-guard.txt` header now carry the new numbers. The
+work is committed on the local branch and not pushed.
+
+### 2026-12-15 (follow-ups)
+
+- **Mutation baseline pre-check.** `scripts/mutation.sh` now runs each shard's own test filter on
+  unmutated code before Stryker starts, and fails if that run is red, skips a test, or matches
+  nothing. A failing baseline test can no longer be counted as killing every mutant, which is how
+  the 2026-12-13 rag-retrieval run reported 149 killed mutants on a slow machine. Pinned by
+  `MutationGateTests.Every_shard_runs_its_filter_on_unmutated_code_before_a_mutant`.
+- **Retrieval cost test made deterministic.** `RetrievalCostTests` no longer asserts a 200 ms
+  wall-clock bound. It counts token lookups through a counting token set and asserts the work for
+  2000 articles stays within 20 times the work for 200 articles (and within the linear bound), so
+  a slow or shared machine cannot fail it and a quadratic corpus scan still fails it.
+- **Nightly failure alert.** `.github/workflows/nightly-alert.yml` runs when any scheduled
+  workflow finishes red, opens one issue per workflow (or comments on the open one) with the run
+  link and commit, and uses the repository token only. Pinned by `NightlyAlertWorkflowTests`.
+- **Hosted-provider eval switch prepared, run still needs a key.** `TriageGoldenSetTests` reads
+  `RMA_EVAL_AI_PROVIDER`, `RMA_EVAL_AI_BASE_URL`, `RMA_EVAL_AI_MODEL` and `RMA_EVAL_AI_API_KEY`
+  when set, and `scripts/record-measurement.sh` passes `--provider`, `--base-url`, `--model` and
+  the key by environment name only. The recorded numbers stay on `example-local`; a hosted run
+  waits on the owner's provider key.
+- **Stripe Elements card form wired, live test still needs Stripe test keys.** The payment page
+  renders Stripe Elements (`js/payment-elements.js`, `PaymentMethodToken` still the posted field)
+  when `Payments:Provider=stripe` and `Payments:Stripe:PublishableKey` is set; the CSP allows
+  only `js.stripe.com`, `hooks.stripe.com` and `api.stripe.com`. The example env names
+  `STRIPE_PUBLISHABLE_KEY`, compose passes it, and Production refuses its placeholder. Pinned by
+  `StripeElementsCardFormTests`; the browser run against Stripe test mode waits on the account.
+- **`DbAdmin gaps --summary`.** The gap report can now print one line per topic without the
+  example statements, plus the same summary sentence, so a whole report fits a ticket. Pinned by
+  `KnowledgeGapReportTests.A_summary_report_lists_the_topics_without_the_example_lines`.
+- **Owner items documented, not run.** `docs/operations.md` now carries the trial-launch checklist
+  (hostname, mailbox, TLS), the registry and key-rotation prerequisites, and the corpus re-review
+  sign-off. These wait on a real hostname/mailbox, a registry and second host, and a named
+  reviewer, which only the owner can supply.

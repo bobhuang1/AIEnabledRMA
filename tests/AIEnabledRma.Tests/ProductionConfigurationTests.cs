@@ -144,12 +144,30 @@ public sealed class ProductionConfigurationTests
             ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
             ("Payments:Provider", "stripe"),
             ("Payments:Stripe:SecretKey", "sk_live_replace-me"),
-            ("Payments:Stripe:WebhookSecret", "whsec_replace-me"));
+            ("Payments:Stripe:WebhookSecret", "whsec_replace-me"),
+            ("Payments:Stripe:PublishableKey", "pk_live_replace-me"));
 
         var problems = ProductionConfiguration.Problems(config);
 
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:SecretKey", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:WebhookSecret", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("Payments:Stripe:PublishableKey", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_absent_stripe_publishable_key_keeps_the_token_field_without_refusal()
+    {
+        var config = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Payments:Provider", "stripe"),
+            ("Payments:Stripe:SecretKey", "sk_live_synthetic"),
+            ("Payments:Stripe:WebhookSecret", "whsec_synthetic"));
+
+        Assert.DoesNotContain(
+            ProductionConfiguration.Problems(config),
+            p => p.Contains("Payments:Stripe:PublishableKey", StringComparison.Ordinal));
     }
 
     [Fact]

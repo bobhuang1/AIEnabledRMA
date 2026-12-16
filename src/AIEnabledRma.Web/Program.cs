@@ -182,8 +182,10 @@ app.Logger.LogInformation("AIEnabledRma.Web revision {Revision}", BuildRevision.
 // Response headers for every request, including the static files and the error page. The
 // wizard renders no inline script or style, so a strict policy costs nothing: a page that
 // cannot load anything but its own CSS and JS cannot be made to exfiltrate the request id
-// sitting in the address bar. frame-ancestors and X-Frame-Options both say no framing, because
-// a clickjacked confirm button is a confirmed return.
+// sitting in the address bar. The payment page's Stripe Elements form is the one third-party
+// frame: its script, iframe and API origins are allowed, and everything else stays 'self'.
+// frame-ancestors and X-Frame-Options both say no framing, because a clickjacked confirm
+// button is a confirmed return.
 app.Use(async (context, next) =>
 {
     var headers = context.Response.Headers;
@@ -191,7 +193,9 @@ app.Use(async (context, next) =>
     headers["Referrer-Policy"] = "no-referrer";
     headers["X-Frame-Options"] = "DENY";
     headers["Content-Security-Policy"] =
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'self'; script-src 'self' https://js.stripe.com; style-src 'self'; "
+        + "img-src 'self' data:; connect-src 'self' https://api.stripe.com; "
+        + "frame-src https://js.stripe.com https://hooks.stripe.com; "
         + "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
 
     await next();

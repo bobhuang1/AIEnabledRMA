@@ -59,6 +59,7 @@ public sealed class ExampleSettingsTests
         "EMBEDDINGS_BASE_URL",
         "EMBEDDINGS_MODEL",
         "EMBEDDINGS_DIMENSIONS",
+        "STRIPE_PUBLISHABLE_KEY",
         "BACKUP_REMOTE",
         "BACKUP_KEEP_DAYS",
     };

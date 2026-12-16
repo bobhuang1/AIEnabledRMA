@@ -1,0 +1,68 @@
+name: nightly-alert
+
+# A red scheduled run is silent until somebody opens the Actions tab. This workflow runs after a
+# scheduled workflow finishes red and opens one issue per workflow, or comments on the open one, so
+# the failure has a reader. It uses the repository's own token and needs no external service.
+on:
+  workflow_run:
+    workflows:
+      - mutation
+      - mutation-trials-scheduled
+      - browser-test-scheduled
+      - dependency-audit-scheduled
+      - hybrid-scale-scheduled
+      - restore-drill-scheduled
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  alert:
+    # Only a scheduled run is the silent failure this workflow exists for. mutation also runs on
+    # pull requests, where a red shard is already visible on the PR; that run must not open an issue.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update the issue for this failed workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          title="Scheduled run failed: ${WORKFLOW_NAME}"
+          body=$(printf '%s\n' \
+            "The scheduled workflow '${WORKFLOW_NAME}' failed." \
+            "" \
+            "- Run: ${RUN_URL}" \
+            "- Run id: ${RUN_ID}" \
+            "- Commit: ${RUN_HEAD}" \
+            "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")
+
+          existing=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${api}/issues?state=open&per_page=100" \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' \
+            | head -n 1)
+
+          if [ -n "$existing" ]; then
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${api}/issues/${existing}/comments" \
+              -d "$(jq -n --arg body "$body" '{body: $body}')" > /dev/null
+            echo "commented on issue #${existing}: ${title}"
+          else
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${api}/issues" \
+              -d "$(jq -n --arg title "$title" --arg body "$body" '{title: $title, body: $body}')" > /dev/null
+            echo "opened issue: ${title}"
+          fi

@@ -512,11 +512,18 @@ switch (command)
     {
         var days = KnowledgeGapReport.DefaultDays;
         var take = KnowledgeGapReport.DefaultTake;
+        var summaryOnly = false;
 
         for (var i = 1; i < args.Length; i++)
         {
             var flag = args[i].ToLowerInvariant();
             var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--summary")
+            {
+                summaryOnly = true;
+                continue;
+            }
 
             if (flag is "--days" or "--take" && value is not null
                 && int.TryParse(
@@ -539,7 +546,7 @@ switch (command)
                 continue;
             }
 
-            Console.Error.WriteLine($"gaps does not understand '{args[i]}'. Use --days <count> and --take <count>.");
+            Console.Error.WriteLine($"gaps does not understand '{args[i]}'. Use --days <count>, --take <count> and --summary.");
             return 1;
         }
 
@@ -549,7 +556,7 @@ switch (command)
             take,
             CancellationToken.None);
 
-        foreach (var line in KnowledgeGapReport.Format(digest))
+        foreach (var line in KnowledgeGapReport.Format(digest, summaryOnly))
         {
             Console.WriteLine(line);
         }
@@ -608,7 +615,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
         return 1;
 }
 

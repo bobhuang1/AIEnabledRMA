@@ -1,6 +1,9 @@
 @model PaymentForm
 @{
     ViewData["Title"] = "Payment";
+    var publishableKey = ViewData["StripePublishableKey"] as string;
+    var stripeSelected = ViewData["StripeSelected"] as bool? ?? false;
+    var elements = !string.IsNullOrWhiteSpace(publishableKey);
 }
 
 <ol class="steps">
@@ -21,20 +24,56 @@
     </p>
 </div>
 
-<form method="post" asp-controller="RmaWizard" asp-action="Payment">
+<form method="post" asp-controller="RmaWizard" asp-action="Payment" id="payment-form"
+      data-publishable-key="@publishableKey">
     <input asp-for="RmaId" type="hidden" />
 
-    <div class="field">
-        <label asp-for="PaymentMethodToken"></label>
-        <input asp-for="PaymentMethodToken" autocomplete="off" aria-describedby="token-hint" />
-        <p class="hint" id="token-hint">
-            A token from the payment provider, never a card number. No payment provider is
-            wired up in this build, so the sample gateway accepts any value and authorises
-            nothing.
-        </p>
-    </div>
+    @if (elements)
+    {
+        <input asp-for="PaymentMethodToken" type="hidden" />
+
+        <div class="field">
+            <label for="card-element">Card details</label>
+            <div id="card-element" aria-describedby="card-hint"></div>
+            <p class="hint" id="card-hint">
+                Card details go straight to the payment provider. This page never receives the
+                card number.
+            </p>
+            <p class="error" id="card-error" role="alert" hidden></p>
+        </div>
+    }
+    else
+    {
+        <div class="field">
+            <label asp-for="PaymentMethodToken"></label>
+            <input asp-for="PaymentMethodToken" autocomplete="off" aria-describedby="token-hint" />
+            @if (stripeSelected)
+            {
+                <p class="hint" id="token-hint">
+                    The card form is not configured on this deployment. Enter a payment method
+                    token from the payment provider.
+                </p>
+            }
+            else
+            {
+                <p class="hint" id="token-hint">
+                    A token from the payment provider, never a card number. No payment provider is
+                    wired up in this build, so the sample gateway accepts any value and authorises
+                    nothing.
+                </p>
+            }
+        </div>
+    }
 
     <div class="actions">
-        <button class="btn" type="submit">Authorise and continue</button>
+        <button class="btn" type="submit" id="payment-submit">Authorise and continue</button>
     </div>
 </form>
+
+@if (elements)
+{
+    @section Scripts {
+        <script src="https://js.stripe.com/v3/"></script>
+        <script src="~/js/payment-elements.js" asp-append-version="true"></script>
+    }
+}

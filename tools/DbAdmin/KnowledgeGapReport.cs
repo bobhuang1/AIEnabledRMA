@@ -159,7 +159,7 @@ public static class KnowledgeGapReport
         }
     }
 
-    public static IReadOnlyList<string> Format(KnowledgeGapDigest digest)
+    public static IReadOnlyList<string> Format(KnowledgeGapDigest digest, bool summaryOnly = false)
     {
         ArgumentNullException.ThrowIfNull(digest);
 
@@ -179,6 +179,11 @@ public static class KnowledgeGapReport
         {
             lines.Add(
                 $"  {topic.Statements,3} statement(s)  {topic.Refusals,3} refusal(s)  {Fit(topic.Word, WordWidth)}");
+
+            if (summaryOnly)
+            {
+                continue;
+            }
 
             foreach (var example in topic.Examples)
             {

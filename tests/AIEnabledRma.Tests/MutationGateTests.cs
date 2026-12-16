@@ -866,7 +866,7 @@ public sealed class MutationGateTests
     /// </summary>
     /// <remarks>
     /// The first shape of this test required the ten caps to add up to less than the job's timeout, and the
-    /// full pass of 2026-12-07 took that apart. The night cost 5,322 s - 89 minutes, a third of the job - but
+    /// full pass took that apart. The committed logs now total 6,111 s - 102 minutes, a third of the job - but
     /// it was spent unevenly: name-pass used 867 s of its 930 s cap because two of its rows are 220 s, while a
     /// per-row allowance small enough to keep the caps under 300 minutes stops it. A sum of worst cases was
     /// never the night's cost. Each committed log now carries its list's own total, so this reads the pass
@@ -2180,6 +2180,43 @@ public sealed class MutationGateTests
 
         return RepositoryFiles("src")
             .Where(path => path.EndsWith(Path.DirectorySeparatorChar + suffix, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A shard's own test filter has to pass on the unmutated tree before any mutant runs. On
+    /// 2026-12-13 a failing wall-clock test on a slow machine was counted as killing 149 mutants on
+    /// the rag-retrieval shard, while the faster runner found 42 survivors.
+    /// </summary>
+    [Fact]
+    public void Every_shard_runs_its_filter_on_unmutated_code_before_a_mutant()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        var baseline = script.IndexOf(
+            "dotnet test /src/tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --filter",
+            StringComparison.Ordinal);
+        var stryker = script.IndexOf("dotnet stryker -f /src/$config", StringComparison.Ordinal);
+
+        Assert.True(baseline > 0, "mutation.sh does not run the shard filter on unmutated code");
+        Assert.True(stryker > baseline, "the baseline run must come before Stryker applies the first mutant");
+        Assert.Contains(
+            "grep -Eq 'Skipped:[[:space:]]+[1-9]|No test matches|No test is available'",
+            script,
+            StringComparison.Ordinal);
+        Assert.Contains("test-case-filter", script, StringComparison.Ordinal);
+
+        // Every shard's config has a filter to run; a shard without one cannot be baselined.
+        foreach (var path in Directory.GetFiles(
+            Path.Combine(RepositoryRoot().FullName, "mutation"), "stryker-*.json"))
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var filter = document.RootElement
+                .GetProperty("stryker-config")
+                .GetProperty("test-case-filter")
+                .GetString();
+
+            Assert.False(string.IsNullOrWhiteSpace(filter), $"{Path.GetFileName(path)} has no test-case-filter");
+        }
     }
 
     private static string RepositoryText(params string[] parts) =>

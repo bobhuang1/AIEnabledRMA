@@ -106,6 +106,14 @@ public static class ProductionConfiguration
                     problems.Add(ProductionSecrets.Problem(key));
                 }
             }
+
+            // Optional: leaving it empty keeps the token field. Set to the example's placeholder it
+            // would load Stripe.js with a key that cannot tokenise a card, so refuse it by name.
+            var publishableKey = configuration["Payments:Stripe:PublishableKey"];
+            if (!string.IsNullOrWhiteSpace(publishableKey) && ProductionSecrets.IsPlaceholder(publishableKey))
+            {
+                problems.Add(ProductionSecrets.Problem("Payments:Stripe:PublishableKey"));
+            }
         }
 
         // An API key the provider rejects is the same fault as a placeholder payment key: present,
