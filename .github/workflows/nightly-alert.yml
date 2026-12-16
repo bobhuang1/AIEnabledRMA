@@ -1,8 +1,13 @@
 name: nightly-alert
 
-# A red scheduled run is silent until somebody opens the Actions tab. This workflow runs after a
-# scheduled workflow finishes red and opens one issue per workflow, or comments on the open one, so
-# the failure has a reader. It uses the repository's own token and needs no external service.
+# A red scheduled run is silent until somebody opens the Actions tab, and a scheduled workflow
+# that stops running at all is silent even then. This workflow does both jobs with the repository's
+# own token and needs no external service:
+#   - after a scheduled run, it opens or updates one issue per failed workflow, and closes that
+#     issue when the workflow succeeds again;
+#   - on its own daily schedule, it checks that every scheduled workflow has a recent successful
+#     scheduled run and opens an issue when one is missing or stale.
+# The logic lives in scripts/nightly-alert.sh so the tests can run it against a local GitHub stub.
 on:
   workflow_run:
     workflows:
@@ -13,56 +18,46 @@ on:
       - hybrid-scale-scheduled
       - restore-drill-scheduled
     types: [completed]
+  schedule:
+    # 07:17 UTC, after the nightly jobs and the Monday audit have had time to finish.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
   issues: write
 
 jobs:
   alert:
     # Only a scheduled run is the silent failure this workflow exists for. mutation also runs on
     # pull requests, where a red shard is already visible on the PR; that run must not open an issue.
-    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'schedule' }}
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Open or update the issue for this failed workflow
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Open, update or close the issue for this scheduled run
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          title="Scheduled run failed: ${WORKFLOW_NAME}"
-          body=$(printf '%s\n' \
-            "The scheduled workflow '${WORKFLOW_NAME}' failed." \
-            "" \
-            "- Run: ${RUN_URL}" \
-            "- Run id: ${RUN_ID}" \
-            "- Commit: ${RUN_HEAD}" \
-            "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")
+        run: bash ./scripts/nightly-alert.sh run "${{ github.event.workflow_run.conclusion }}"
 
-          existing=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "${api}/issues?state=open&per_page=100" \
-            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' \
-            | head -n 1)
+  watchdog:
+    # A schedule that stopped running produces no completed run, so workflow_run never sees it.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-          if [ -n "$existing" ]; then
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "${api}/issues/${existing}/comments" \
-              -d "$(jq -n --arg body "$body" '{body: $body}')" > /dev/null
-            echo "commented on issue #${existing}: ${title}"
-          else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "${api}/issues" \
-              -d "$(jq -n --arg title "$title" --arg body "$body" '{title: $title, body: $body}')" > /dev/null
-            echo "opened issue: ${title}"
-          fi
+      - name: Alert when a scheduled workflow has no recent successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash ./scripts/nightly-alert.sh watchdog

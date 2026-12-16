@@ -1,8 +1,14 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
 namespace AIEnabledRma.Tests;
 
 /// <summary>
-/// A scheduled job that fails with nobody watching is a silent failure. The alert workflow names
-/// every scheduled workflow, reports a failed run as an issue, and uses only the repository token.
+/// A scheduled job that fails with nobody watching is a silent failure, and a schedule that stops
+/// running is even quieter. The alert workflow names every scheduled workflow, reports a failed run
+/// as an issue, closes the issue on recovery, and checks for missing or stale runs on its own
+/// schedule. The shell logic is exercised against a local GitHub API stub.
 /// </summary>
 public sealed class NightlyAlertWorkflowTests
 {
@@ -24,6 +30,7 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("workflow_run:", alert, StringComparison.Ordinal);
         Assert.Contains("types: [completed]", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'failure'", alert, StringComparison.Ordinal);
+        Assert.Contains("github.event.workflow_run.conclusion == 'success'", alert, StringComparison.Ordinal);
 
         // A named workflow also runs on pull requests, where a red run is already visible on the PR.
         // The alert is for the scheduled run that nobody watched, so it must require that event.
@@ -35,7 +42,16 @@ public sealed class NightlyAlertWorkflowTests
         Assert.DoesNotContain("secrets.", alert, StringComparison.Ordinal);
 
         Assert.Contains("contents: read", alert, StringComparison.Ordinal);
+        Assert.Contains("actions: read", alert, StringComparison.Ordinal);
         Assert.Contains("issues: write", alert, StringComparison.Ordinal);
+
+        // The daily watchdog is the half that notices a schedule that stopped running: workflow_run
+        // never fires when no run starts at all.
+        Assert.Contains("schedule:", alert, StringComparison.Ordinal);
+        Assert.Contains("cron:", alert, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", alert, StringComparison.Ordinal);
+        Assert.Contains("bash ./scripts/nightly-alert.sh run", alert, StringComparison.Ordinal);
+        Assert.Contains("bash ./scripts/nightly-alert.sh watchdog", alert, StringComparison.Ordinal);
 
         foreach (var name in ScheduledWorkflows)
         {
@@ -52,7 +68,281 @@ public sealed class NightlyAlertWorkflowTests
     {
         var alert = RepositoryText(".github", "workflows", "nightly-alert.yml");
 
-        Assert.DoesNotContain("uses:", alert, StringComparison.Ordinal);
+        var uses = Regex.Matches(alert, @"uses:\s*(\S+)")
+            .Select(match => match.Groups[1].Value)
+            .ToArray();
+
+        Assert.NotEmpty(uses);
+
+        foreach (var action in uses)
+        {
+            Assert.Matches(@"@[0-9a-f]{40}$", action);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_run_opens_one_issue_and_a_success_closes_it()
+    {
+        await using var github = new FakeGitHub();
+
+        var failure = await RunScriptAsync(
+            github,
+            ["run", "failure"],
+            new Dictionary<string, string>
+            {
+                ["WORKFLOW_NAME"] = "mutation",
+                ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/1",
+                ["RUN_ID"] = "1",
+                ["RUN_HEAD"] = "abc123",
+            });
+
+        Assert.Equal(0, failure.ExitCode);
+        Assert.Contains("opened issue", failure.Output, StringComparison.Ordinal);
+
+        var issue = Assert.Single(github.Issues);
+        Assert.Equal("Scheduled run failed: mutation", issue.Title);
+        Assert.Contains("https://github.com/owner/repo/actions/runs/1", issue.Body, StringComparison.Ordinal);
+        Assert.Equal("open", issue.State);
+
+        var second = await RunScriptAsync(
+            github,
+            ["run", "failure"],
+            new Dictionary<string, string>
+            {
+                ["WORKFLOW_NAME"] = "mutation",
+                ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/2",
+                ["RUN_ID"] = "2",
+                ["RUN_HEAD"] = "def456",
+            });
+
+        Assert.Equal(0, second.ExitCode);
+        Assert.Contains("commented on issue #1", second.Output, StringComparison.Ordinal);
+        Assert.Single(github.Issues);
+        Assert.Single(issue.Comments);
+
+        var success = await RunScriptAsync(
+            github,
+            ["run", "success"],
+            new Dictionary<string, string>
+            {
+                ["WORKFLOW_NAME"] = "mutation",
+                ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/3",
+                ["RUN_ID"] = "3",
+                ["RUN_HEAD"] = "ghi789",
+            });
+
+        Assert.Equal(0, success.ExitCode);
+        Assert.Contains("closed issue #1", success.Output, StringComparison.Ordinal);
+        Assert.Equal("closed", issue.State);
+        Assert.Equal(2, issue.Comments.Count);
+    }
+
+    [Fact]
+    public async Task The_watchdog_alerts_on_a_stale_success_and_clears_it_when_fresh()
+    {
+        await using var github = new FakeGitHub();
+
+        // 2026-12-16T07:17:00Z.
+        const long now = 1797405420;
+        const string fresh = "2026-12-16T03:30:00Z";
+        const string stale = "2026-12-14T03:30:00Z";
+
+        foreach (var name in ScheduledWorkflows)
+        {
+            github.Runs[name] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+        }
+
+        github.Runs["mutation"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
+
+        var first = await RunScriptAsync(
+            github,
+            ["watchdog"],
+            new Dictionary<string, string> { ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+
+        Assert.Equal(0, first.ExitCode);
+        var issue = Assert.Single(github.Issues);
+        Assert.Equal("Scheduled run missing: mutation", issue.Title);
+        Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
+        Assert.Contains("Limit: every 26 hour(s)", issue.Body, StringComparison.Ordinal);
+        Assert.Contains("https://github.com/owner/repo/actions/runs/old", issue.Body, StringComparison.Ordinal);
+
+        github.Runs["mutation"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
+
+        var second = await RunScriptAsync(
+            github,
+            ["watchdog"],
+            new Dictionary<string, string> { ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+
+        Assert.Equal(0, second.ExitCode);
+        Assert.Equal("closed", issue.State);
+        Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunScriptAsync(
+        FakeGitHub github,
+        string[] arguments,
+        Dictionary<string, string> environment)
+    {
+        var start = new ProcessStartInfo("bash")
+        {
+            WorkingDirectory = RepositoryRoot(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        start.ArgumentList.Add("scripts/nightly-alert.sh");
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment["GITHUB_REPOSITORY"] = "owner/repo";
+        start.Environment["GH_TOKEN"] = "test-token";
+        start.Environment["GITHUB_API_URL"] = github.Url;
+
+        foreach (var (key, value) in environment)
+        {
+            start.Environment[key] = value;
+        }
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("bash could not be started.");
+
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        return (process.ExitCode, await output, await error);
+    }
+
+    private sealed record FakeRun(string CreatedAt, string HtmlUrl);
+
+    private sealed class FakeIssue
+    {
+        public int Number { get; init; }
+
+        public string Title { get; init; } = string.Empty;
+
+        public string Body { get; set; } = string.Empty;
+
+        public string State { get; set; } = "open";
+
+        public List<string> Comments { get; } = [];
+    }
+
+    private sealed class FakeGitHub : IAsyncDisposable
+    {
+        private readonly object _lock = new();
+        private readonly List<FakeIssue> _issues = [];
+        private readonly TestHttpServer _server;
+        private int _next = 1;
+
+        public FakeGitHub()
+        {
+            _server = new TestHttpServer(Handle);
+        }
+
+        public string Url => _server.Url;
+
+        public Dictionary<string, List<FakeRun>> Runs { get; } = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<FakeIssue> Issues
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _issues.ToArray();
+                }
+            }
+        }
+
+        private TestHttpResponse Handle(TestHttpRequest request)
+        {
+            var path = request.Path;
+
+            if (request.Method == "GET" && path == "/repos/owner/repo/issues")
+            {
+                lock (_lock)
+                {
+                    var open = _issues
+                        .Where(issue => issue.State == "open")
+                        .Select(issue => new { number = issue.Number, title = issue.Title })
+                        .ToArray();
+
+                    return TestHttpResponse.Json(JsonSerializer.Serialize(open));
+                }
+            }
+
+            if (request.Method == "POST" && path == "/repos/owner/repo/issues")
+            {
+                using var json = JsonDocument.Parse(request.Body);
+                var title = json.RootElement.GetProperty("title").GetString() ?? string.Empty;
+                var body = json.RootElement.GetProperty("body").GetString() ?? string.Empty;
+
+                lock (_lock)
+                {
+                    var issue = new FakeIssue { Number = _next++, Title = title, Body = body };
+                    _issues.Add(issue);
+                    return TestHttpResponse.Json(JsonSerializer.Serialize(new { number = issue.Number }), 201);
+                }
+            }
+
+            var comment = Regex.Match(path, @"^/repos/owner/repo/issues/(\d+)/comments$");
+            if (request.Method == "POST" && comment.Success)
+            {
+                var number = int.Parse(comment.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                using var json = JsonDocument.Parse(request.Body);
+                var body = json.RootElement.GetProperty("body").GetString() ?? string.Empty;
+
+                lock (_lock)
+                {
+                    var issue = _issues.Single(i => i.Number == number);
+                    issue.Comments.Add(body);
+                    return TestHttpResponse.Json("""{"id":1}""", 201);
+                }
+            }
+
+            var single = Regex.Match(path, @"^/repos/owner/repo/issues/(\d+)$");
+            if (request.Method == "PATCH" && single.Success)
+            {
+                var number = int.Parse(single.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                using var json = JsonDocument.Parse(request.Body);
+
+                lock (_lock)
+                {
+                    var issue = _issues.Single(i => i.Number == number);
+                    issue.State = json.RootElement.GetProperty("state").GetString() ?? issue.State;
+                    return TestHttpResponse.Json(JsonSerializer.Serialize(new { number = issue.Number, state = issue.State }));
+                }
+            }
+
+            var runs = Regex.Match(path, @"^/repos/owner/repo/actions/workflows/([^/]+)/runs$");
+            if (request.Method == "GET" && runs.Success)
+            {
+                var name = runs.Groups[1].Value;
+
+                lock (_lock)
+                {
+                    var list = Runs.TryGetValue(name, out var configured) ? configured : [];
+                    var payload = new
+                    {
+                        workflow_runs = list.Select(run => new
+                        {
+                            conclusion = "success",
+                            created_at = run.CreatedAt,
+                            html_url = run.HtmlUrl,
+                        }).ToArray(),
+                    };
+
+                    return TestHttpResponse.Json(JsonSerializer.Serialize(payload));
+                }
+            }
+
+            return TestHttpResponse.Json("""{"message":"not found"}""", 404);
+        }
+
+        public ValueTask DisposeAsync() => _server.DisposeAsync();
     }
 
     private static string RepositoryText(params string[] parts)
@@ -68,5 +358,18 @@ public sealed class NightlyAlertWorkflowTests
             ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
 
         return File.ReadAllText(Path.Combine([root, .. parts]));
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName
+            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
     }
 }

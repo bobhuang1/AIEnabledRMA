@@ -89,9 +89,11 @@ not only the problem step, is proved in a browser.
 It skips instead of failing when PostgreSQL is not reachable, when the Web host is not built, or when
 no Chromium-based browser answers `--version` (Edge, Chrome or Chromium on the usual paths, or
 `RMA_BROWSER_PATH`). That is why it is green in the SDK container, which has no browser, and why a
-workstation with Edge runs it. The card form is not in the tree yet (decision D5: the Stripe account and
-a CSP change for `js.stripe.com`), so there is no Elements form to drive; when there is one, it is one
-more step in the same test.
+workstation with Edge runs it. A third browser test proves the Stripe Elements card form without a
+Stripe account: the page loads the real `payment-elements.js`, a route serves a local `js.stripe.com`
+stub, and `Payments:Stripe:BaseUrl` points at a local PaymentIntents stub. It asserts the card field
+mounts, the PaymentMethod id fills the hidden field, the gateway receives the deposit request and the
+review page prints `69.00 USD`. The live Stripe test-mode run still needs the account and keys (D5).
 
 A skip is useful to a workstation and useless to a gate, so a scheduled job gives the test what it
 skips without. `.github/workflows/browser-test-scheduled.yml` runs it every Monday at 06:17 UTC: it
@@ -133,6 +135,17 @@ The receiver is a webhook, which is what a chat service, a ticket system or a sm
 own all accept. Change `webhook_configs` to `slack_configs` or `email_configs` in the rendered file if
 you have one of those; what must stay is that every alert reaches a person.
 
+Scheduled GitHub workflows use the same goal without an Alertmanager:
+`.github/workflows/nightly-alert.yml` opens or comments on one issue per failed scheduled workflow,
+closes it when the workflow succeeds again, and runs a daily watchdog at 07:17 UTC that reports a
+missing or stale successful run. The logic is `scripts/nightly-alert.sh`; it uses the repository token
+only. Host-side backup alerts do not go through Alertmanager either: `deploy/rma-backup.service` and
+`deploy/rma-backup-freshness.service` carry `OnFailure=rma-alert@%n.service`, which runs
+`scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https URL named by
+`RMA_ALERT_WEBHOOK_URL` in `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, mode 600).
+The freshness timer (`deploy/rma-backup-freshness.timer`, daily at 05:20) fails when the newest
+encrypted object at the destination is older than `BACKUP_MAX_AGE_HOURS`, default 26.
+
 Prove the path once, with a test alert rather than a real incident:
 
 ```bash
@@ -149,8 +162,16 @@ Alertmanager log if nothing arrives: its configuration is the file above.
 ```bash
 git fetch && git status --short        # the tree must be clean for a reproducible build
 git log -1 --format='%H %s'
+scripts/trial-preflight.sh prod.env    # env values, hostnames, mailbox, alert receiver, DNS, pack
 scripts/verify-compose.sh              # resolves the pack without starting it
 ```
+
+`scripts/trial-preflight.sh` reports every missing value, placeholder, bad hostname or mailbox,
+non-https identity or model endpoint, placeholder Stripe key and missing or example alert receiver,
+then checks DNS for both hostnames and runs `verify-compose.sh`. Use `--skip-dns --skip-compose`
+for an offline check. `scripts/verify-proxy.sh` proves the committed `deploy/Caddyfile` serves the
+Web and MCP hosts over HTTPS with a trusted certificate: it runs the pinned Caddy image with its
+internal CA against two local upstream stubs. CI runs it after `verify-alerts.sh`.
 
 `scripts/verify-compose.sh` catches a renamed variable, a broken anchor, and a
 `condition: service_healthy` that waits for a service with no health probe. It starts nothing.
