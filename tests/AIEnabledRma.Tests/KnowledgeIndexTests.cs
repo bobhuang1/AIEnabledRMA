@@ -363,6 +363,7 @@ public sealed class KnowledgeIndexTests
         var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
 
         var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+        Assert.NotNull(snippet);
 
         Assert.DoesNotContain("unrelated", snippet);
         Assert.True(
@@ -389,6 +390,7 @@ public sealed class KnowledgeIndexTests
         var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
 
         var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+        Assert.NotNull(snippet);
 
         Assert.False(
             snippet.EndsWith("…", StringComparison.Ordinal),
@@ -403,6 +405,7 @@ public sealed class KnowledgeIndexTests
         var index = Build([TestData.Article("kb-0001", title: "power fault", body: body)]);
 
         var snippet = Assert.Single(index.Search(Query("power fault")).Articles).Snippet;
+        Assert.NotNull(snippet);
 
         Assert.Equal(maximum, snippet.Length);
         Assert.EndsWith("…", snippet, StringComparison.Ordinal);
