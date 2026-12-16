@@ -144,8 +144,10 @@ if [ "${eval_args[*]:-}" != "" ]; then
     esac
     env_args+=("${eval_args[@]}")
 
+    # Pass the variable by name only: docker reads its value from this process's inherited
+    # environment, so the key never appears in argv or in the shell history.
     if [ -n "${RMA_EVAL_AI_API_KEY:-}" ]; then
-        env_args+=(-e "RMA_EVAL_AI_API_KEY=$RMA_EVAL_AI_API_KEY")
+        env_args+=(-e RMA_EVAL_AI_API_KEY)
     fi
 fi
 
