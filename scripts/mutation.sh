@@ -265,7 +265,7 @@ for project in $GATED; do
             dotnet tool restore >/dev/null
             echo 'baseline: running the shard filter on unmutated code before any mutant'
             dotnet test /src/tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --filter \"$filter\" --nologo --verbosity quiet 2>&1 | tee /tmp/baseline-$project.log
-            if grep -Eq 'Skipped: [1-9]|No test matches' /tmp/baseline-$project.log; then
+            if grep -Eq 'Skipped:[[:space:]]+[1-9]|No test matches|No test is available' /tmp/baseline-$project.log; then
                 echo 'baseline failed: the shard filter skipped tests or matched none' >&2
                 exit 1
             fi
