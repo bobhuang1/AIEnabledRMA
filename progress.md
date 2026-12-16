@@ -5899,3 +5899,46 @@ work is committed on the local branch and not pushed.
   (hostname, mailbox, TLS), the registry and key-rotation prerequisites, and the corpus re-review
   sign-off. These wait on a real hostname/mailbox, a registry and second host, and a named
   reviewer, which only the owner can supply.
+
+### 2026-12-16 (follow-ups)
+
+- **Mutation trials run as the checkout user on Linux.** `scripts/mutation-trial.sh` now passes the
+  host UID/GID to its containers and mounts the NuGet cache at `/nuget` (with `HOME=/tmp`), so a
+  mutant build no longer leaves root-owned files that the host-side restore cannot overwrite. Pinned
+  by `MutationTrialTests.The_containers_write_build_output_as_the_checkout_user_on_linux`.
+- **Nightly alerts and the schedule watchdog.** `.github/workflows/nightly-alert.yml` now calls
+  `scripts/nightly-alert.sh`: a failed scheduled run opens or comments on one issue, a success closes
+  it, and the daily 07:17 UTC watchdog opens an issue when a scheduled workflow has no recent
+  successful run. It uses only `github.token`, `contents: read`, `actions: read` and `issues: write`.
+  `NightlyAlertWorkflowTests` runs the failure, recovery and watchdog paths against a local GitHub
+  API stub.
+- **Host-side backup alerts.** `deploy/rma-backup.service` and the new
+  `deploy/rma-backup-freshness.service` carry `OnFailure=rma-alert@%n.service`;
+  `deploy/rma-alert@.service` runs `scripts/alert-webhook.sh`, which sends an Alertmanager-shaped
+  alert to the https receiver in `/etc/aienabledrma/alert.env`. The freshness timer checks the newest
+  encrypted object at the destination against `BACKUP_MAX_AGE_HOURS` (default 26). Pinned by
+  `BackupAlertTests`.
+- **Stripe Elements browser test.** `BrowserChatTests` now drives the card form with a local
+  `js.stripe.com` stub and a local PaymentIntents stub: the real `payment-elements.js` mounts the card
+  element, fills the hidden `PaymentMethodToken`, the server sends the deposit to the stub, and the
+  review page shows `69.00 USD`. No Stripe account is needed for the test; the live test-mode run
+  still waits on the owner's keys and webhook registration.
+- **Hosted-provider eval stub test.** `HostedProviderEvalTests` builds the same `EvalPipeline` with
+  `RMA_EVAL_AI_PROVIDER=openai-compatible` and a local `/v1/chat/completions` stub, and asserts the
+  bearer key, model name and a non-fallback verdict. The real-provider measurement still waits on the
+  owner's key.
+- **Trial preflight and local HTTPS proxy test.** `scripts/trial-preflight.sh` checks required values,
+  placeholders, hostnames, mailbox, https endpoints, Stripe publishable-key prefix, alert receiver,
+  DNS and `verify-compose.sh`. `scripts/verify-proxy.sh` runs the committed `deploy/Caddyfile` with
+  Caddy's internal CA and two local upstream stubs, then verifies HTTPS requests for `localhost` and
+  `mcp.localhost` through Caddy's root certificate. CI runs it after `verify-alerts.sh`. Pinned by
+  `TrialPreflightTests`.
+- **Documentation corrected.** README, `docs/operations.md`, `plan.md` and the Stripe test comments no
+  longer say the Elements card form is missing or needs a CSP change. The backup install commands now
+  include the freshness timer and the alert template/env.
+- **Mutation gate dispatches.** `mutation` workflow run `49850484711` ran on `main` at
+  `b7ab18c` for `domain-scope` and `rag-retrieval` after the failed runs on `f64b1f5`; both named
+  shard jobs completed successfully and the other shard jobs were marked not named by the dispatch.
+- **Still owner-blocked:** Stripe test-mode run/keys/webhook (item 9), real hosted-provider eval run
+  (item 10), real trial hostname/mailbox/DNS/TLS (item 11), signed corpus review (item 12), real
+  Dataverse CRM import (item 13), and registry push/second-host key rotation (item 14).

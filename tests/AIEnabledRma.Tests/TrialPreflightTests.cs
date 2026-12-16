@@ -1,0 +1,172 @@
+using System.Diagnostics;
+
+namespace AIEnabledRma.Tests;
+
+/// <summary>
+/// Trial launch preflight: the owner-dependent values are checked before a slow image build, and a
+/// local HTTPS proxy test runs the committed Caddyfile with an internal certificate so the front
+/// door path is proven without a public hostname or ACME account.
+/// </summary>
+public sealed class TrialPreflightTests
+{
+    [Fact]
+    public void The_preflight_accepts_a_complete_real_trial_env()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-preflight-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            var alert = Path.Combine(directory.FullName, "alert.env");
+            WriteRealEnv(env);
+            File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+
+            var (exit, output, error) = RunPreflight("--env-file", env, "--alert-env", alert, "--skip-dns", "--skip-compose");
+
+            Assert.Equal(0, exit);
+            Assert.Contains("The trial env is ready", output, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, error);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_preflight_rejects_the_example_hosts_placeholders_and_missing_alert_receiver()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-preflight-");
+
+        try
+        {
+            var alert = Path.Combine(directory.FullName, "alert.env");
+            var (exampleExit, exampleOutput, exampleError) = RunPreflight(
+                "--env-file",
+                Path.Combine(RepositoryRoot(), "deploy", "prod.env.example"),
+                "--alert-env",
+                alert,
+                "--skip-dns",
+                "--skip-compose");
+
+            var exampleText = exampleOutput + exampleError;
+            Assert.NotEqual(0, exampleExit);
+            Assert.Contains("RMA_WEB_HOST and RMA_MCP_HOST are real, distinct hostnames", exampleText, StringComparison.Ordinal);
+            Assert.Contains("ACME_EMAIL is a real mailbox", exampleText, StringComparison.Ordinal);
+            Assert.Contains("POSTGRES_PASSWORD is not a placeholder", exampleText, StringComparison.Ordinal);
+            Assert.Contains("RMA_ALERT_WEBHOOK_URL is a real https receiver", exampleText, StringComparison.Ordinal);
+
+            var env = Path.Combine(directory.FullName, "prod.env");
+            WriteRealEnv(env);
+            File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.example.com/rma\n");
+
+            var (alertExit, alertOutput, alertError) = RunPreflight(
+                "--env-file", env, "--alert-env", alert, "--skip-dns", "--skip-compose");
+
+            Assert.NotEqual(0, alertExit);
+            Assert.Contains("published example host", alertOutput + alertError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_local_https_proxy_test_runs_the_committed_caddyfile_and_ci_runs_it()
+    {
+        var script = RepositoryText("scripts", "verify-proxy.sh");
+        var workflow = RepositoryText(".github", "workflows", "ci.yml");
+
+        Assert.Contains("RMA_WEB_HOST=localhost", script, StringComparison.Ordinal);
+        Assert.Contains("RMA_MCP_HOST=mcp.localhost", script, StringComparison.Ordinal);
+        Assert.Contains("deploy/Caddyfile", script, StringComparison.Ordinal);
+        Assert.Contains("--cacert", script, StringComparison.Ordinal);
+        Assert.Contains("--resolve", script, StringComparison.Ordinal);
+        Assert.Contains("https://localhost:${port}/health/ready", script, StringComparison.Ordinal);
+        Assert.Contains("https://mcp.localhost:${port}/health", script, StringComparison.Ordinal);
+        Assert.Contains("caddy:2.10-alpine@sha256:", script, StringComparison.Ordinal);
+
+        Assert.Contains("run: ./scripts/verify-proxy.sh", workflow, StringComparison.Ordinal);
+    }
+
+    private static void WriteRealEnv(string path)
+    {
+        File.WriteAllText(path, """
+            POSTGRES_USER=rma_app
+            POSTGRES_PASSWORD=long-random-password-for-trial
+            POSTGRES_DB=rmaprod
+            RMA_WEB_HOST=returns.rma-trial.net
+            RMA_MCP_HOST=mcp.rma-trial.net
+            ACME_EMAIL=ops@rma-trial.net
+            RMA_OPERATIONS_KEY=long-random-operations-key
+            OIDC_AUTHORITY=https://idp.rma-trial.net/realms/rma
+            OIDC_OPERATOR_CLIENT_ID=rma-operator
+            OIDC_OPERATOR_CLIENT_SECRET=long-random-oidc-secret
+            MCP_CLIENT_ID=support-agent
+            MCP_AUDIT_HASH_KEY=bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw
+            STRIPE_SECRET_KEY=sk_test_trial_key_123
+            STRIPE_WEBHOOK_SECRET=whsec_trial_key_123
+            STRIPE_PUBLISHABLE_KEY=pk_test_trial_key_123
+            RAG_ADMIN_KEY=long-random-rag-key
+            AI_PROVIDER=openai-compatible
+            AI_BASE_URL=https://llm.rma-trial.net/v1
+            AI_API_KEY=long-random-ai-key
+            """);
+    }
+
+    private static (int ExitCode, string Output, string Error) RunPreflight(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("bash")
+        {
+            WorkingDirectory = RepositoryRoot(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        start.ArgumentList.Add("scripts/trial-preflight.sh");
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment.Remove("RMA_ALERT_WEBHOOK_URL");
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("bash could not be started.");
+
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, error);
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName
+            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
+    }
+
+    private static string RepositoryText(params string[] parts)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var root = directory?.FullName
+            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
+
+        return File.ReadAllText(Path.Combine([root, .. parts]));
+    }
+}

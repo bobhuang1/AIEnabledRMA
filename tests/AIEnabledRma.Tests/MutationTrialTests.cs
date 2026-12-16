@@ -463,6 +463,28 @@ public sealed class MutationTrialTests
         Assert.Contains("\"$unchanged\" -ne 0", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The trials failed on 2026-12-13, 2026-12-14 and 2026-12-15 before a mutant ran: the containers
+    /// ran as root, so the host-side restore could not overwrite the root-owned build output. On Linux
+    /// the containers now run as the checkout's user and the NuGet cache is mounted where that user
+    /// can write it.
+    /// </summary>
+    [Fact]
+    public void The_containers_write_build_output_as_the_checkout_user_on_linux()
+    {
+        var script = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "scripts", "mutation-trial.sh"));
+
+        Assert.Contains("HOST_UID=$(id -u)", script, StringComparison.Ordinal);
+        Assert.Contains("RUN_AS=(--user \"$HOST_UID:$HOST_GID\")", script, StringComparison.Ordinal);
+        Assert.Contains("NUGET_MOUNT=(-v \"$NUGET_VOLUME:/nuget\" -e NUGET_PACKAGES=/nuget -e HOME=/tmp)", script, StringComparison.Ordinal);
+        Assert.Contains("chown -R $HOST_UID:$HOST_GID /nuget", script, StringComparison.Ordinal);
+        Assert.Contains("${RUN_AS[@]+\"${RUN_AS[@]}\"}", script, StringComparison.Ordinal);
+
+        // All three container starts (the one-time build, a mutant, the control) carry the user.
+        Assert.Equal(3, Regex.Matches(script, "\\$\\{RUN_AS\\[@\\]\\+\"\\$\\{RUN_AS\\[@\\]\\}\"\\}").Count);
+    }
+
     [Fact]
     public void A_partial_run_is_a_failure_and_the_file_is_always_restored()
     {

@@ -397,18 +397,26 @@ rehearsal and behave like every other night.
 
 `deploy/rma-backup.service` runs one backup and `deploy/rma-backup.timer` fires it nightly at 01:20,
 before the reconciliation sweep, with `Persistent=true` so a night the host was down is not skipped.
-Install on the host that holds `prod.env` and `rclone.conf`:
+`deploy/rma-backup-freshness.service` and its daily timer at 05:20 check that the newest encrypted
+object at the destination is no older than `BACKUP_MAX_AGE_HOURS` (default 26).
+Both units carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
+Alertmanager-shaped alert to the receiver named by `RMA_ALERT_WEBHOOK_URL` in
+`/etc/aienabledrma/alert.env`. Install on the host that holds `prod.env` and `rclone.conf`:
 
 ```bash
+sudo install -d -m 700 /etc/aienabledrma
+sudo install -m 600 deploy/alert.env.example /etc/aienabledrma/alert.env   # then edit the URL
 sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/
+sudo cp deploy/rma-backup-freshness.service deploy/rma-backup-freshness.timer deploy/rma-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now rma-backup.timer
-systemctl list-timers rma-backup.timer      # when it next fires
+sudo systemctl enable --now rma-backup.timer rma-backup-freshness.timer
+systemctl list-timers rma-backup.timer rma-backup-freshness.timer
 journalctl -u rma-backup.service -n 50      # what the last run said
+journalctl -u rma-backup-freshness.service -n 50
 ```
 
 A nightly run that cannot reach its destination exits non-zero, so systemd reports the unit failed
-the morning it happens. That is deliberate: a schedule that answers 0 while uploading nothing is the
+and starts the alert unit. That is deliberate: a schedule that answers 0 while uploading nothing is the
 failure this job exists to make impossible.
 
 ### Restore drill
@@ -746,7 +754,8 @@ rebuilds the file, so on that shard they were never activated; the other 57 are 
 before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —
 `scripts/mutation-trials.sh --check` resolves every row against the file it names in about a second, without
 docker. `scripts/mutation-totals.sh` sums the totals in those logs and names any of the three files that
-no longer states the pass.
+no longer states the pass. On Linux the trial containers run as the checkout's own user and mount the
+NuGet cache at `/nuget`, so the host-side restore can overwrite the build output a mutant's build wrote.
 
 ```bash
 scripts/mutation-trials.sh            # every list, one mutant at a time
@@ -1296,15 +1305,19 @@ and the sequence can never disagree.
 - repair fees are authorised with `capture_method=manual` and captured by an operator after inspection
   (`/Operator`), or voided; immediate charges use automatic capture;
 - every call carries an idempotency key derived from the RMA and the operation, so a retry never charges twice;
-- a payment that needs 3-D Secure is cancelled and sent to human review (the wizard has no Stripe.js step yet);
+- a payment that needs 3-D Secure is cancelled and sent to human review (the card form collects a PaymentMethod; it does not run 3-D Secure confirmation);
 - `/payments/stripe/webhook` verifies the `Stripe-Signature` HMAC with a five-minute replay window and files
   failed or cancelled intents as review items;
 - `Payments:Stripe:SecretKey` and `WebhookSecret` come from the environment. Outside Production only test-mode
   keys (`sk_test_...`) are accepted.
 
-The payment page still takes a PaymentMethod id in a text field (for Stripe test mode, `pm_card_visa`).
-Collecting card details with Stripe Elements needs the owner's Stripe account (decision D5) and a CSP change
-for `js.stripe.com`.
+When `Payments:Provider=stripe` and `Payments:Stripe:PublishableKey` is set, the payment page renders the Stripe
+Elements card form (`wwwroot/js/payment-elements.js`). The Content-Security-Policy allows `js.stripe.com`,
+`hooks.stripe.com` and `api.stripe.com`, and the form posts the resulting PaymentMethod id in the existing
+hidden `PaymentMethodToken` field. Without a publishable key the page keeps the PaymentMethod id text field
+(for Stripe test mode, `pm_card_visa`). `BrowserChatTests` proves the form without a Stripe account: it serves
+a local `js.stripe.com` stub and points `Payments:Stripe:BaseUrl` at a local PaymentIntents stub. The live
+Stripe test-mode run still needs the owner's account, keys and webhook registration (decision D5).
 
 ## Payments (development)
 
@@ -1387,6 +1400,10 @@ certificate renewal and key rotation, with the command and the check for each.
 - `scripts/verify-images.sh` starts this file's web service from `deploy/prod.env.example` (under its own
   project name, then removes it), so a value the example forgot, or a service the current host refuses, fails
   the gate instead of a deployment.
+- `scripts/trial-preflight.sh prod.env` checks a trial env before a slow build: required values, placeholders,
+  real distinct hostnames, a real mailbox, the alert receiver, DNS and the compose resolve.
+  `scripts/verify-proxy.sh` runs the committed `deploy/Caddyfile` with Caddy's internal CA and two local
+  upstreams to prove both HTTPS front doors without public DNS or ACME.
 - In Production every host refuses a development database password, an empty password, or a placeholder
   from `deploy/prod.env.example` (`ProductionConfiguration`, `ProductionSecrets`). The tool server applies that
   rule from the services its stdio and HTTP transports share, and the RAG host applies the database half

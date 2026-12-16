@@ -305,6 +305,12 @@ jobs:
         if: steps.scope.outputs.documentation != 'true'
         run: ./scripts/verify-alerts.sh
 
+      # The same Caddyfile the pack mounts, driven with Caddy's internal CA and two stub upstreams,
+      # proves both HTTPS routes and the certificate path without a public hostname or ACME account.
+      - name: The committed Caddyfile serves both front doors over HTTPS
+        if: steps.scope.outputs.documentation != 'true'
+        run: ./scripts/verify-proxy.sh
+
   image-scan:
     # The audit in build-and-test reads the package graph the lock files describe. It cannot see a
     # base image's operating-system packages, the runtime the framework sits on, or anything a
