@@ -1875,3 +1875,20 @@ matched exactly and short-circuited the fuzzy arm. After that test was fixed, tw
 **153 mutants, 149 detected, 4 surviving, 0 never executed** with `compare` agreeing on all 153; the four
 survivors (`122:28`, `155:81`, `278:9`, `323:29`) are equivalent and carry reasons in
 `mutation/baseline.json`.
+
+## 17. Follow-ups done on 2026-12-15
+
+The 2026-12-15 follow-up list, with what each one now has and what still depends on an owner input.
+
+| Item | State |
+|---|---|
+| Push the branch and open the pull request | The red-shard fix, the follow-ups below and the docs are one branch and one pull request; the required checks run on it. |
+| Mutation baseline-test pre-check | `scripts/mutation.sh` runs the shard's filter on unmutated code before a mutant exists and refuses a red, skipping or empty baseline; pinned by `MutationGateTests`. |
+| Fix the `RetrievalCostTests` wall-clock limit | The test counts token lookups and asserts linear scaling from 200 to 2000 articles; no clock in the assertion. |
+| Nightly failure alert | `nightly-alert.yml` opens or updates one issue per scheduled workflow that finishes red; pinned by `NightlyAlertWorkflowTests`. |
+| Real-provider eval | The eval and `scripts/record-measurement.sh` accept a hosted provider, endpoint and model, with the key passed by environment only. **Run waits on the owner's provider key.** |
+| Stripe Elements card form | Payment page renders Elements when `Payments:Stripe:PublishableKey` is set, CSP limited to Stripe's script, frame and API origins, and Production refuses the example placeholder. **Browser run waits on Stripe test keys.** |
+| Trial hostname, mailbox and TLS | Runbook checklist added to `docs/operations.md`. **Waits on the owner's hostname and mailbox.** |
+| Release registry and key rotation | Prerequisites recorded in `docs/operations.md`. **Waits on a registry and a second host.** |
+| Signed corpus re-review | Sign-off procedure added to `docs/operations.md`. **Waits on a named reviewer.** |
+| `DbAdmin gaps` summary report | `DbAdmin gaps --summary` prints one line per topic without the example statements plus the summary sentence; pinned by `KnowledgeGapReportTests`. |

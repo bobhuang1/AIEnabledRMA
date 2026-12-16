@@ -24,6 +24,12 @@ public sealed class StripeOptions
     /// <summary>Signing secret of the webhook endpoint (<c>whsec_...</c>).</summary>
     public string? WebhookSecret { get; set; }
 
+    /// <summary>
+    /// Public key for the Stripe Elements card form (<c>pk_test_...</c> or <c>pk_live_...</c>). The
+    /// payment page shows the card form only when the gateway is Stripe and this key is configured.
+    /// </summary>
+    public string? PublishableKey { get; set; }
+
     public string BaseUrl { get; set; } = "https://api.stripe.com/";
 
     /// <summary>Oldest webhook timestamp accepted, against replay.</summary>

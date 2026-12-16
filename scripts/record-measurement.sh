@@ -17,11 +17,21 @@
 #   scripts/record-measurement.sh triage --notes "why the number moved"
 #   scripts/record-measurement.sh retrieval --dry-run
 #
+# A triage run against a hosted model is opt-in:
+#   RMA_EVAL_AI_API_KEY=... scripts/record-measurement.sh triage \
+#     --provider openai-compatible --base-url https://api.example.com/v1 --model gpt-4o-mini \
+#     --index "openai-compatible:gpt-4o-mini" --notes "first hosted-provider run"
+#
 # Options:
 #   --notes TEXT       the entry's notes: what moved, and why
 #   --index TEXT       what did the retrieving, when it is not what the latest entry names
 #   --date YYYY-MM-DD  the day to record; default today in UTC
+#   --provider NAME    Ai:Provider for the run (example-local or openai-compatible)
+#   --base-url URL     endpoint for a hosted provider (required with openai-compatible)
+#   --model NAME       model name for a hosted provider
 #   --dry-run          print the entry and do not append it
+#
+# The API key is read from RMA_EVAL_AI_API_KEY and passed into the container by name, never printed.
 #
 # Environment:
 #   SDK_IMAGE  the container the suite runs in (default mcr.microsoft.com/dotnet/sdk:10.0), so a
@@ -65,6 +75,7 @@ esac
 
 append=1
 env_args=()
+eval_args=()
 
 while [ "$#" -gt 0 ]; do
     case $1 in
@@ -83,6 +94,21 @@ while [ "$#" -gt 0 ]; do
             env_args+=(-e "GOLDEN_MEASUREMENT_DATE=$2")
             shift 2
             ;;
+        --provider)
+            [ "$#" -ge 2 ] || usage
+            eval_args+=(-e "RMA_EVAL_AI_PROVIDER=$2")
+            shift 2
+            ;;
+        --base-url)
+            [ "$#" -ge 2 ] || usage
+            eval_args+=(-e "RMA_EVAL_AI_BASE_URL=$2")
+            shift 2
+            ;;
+        --model)
+            [ "$#" -ge 2 ] || usage
+            eval_args+=(-e "RMA_EVAL_AI_MODEL=$2")
+            shift 2
+            ;;
         --dry-run)
             append=0
             shift
@@ -95,6 +121,32 @@ done
 
 if [ "$append" = 1 ]; then
     env_args+=(-e GOLDEN_MEASUREMENT_APPEND=1)
+fi
+
+# A hosted-provider run is opt-in and needs its endpoint. The key is forwarded by name only.
+if [ "${eval_args[*]:-}" != "" ]; then
+    provider_value=""
+    for ((i = 0; i < ${#eval_args[@]}; i += 2)); do
+        if [ "${eval_args[$i]}" = "-e" ] && [[ "${eval_args[$((i + 1))]}" == RMA_EVAL_AI_PROVIDER=* ]]; then
+            provider_value="${eval_args[$((i + 1))]#RMA_EVAL_AI_PROVIDER=}"
+        fi
+    done
+    [ -n "$provider_value" ] || { echo 'a provider flag was given without --provider' >&2; usage; }
+    case "$provider_value" in
+        example-local) ;;
+        openai-compatible)
+            case "${eval_args[*]:-}" in
+                *RMA_EVAL_AI_BASE_URL=*) ;;
+                *) echo '--provider openai-compatible needs --base-url' >&2; usage ;;
+            esac
+            ;;
+        *) echo "unknown provider '$provider_value': use example-local or openai-compatible" >&2; usage ;;
+    esac
+    env_args+=("${eval_args[@]}")
+
+    if [ -n "${RMA_EVAL_AI_API_KEY:-}" ]; then
+        env_args+=(-e "RMA_EVAL_AI_API_KEY=$RMA_EVAL_AI_API_KEY")
+    fi
 fi
 
 mount=$REPO_ROOT

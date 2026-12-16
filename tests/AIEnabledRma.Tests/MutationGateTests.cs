@@ -2182,6 +2182,41 @@ public sealed class MutationGateTests
             .Where(path => path.EndsWith(Path.DirectorySeparatorChar + suffix, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A shard's own test filter has to pass on the unmutated tree before any mutant runs. On
+    /// 2026-12-13 a failing wall-clock test on a slow machine was counted as killing 149 mutants on
+    /// the rag-retrieval shard, while the faster runner found 42 survivors.
+    /// </summary>
+    [Fact]
+    public void Every_shard_runs_its_filter_on_unmutated_code_before_a_mutant()
+    {
+        var script = RepositoryText("scripts", "mutation.sh");
+
+        var baseline = script.IndexOf(
+            "dotnet test /src/tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --filter",
+            StringComparison.Ordinal);
+        var stryker = script.IndexOf("dotnet stryker -f /src/$config", StringComparison.Ordinal);
+
+        Assert.True(baseline > 0, "mutation.sh does not run the shard filter on unmutated code");
+        Assert.True(stryker > baseline, "the baseline run must come before Stryker applies the first mutant");
+        Assert.Contains("baseline: running the shard filter on unmutated code before any mutant", script, StringComparison.Ordinal);
+        Assert.Contains("Skipped: [1-9]", script, StringComparison.Ordinal);
+        Assert.Contains("test-case-filter", script, StringComparison.Ordinal);
+
+        // Every shard's config has a filter to run; a shard without one cannot be baselined.
+        foreach (var path in Directory.GetFiles(
+            Path.Combine(RepositoryRoot().FullName, "mutation"), "stryker-*.json"))
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var filter = document.RootElement
+                .GetProperty("stryker-config")
+                .GetProperty("test-case-filter")
+                .GetString();
+
+            Assert.False(string.IsNullOrWhiteSpace(filter), $"{Path.GetFileName(path)} has no test-case-filter");
+        }
+    }
+
     private static string RepositoryText(params string[] parts) =>
         File.ReadAllText(Path.Combine([RepositoryRoot().FullName, .. parts]));
 }

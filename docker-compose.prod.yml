@@ -130,6 +130,7 @@ services:
       Payments__Provider: stripe
       Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
       Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__PublishableKey: ${STRIPE_PUBLISHABLE_KEY:-}
       # Required, with no default: the bundled 'example-local' model answers from canned text and
       # every host refuses it in Production, so a deployment that forgot to choose a provider would
       # crash-loop rather than start on the demo model.

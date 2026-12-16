@@ -695,6 +695,28 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
                 ["Ai:Provider"] = AiServiceCollectionExtensions.ExampleLocalProviderName,
             };
 
+            // A run against a hosted provider is opt-in through the environment, so the committed
+            // golden numbers stay on the deterministic example-local model. The recording script
+            // passes these variables from its flags; no key is stored in this file or printed.
+            var evalProvider = Environment.GetEnvironmentVariable("RMA_EVAL_AI_PROVIDER");
+            if (!string.IsNullOrWhiteSpace(evalProvider))
+            {
+                settings["Ai:Provider"] = evalProvider.Trim();
+                settings["Ai:OpenAiCompatible:BaseUrl"] = Environment.GetEnvironmentVariable("RMA_EVAL_AI_BASE_URL");
+
+                var evalModel = Environment.GetEnvironmentVariable("RMA_EVAL_AI_MODEL");
+                if (!string.IsNullOrWhiteSpace(evalModel))
+                {
+                    settings["Ai:OpenAiCompatible:Model"] = evalModel.Trim();
+                }
+
+                var evalKey = Environment.GetEnvironmentVariable("RMA_EVAL_AI_API_KEY");
+                if (!string.IsNullOrWhiteSpace(evalKey))
+                {
+                    settings["Ai:OpenAiCompatible:ApiKey"] = evalKey;
+                }
+            }
+
             for (var index = 0; index < families.Count; index++)
             {
                 settings[$"Rag:EnabledProductFamilies:{index}"] = families[index];

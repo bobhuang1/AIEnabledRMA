@@ -5866,3 +5866,36 @@ that did not match either run.
 
 The README, plan §15/§16 and `mutation/trials/scope-guard.txt` header now carry the new numbers. The
 work is committed on the local branch and not pushed.
+
+### 2026-12-15 (follow-ups)
+
+- **Mutation baseline pre-check.** `scripts/mutation.sh` now runs each shard's own test filter on
+  unmutated code before Stryker starts, and fails if that run is red, skips a test, or matches
+  nothing. A failing baseline test can no longer be counted as killing every mutant, which is how
+  the 2026-12-13 rag-retrieval run reported 149 killed mutants on a slow machine. Pinned by
+  `MutationGateTests.Every_shard_runs_its_filter_on_unmutated_code_before_a_mutant`.
+- **Retrieval cost test made deterministic.** `RetrievalCostTests` no longer asserts a 200 ms
+  wall-clock bound. It counts token lookups through a counting token set and asserts the work for
+  2000 articles stays within 20 times the work for 200 articles (and within the linear bound), so
+  a slow or shared machine cannot fail it and a quadratic corpus scan still fails it.
+- **Nightly failure alert.** `.github/workflows/nightly-alert.yml` runs when any scheduled
+  workflow finishes red, opens one issue per workflow (or comments on the open one) with the run
+  link and commit, and uses the repository token only. Pinned by `NightlyAlertWorkflowTests`.
+- **Hosted-provider eval switch prepared, run still needs a key.** `TriageGoldenSetTests` reads
+  `RMA_EVAL_AI_PROVIDER`, `RMA_EVAL_AI_BASE_URL`, `RMA_EVAL_AI_MODEL` and `RMA_EVAL_AI_API_KEY`
+  when set, and `scripts/record-measurement.sh` passes `--provider`, `--base-url`, `--model` and
+  the key by environment name only. The recorded numbers stay on `example-local`; a hosted run
+  waits on the owner's provider key.
+- **Stripe Elements card form wired, live test still needs Stripe test keys.** The payment page
+  renders Stripe Elements (`js/payment-elements.js`, `PaymentMethodToken` still the posted field)
+  when `Payments:Provider=stripe` and `Payments:Stripe:PublishableKey` is set; the CSP allows
+  only `js.stripe.com`, `hooks.stripe.com` and `api.stripe.com`. The example env names
+  `STRIPE_PUBLISHABLE_KEY`, compose passes it, and Production refuses its placeholder. Pinned by
+  `StripeElementsCardFormTests`; the browser run against Stripe test mode waits on the account.
+- **`DbAdmin gaps --summary`.** The gap report can now print one line per topic without the
+  example statements, plus the same summary sentence, so a whole report fits a ticket. Pinned by
+  `KnowledgeGapReportTests.A_summary_report_lists_the_topics_without_the_example_lines`.
+- **Owner items documented, not run.** `docs/operations.md` now carries the trial-launch checklist
+  (hostname, mailbox, TLS), the registry and key-rotation prerequisites, and the corpus re-review
+  sign-off. These wait on a real hostname/mailbox, a registry and second host, and a named
+  reviewer, which only the owner can supply.

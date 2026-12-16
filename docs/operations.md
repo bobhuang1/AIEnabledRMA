@@ -522,3 +522,44 @@ The old key stays valid for the objects that were written with it, so keep it un
 - The identity provider's realm, the token flows and the MCP transport: see [`mcp.md`](mcp.md).
 - Choosing an embedding model, and turning the vector store on: see the "Knowledge store" section of
   `README.md`.
+
+## Trial launch: hostname, mailbox and TLS
+
+The production pack is ready for a trial deployment, but three values come from the owner and not
+from this repository: a real hostname for the Web and MCP front doors, a real mailbox for the ACME
+account and alert receiver, and a TLS certificate for the hostname. Until they are supplied, the
+example values in `deploy/prod.env.example` are refused by name at startup.
+
+When the values arrive, do these checks in order:
+
+1. Put the real `RMA_WEB_HOST`, `RMA_MCP_HOST` and `ACME_EMAIL` in `prod.env`, point both hostnames
+   at the host, and confirm DNS answers:
+   `getent hosts "$RMA_WEB_HOST" "$RMA_MCP_HOST"`.
+2. Run `scripts/verify-compose.sh` and `scripts/prod-release.sh` as in sections 1 and 2.
+3. Prove TLS from outside the host:
+   `curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"` must print
+   `200`, and `openssl s_client -connect "$RMA_WEB_HOST:443" -servername "$RMA_WEB_HOST" </dev/null`
+   must show a certificate valid for that name.
+4. Render the alert receiver with the trial mailbox or chat webhook and send one test alert, as in
+   "Route an alert" above. The trial has no reader until this alert arrives.
+
+A trial deployment with no mailbox and no TLS is not a trial: the host refuses to start without the
+hostname, and the browser refuses the card form and operator sign-in without a trusted certificate.
+
+## Release images from a registry and key-rotation rehearsal
+
+The pack still builds the Web, MCP and RAG images on the host from the checked-out commit;
+`scripts/prod-release.sh` records the image ids so `scripts/prod-rollback.sh` can put the previous
+release back. A deployment that pulls images instead of building needs two things this repository
+cannot supply: the registry to push them to, and a second host to prove that rotating
+`POSTGRES_PASSWORD`, `RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and
+`STRIPE_WEBHOOK_SECRET` against the live pack leaves the old credentials refused. Section 5 has
+the per-secret steps and the proof for each one; run them on the second host when it exists.
+
+## Corpus re-review sign-off
+
+`REVIEWED.sha256` proves the bytes match what a reviewer recorded; it does not prove a person read
+them. The synthetic `docs-team` provenance in the articles does not name a person. A named reviewer
+must run `scripts/corpus-review.sh`, re-read every `CHANGED` or `NEW` article, then run
+`scripts/corpus-review.sh --write` and commit the manifest with the articles in the same change.
+Until that happens, the corpus is a reviewed-by-process corpus, not a signed one.

@@ -8,6 +8,7 @@ using AIEnabledRma.Web.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 
 namespace AIEnabledRma.Web.Controllers;
 
@@ -34,6 +35,7 @@ public sealed class RmaWizardController(
     IDeviceRepository devices,
     ICustomerRepository customers,
     IRmaRepository requests,
+    IConfiguration configuration,
     TimeProvider timeProvider,
     Microsoft.Extensions.Options.IOptions<WizardOptions> wizardOptions,
     Microsoft.Extensions.Caching.Memory.IMemoryCache chooserOffers) : Controller
@@ -619,6 +621,15 @@ public sealed class RmaWizardController(
         {
             return expiredPayment;
         }
+
+        // The card form is Stripe Elements only when the gateway is Stripe and a publishable key is
+        // configured; the fake gateway and a keyless deployment keep the token field.
+        var publishableKey = configuration["Payments:Stripe:PublishableKey"];
+        ViewData["StripePublishableKey"] =
+            string.Equals(configuration["Payments:Provider"], "stripe", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(publishableKey)
+                ? publishableKey
+                : null;
 
         return View(new PaymentForm { RmaId = request.Id });
     }

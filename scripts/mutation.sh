@@ -244,9 +244,17 @@ tar -cf - --exclude=./.git --exclude=./data --exclude=./mutation-reports \
 
 for project in $GATED; do
     config="mutation/stryker-$project.json"
+    filter=$(perl -0ne 'print $1 if /"test-case-filter"\s*:\s*"([^"]+)"/' "$config")
+
+    [ -n "$filter" ] || fail "$project" "$config names no test-case-filter, so the shard cannot prove its tests pass before a mutant runs"
 
     printf '\n-- %s: %s\n' "$project" "$config"
 
+    # The shard's own filter has to pass on the unmutated tree first. A failing baseline test is
+    # counted by Stryker as killing every mutant it runs under, so on 2026-12-13 a slow machine's
+    # wall-clock failure in RetrievalCostTests made 149 mutants look killed on the rag-retrieval
+    # shard when the faster runner found 42 survivors. A red or skipping baseline stops the shard
+    # before the first mutant exists.
     if ! MSYS_NO_PATHCONV=1 docker run --rm --network "$NETWORK" \
         -v "$(winpath "$TREE"):/src" \
         -v rma-verify-all-nuget:/root/.nuget/packages \
@@ -255,9 +263,15 @@ for project in $GATED; do
         "$SDK_IMAGE" bash -lc "
             set -euo pipefail
             dotnet tool restore >/dev/null
+            echo 'baseline: running the shard filter on unmutated code before any mutant'
+            dotnet test /src/tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --filter \"$filter\" --nologo --verbosity quiet 2>&1 | tee /tmp/baseline-$project.log
+            if grep -Eq 'Skipped: [1-9]|No test matches' /tmp/baseline-$project.log; then
+                echo 'baseline failed: the shard filter skipped tests or matched none' >&2
+                exit 1
+            fi
             dotnet stryker -f /src/$config --output /src/mutation-reports/$project --verbosity warning
         "; then
-        fail "$project" "stryker did not finish"
+        fail "$project" "the baseline test run or stryker did not finish"
     fi
 
     # Copied now, while the tree exists: cleanup deletes it from an EXIT trap, and a report deleted with
