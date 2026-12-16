@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AIEnabledRma.Ai;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Rma;
@@ -624,12 +625,11 @@ public sealed class RmaWizardController(
 
         // The card form is Stripe Elements only when the gateway is Stripe and a publishable key is
         // configured; the fake gateway and a keyless deployment keep the token field.
-        var publishableKey = configuration["Payments:Stripe:PublishableKey"];
-        ViewData["StripePublishableKey"] =
-            string.Equals(configuration["Payments:Provider"], "stripe", StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(publishableKey)
-                ? publishableKey
-                : null;
+        var stripeSelected = PaymentGatewayServiceCollectionExtensions.UsesStripe(configuration);
+        ViewData["StripeSelected"] = stripeSelected;
+        ViewData["StripePublishableKey"] = stripeSelected
+            ? configuration["Payments:Stripe:PublishableKey"]
+            : null;
 
         return View(new PaymentForm { RmaId = request.Id });
     }

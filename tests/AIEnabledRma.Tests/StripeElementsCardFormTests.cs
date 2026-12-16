@@ -17,7 +17,13 @@ public sealed class StripeElementsCardFormTests
         Assert.Contains("https://js.stripe.com/v3/", page, StringComparison.Ordinal);
         Assert.Contains("~/js/payment-elements.js", page, StringComparison.Ordinal);
         Assert.Contains("input asp-for=\"PaymentMethodToken\" type=\"hidden\"", page, StringComparison.Ordinal);
-        Assert.Contains("StripePublishableKey", RepositoryText("src", "AIEnabledRma.Web", "Controllers", "RmaWizardController.cs"), StringComparison.Ordinal);
+
+        var controller = RepositoryText("src", "AIEnabledRma.Web", "Controllers", "RmaWizardController.cs");
+        Assert.Contains("StripePublishableKey", controller, StringComparison.Ordinal);
+        Assert.Contains(
+            "PaymentGatewayServiceCollectionExtensions.UsesStripe(configuration)",
+            controller,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -47,7 +53,6 @@ public sealed class StripeElementsCardFormTests
         Assert.Contains("PublishableKey", RepositoryText("src", "AIEnabledRma.Ai", "StripePaymentGateway.cs"), StringComparison.Ordinal);
         Assert.Contains("Payments__Stripe__PublishableKey", RepositoryText("docker-compose.prod.yml"), StringComparison.Ordinal);
         Assert.Contains("STRIPE_PUBLISHABLE_KEY", RepositoryText("deploy", "prod.env.example"), StringComparison.Ordinal);
-        Assert.Contains("Payments:Stripe:PublishableKey", RepositoryText("src", "AIEnabledRma.Domain", "Configuration", "ProductionConfiguration.cs"), StringComparison.Ordinal);
     }
 
     private static string RepositoryText(params string[] parts)

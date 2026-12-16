@@ -702,24 +702,23 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
             if (!string.IsNullOrWhiteSpace(evalProvider))
             {
                 settings["Ai:Provider"] = evalProvider.Trim();
-                settings["Ai:OpenAiCompatible:BaseUrl"] = Environment.GetEnvironmentVariable("RMA_EVAL_AI_BASE_URL");
-
-                var evalModel = Environment.GetEnvironmentVariable("RMA_EVAL_AI_MODEL");
-                if (!string.IsNullOrWhiteSpace(evalModel))
-                {
-                    settings["Ai:OpenAiCompatible:Model"] = evalModel.Trim();
-                }
-
-                var evalKey = Environment.GetEnvironmentVariable("RMA_EVAL_AI_API_KEY");
-                if (!string.IsNullOrWhiteSpace(evalKey))
-                {
-                    settings["Ai:OpenAiCompatible:ApiKey"] = evalKey;
-                }
+                CopyFromEnvironment("RMA_EVAL_AI_BASE_URL", "Ai:OpenAiCompatible:BaseUrl");
+                CopyFromEnvironment("RMA_EVAL_AI_MODEL", "Ai:OpenAiCompatible:Model");
+                CopyFromEnvironment("RMA_EVAL_AI_API_KEY", "Ai:OpenAiCompatible:ApiKey");
             }
 
             for (var index = 0; index < families.Count; index++)
             {
                 settings[$"Rag:EnabledProductFamilies:{index}"] = families[index];
+            }
+
+            void CopyFromEnvironment(string variable, string key)
+            {
+                var value = Environment.GetEnvironmentVariable(variable);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    settings[key] = value.Trim();
+                }
             }
 
             // The scoped articles' families are also the scope tokens a device carries; enabling them

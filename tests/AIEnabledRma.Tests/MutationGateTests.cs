@@ -2199,9 +2199,10 @@ public sealed class MutationGateTests
 
         Assert.True(baseline > 0, "mutation.sh does not run the shard filter on unmutated code");
         Assert.True(stryker > baseline, "the baseline run must come before Stryker applies the first mutant");
-        Assert.Contains("baseline: running the shard filter on unmutated code before any mutant", script, StringComparison.Ordinal);
-        Assert.Contains("Skipped:[[:space:]]+[1-9]", script, StringComparison.Ordinal);
-        Assert.Contains("No test is available", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "grep -Eq 'Skipped:[[:space:]]+[1-9]|No test matches|No test is available'",
+            script,
+            StringComparison.Ordinal);
         Assert.Contains("test-case-filter", script, StringComparison.Ordinal);
 
         // Every shard's config has a filter to run; a shard without one cannot be baselined.

@@ -17,8 +17,10 @@
 #   scripts/record-measurement.sh triage --notes "why the number moved"
 #   scripts/record-measurement.sh retrieval --dry-run
 #
-# A triage run against a hosted model is opt-in:
-#   RMA_EVAL_AI_API_KEY=... scripts/record-measurement.sh triage \
+# A triage run against a hosted model is opt-in. Read the key without echo first, so it is not in
+# the command line or the shell history:
+#   read -rsp 'RMA_EVAL_AI_API_KEY: ' RMA_EVAL_AI_API_KEY && export RMA_EVAL_AI_API_KEY
+#   scripts/record-measurement.sh triage \
 #     --provider openai-compatible --base-url https://api.example.com/v1 --model gpt-4o-mini \
 #     --index "openai-compatible:gpt-4o-mini" --notes "first hosted-provider run"
 #
@@ -75,7 +77,9 @@ esac
 
 append=1
 env_args=()
-eval_args=()
+provider_value=""
+base_url=""
+model=""
 
 while [ "$#" -gt 0 ]; do
     case $1 in
@@ -96,17 +100,17 @@ while [ "$#" -gt 0 ]; do
             ;;
         --provider)
             [ "$#" -ge 2 ] || usage
-            eval_args+=(-e "RMA_EVAL_AI_PROVIDER=$2")
+            provider_value=$2
             shift 2
             ;;
         --base-url)
             [ "$#" -ge 2 ] || usage
-            eval_args+=(-e "RMA_EVAL_AI_BASE_URL=$2")
+            base_url=$2
             shift 2
             ;;
         --model)
             [ "$#" -ge 2 ] || usage
-            eval_args+=(-e "RMA_EVAL_AI_MODEL=$2")
+            model=$2
             shift 2
             ;;
         --dry-run)
@@ -124,29 +128,24 @@ if [ "$append" = 1 ]; then
 fi
 
 # A hosted-provider run is opt-in and needs its endpoint. The key is forwarded by name only.
-if [ "${eval_args[*]:-}" != "" ]; then
-    provider_value=""
-    for ((i = 0; i < ${#eval_args[@]}; i += 2)); do
-        if [ "${eval_args[$i]}" = "-e" ] && [[ "${eval_args[$((i + 1))]}" == RMA_EVAL_AI_PROVIDER=* ]]; then
-            provider_value="${eval_args[$((i + 1))]#RMA_EVAL_AI_PROVIDER=}"
-        fi
-    done
+if [ -n "$provider_value" ] || [ -n "$base_url" ] || [ -n "$model" ]; then
     [ -n "$provider_value" ] || { echo 'a provider flag was given without --provider' >&2; usage; }
     case "$provider_value" in
         example-local) ;;
         openai-compatible)
-            case "${eval_args[*]:-}" in
-                *RMA_EVAL_AI_BASE_URL=*) ;;
-                *) echo '--provider openai-compatible needs --base-url' >&2; usage ;;
-            esac
+            [ -n "$base_url" ] || { echo '--provider openai-compatible needs --base-url' >&2; usage; }
             ;;
         *) echo "unknown provider '$provider_value': use example-local or openai-compatible" >&2; usage ;;
     esac
-    env_args+=("${eval_args[@]}")
+
+    env_args+=(-e "RMA_EVAL_AI_PROVIDER=$provider_value")
+    [ -z "$base_url" ] || env_args+=(-e "RMA_EVAL_AI_BASE_URL=$base_url")
+    [ -z "$model" ] || env_args+=(-e "RMA_EVAL_AI_MODEL=$model")
 
     # Pass the variable by name only: docker reads its value from this process's inherited
-    # environment, so the key never appears in argv or in the shell history.
-    if [ -n "${RMA_EVAL_AI_API_KEY:-}" ]; then
+    # environment, so the key does not appear in argv. Export it or read it without echo first;
+    # a value typed in the command stays in the shell history.
+    if [ "$provider_value" = openai-compatible ] && [ -n "${RMA_EVAL_AI_API_KEY:-}" ]; then
         env_args+=(-e RMA_EVAL_AI_API_KEY)
     fi
 fi

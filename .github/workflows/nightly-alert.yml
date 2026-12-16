@@ -32,7 +32,6 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
@@ -43,7 +42,6 @@ jobs:
             "- Run: ${RUN_URL}" \
             "- Run id: ${RUN_ID}" \
             "- Commit: ${RUN_HEAD}" \
-            "- Trigger: ${RUN_EVENT}" \
             "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")
 
           existing=$(curl -fsSL \
