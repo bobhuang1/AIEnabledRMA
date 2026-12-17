@@ -280,11 +280,26 @@ public interface IRmaRepository
     Task<IReadOnlyList<RmaRequest>> PaymentTransactionsAsync(
         int? take,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Locks the device rows in a stable order for the current transaction. Confirmation
+    /// uses this to serialize two returns that carry the same unit; a store without row
+    /// locks keeps the default and relies on the duplicate query alone.
+    /// </summary>
+    Task LockDevicesAsync(IReadOnlyList<Guid> deviceIds, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
 }
 
 public interface IUnitOfWork
 {
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="action"/> inside one database transaction. Stores without a
+    /// transaction keep the default and run the action directly.
+    /// </summary>
+    Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken) =>
+        action();
 }
 
 /// <summary>

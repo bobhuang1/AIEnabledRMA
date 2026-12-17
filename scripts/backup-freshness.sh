@@ -33,8 +33,6 @@ if [ "$MAX_AGE_HOURS" -lt 1 ]; then
     exit 2
 fi
 
-command -v date >/dev/null 2>&1 || { echo "backup-freshness: date is required" >&2; exit 1; }
-
 if ! listing=$(bash ./scripts/backup.sh list); then
     echo "backup-freshness: could not list backups at the destination" >&2
     exit 1

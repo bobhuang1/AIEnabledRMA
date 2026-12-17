@@ -15,76 +15,56 @@ public sealed class HostedProviderEvalTests
     [Fact]
     public async Task The_eval_pipeline_uses_the_hosted_provider_environment_against_a_local_stub()
     {
-        string? body = null;
-        string? authorization = null;
-
         await using var stub = new TestHttpServer(request =>
         {
-            if (request.Method == "POST" && request.Path == "/v1/chat/completions")
+            if (request.Method != "POST" || request.Path != "/v1/chat/completions")
             {
-                body = request.Body;
-                authorization = request.Header("Authorization");
-
-                var articleId = "kb-0007";
-                using (var document = JsonDocument.Parse(request.Body))
-                {
-                    foreach (var message in document.RootElement.GetProperty("messages").EnumerateArray())
-                    {
-                        var content = message.GetProperty("content").GetString() ?? string.Empty;
-                        var match = Regex.Match(content, "<article\\s+id=\"([^\"]+)\"");
-                        if (match.Success)
-                        {
-                            articleId = match.Groups[1].Value;
-                            break;
-                        }
-                    }
-                }
-
-                var verdict = JsonSerializer.Serialize(new
-                {
-                    resolved = false,
-                    confidence = 0.6,
-                    summary = "The local hosted eval stub answered.",
-                    problem_category_code = "power",
-                    steps = new[]
-                    {
-                        new { instruction = "Try the stub step.", article_id = articleId },
-                    },
-                    article_ids = new[] { articleId },
-                    out_of_scope = false,
-                });
-
-                var completion = JsonSerializer.Serialize(new Dictionary<string, object?>
-                {
-                    ["id"] = "chatcmpl-local",
-                    ["object"] = "chat.completion",
-                    ["created"] = 0,
-                    ["model"] = "local-eval-model",
-                    ["choices"] = new object[]
-                    {
-                        new Dictionary<string, object?>
-                        {
-                            ["index"] = 0,
-                            ["message"] = new Dictionary<string, object?>
-                            {
-                                ["role"] = "assistant",
-                                ["content"] = verdict,
-                            },
-                            ["finish_reason"] = "stop",
-                        },
-                    },
-                    ["usage"] = new Dictionary<string, object?>
-                    {
-                        ["prompt_tokens"] = 10,
-                        ["completion_tokens"] = 5,
-                        ["total_tokens"] = 15,
-                    },
-                });
-
-                return TestHttpResponse.Json(completion);
+                return TestHttpResponse.Json("""{"error":"unexpected request"}""", 404);
             }
 
-            return TestHttpResponse.Json("""{"error":"unexpected request"}""", 404);
+            var articleId = "kb-0007";
+            using (var document = JsonDocument.Parse(request.Body))
+            {
+                foreach (var message in document.RootElement.GetProperty("messages").EnumerateArray())
+                {
+                    var content = message.GetProperty("content").GetString() ?? string.Empty;
+                    var match = Regex.Match(content, "<article\\s+id=\"([^\"]+)\"");
+                    if (match.Success)
+                    {
+                        articleId = match.Groups[1].Value;
+                        break;
+                    }
+                }
+            }
+
+            var verdict = JsonSerializer.Serialize(new
+            {
+                resolved = false,
+                confidence = 0.6,
+                summary = "The local hosted eval stub answered.",
+                problem_category_code = "power",
+                steps = new[] { new { instruction = "Try the stub step.", article_id = articleId } },
+                article_ids = new[] { articleId },
+                out_of_scope = false,
+            });
+
+            return TestHttpResponse.Json(JsonSerializer.Serialize(new
+            {
+                id = "chatcmpl-local",
+                @object = "chat.completion",
+                created = 0,
+                model = "local-eval-model",
+                choices = new[]
+                {
+                    new
+                    {
+                        index = 0,
+                        message = new { role = "assistant", content = verdict },
+                        finish_reason = "stop",
+                    },
+                },
+                usage = new { prompt_tokens = 10, completion_tokens = 5, total_tokens = 15 },
+            }));
         });
 
         var environment = new Dictionary<string, string?>
@@ -130,9 +110,9 @@ public sealed class HostedProviderEvalTests
 
         var request = Assert.Single(stub.Requests);
         Assert.Equal("/v1/chat/completions", request.Path);
-        Assert.Equal("Bearer local-eval-key", authorization);
+        Assert.Equal("Bearer local-eval-key", request.Header("Authorization"));
 
-        using var parsed = JsonDocument.Parse(body!);
+        using var parsed = JsonDocument.Parse(request.Body);
         Assert.Equal("local-eval-model", parsed.RootElement.GetProperty("model").GetString());
     }
 

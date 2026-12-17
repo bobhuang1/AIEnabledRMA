@@ -1,6 +1,7 @@
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
@@ -59,7 +60,10 @@ public sealed class RmaWorkflowTests
     };
 
     private static (RmaWorkflow Workflow, FakeRmaRepository Rmas, FakeDeviceRepository Devices,
-        FakePaymentGateway Payments, RecordingUnitOfWork Commits) Build(IEligibilityService? eligibility = null)
+        FakePaymentGateway Payments, RecordingUnitOfWork Commits) Build(
+        IEligibilityService? eligibility = null,
+        IReviewQueue? reviewQueue = null,
+        ICustomerRepository? customers = null)
     {
         var rmas = new FakeRmaRepository();
         var devices = new FakeDeviceRepository();
@@ -77,7 +81,9 @@ public sealed class RmaWorkflowTests
             unitOfWork,
             Microsoft.Extensions.Options.Options.Create(DefaultOptions()),
             new FakeClock(Now),
-            NullLogger<RmaWorkflow>.Instance);
+            NullLogger<RmaWorkflow>.Instance,
+            reviewQueue,
+            customers);
 
         return (workflow, rmas, devices, payments, unitOfWork);
     }
@@ -95,7 +101,6 @@ public sealed class RmaWorkflowTests
             {
                 Devices = [Found(device)],
                 Today = Today,
-                CustomerId = Guid.NewGuid(),
             },
             TestContext.Current.CancellationToken);
 
@@ -108,7 +113,7 @@ public sealed class RmaWorkflowTests
         Assert.NotNull(rmaId);
         Assert.Single(rmas.Requests);
 
-        await workflow.SetShippingAsync(rmaId.Value, null, TestContext.Current.CancellationToken);
+        await workflow.SetShippingAsync(rmaId.Value, Guid.NewGuid(), TestContext.Current.CancellationToken);
         await workflow.ConfirmAsync(rmaId.Value, TestContext.Current.CancellationToken);
 
         Assert.Equal(3, commits.CommitCount);
@@ -1429,6 +1434,167 @@ public sealed class RmaWorkflowTests
         Assert.Equal(RmaRequestKind.PaidRepair, request.Kind);
         Assert.Equal(149m, request.DepositAmount);
         Assert.Equal(nameof(RmaDecisionReason.OutOfWarranty), request.EligibilityReason);
+    }
+
+    [Fact]
+    public async Task A_mixed_batch_charges_only_the_lines_that_require_payment()
+    {
+        var (wf, rmas, devices, _, _) = Build();
+        var covered = TestData.Device(serial: "GOOD-1", end: Today.AddMonths(3));
+        covered.Product = Product("AX-400", "AX-400 Terminal");
+        var old = TestData.Device(serial: "OLD-1", end: Today.AddYears(-2));
+        old.Product = Product("AX-200", "AX-200 Terminal");
+        devices.Devices.AddRange([covered, old]);
+
+        await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(covered), Found(old)], Today = Today },
+            CancellationToken.None);
+
+        var request = Assert.Single(rmas.Requests);
+        Assert.False(request.Lines.Single(l => l.DeviceId == covered.Id).RequiresPayment);
+        Assert.True(request.Lines.Single(l => l.DeviceId == old.Id).RequiresPayment);
+        Assert.Equal(149m, request.DepositAmount);
+    }
+
+    [Fact]
+    public async Task The_same_unit_supplied_twice_becomes_one_line()
+    {
+        var (wf, rmas, devices, _, _) = Build();
+        var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
+        devices.Devices.Add(device);
+
+        await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(device), Found(device)], Today = Today },
+            CancellationToken.None);
+
+        Assert.Single(Assert.Single(rmas.Requests).Lines);
+    }
+
+    [Fact]
+    public async Task Shipping_requires_a_non_null_address_owned_by_the_customer()
+    {
+        var customers = new FakeCustomerRepository();
+        var customer = TestData.Customer();
+        var address = TestData.Address(customerId: customer.Id);
+        customer.Addresses.Add(address);
+        customers.ById = customer;
+        var (wf, rmas, devices, _, _) = Build(customers: customers);
+        var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
+        devices.Devices.Add(device);
+
+        var start = await wf.StartAsync(
+            new StartRmaCommand
+            {
+                Devices = [Found(device)],
+                Today = Today,
+                CustomerId = customer.Id,
+            },
+            CancellationToken.None);
+
+        var missing = await wf.SetShippingAsync(start.RmaId!.Value, null, CancellationToken.None);
+        Assert.Equal(StepOutcome.InvalidTransition, missing.Outcome);
+
+        var foreign = await wf.SetShippingAsync(start.RmaId!.Value, Guid.NewGuid(), CancellationToken.None);
+        Assert.Equal(StepOutcome.InvalidTransition, foreign.Outcome);
+
+        var owned = await wf.SetShippingAsync(start.RmaId!.Value, address.Id, CancellationToken.None);
+        Assert.NotEqual(StepOutcome.InvalidTransition, owned.Outcome);
+        Assert.Equal(address.Id, rmas.Requests[0].ShipToAddressId);
+    }
+
+    [Fact]
+    public async Task Confirmation_refuses_a_return_without_a_shipping_address()
+    {
+        var (wf, rmas, _, _, _) = Build();
+        var request = new RmaRequest
+        {
+            Id = Guid.NewGuid(),
+            RmaNumber = "RMA-2026-99998",
+            Status = RmaRequestStatus.Approved,
+            Kind = RmaRequestKind.Warranty,
+            CreatedAtUtc = Now,
+            UpdatedAtUtc = Now,
+        };
+        rmas.Requests.Add(request);
+
+        var result = await wf.ConfirmAsync(request.Id, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.InvalidTransition, result.Outcome);
+        Assert.Equal(RmaRequestStatus.Approved, request.Status);
+    }
+
+    [Fact]
+    public async Task A_fallback_triage_is_stored_as_a_failed_verdict_with_valid_json_steps()
+    {
+        var (wf, rmas, devices, _, _) = Build();
+        var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
+        devices.Devices.Add(device);
+
+        var start = await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(device)], Today = Today }, CancellationToken.None);
+
+        var fallback = new TriageResult
+        {
+            UsedFallback = true,
+            FailureReason = "model-call-failed",
+            Verdict = new TriageVerdict
+            {
+                Summary = "Automated troubleshooting is unavailable.",
+                Confidence = 0d,
+                ProblemCategoryCode = "power.supply",
+                Steps = Enumerable.Range(0, 10)
+                    .Select(i => new TriageStep
+                    {
+                        Instruction = new string('x', 1000),
+                        ArticleId = "kb-0001",
+                    })
+                    .ToList(),
+            },
+            Sources = [],
+        };
+
+        await wf.ApplyTriageAsync(
+            start.RmaId!.Value, fallback, "It will not power on.", CancellationToken.None);
+
+        var line = rmas.Requests[0].Lines.Single();
+        Assert.Equal("TriageFallback", line.TriageVerdict);
+        Assert.Null(line.TriageConfidence);
+        Assert.Null(line.ProblemCategoryCode);
+        Assert.True(line.RecommendedStepsJson!.Length <= 4000);
+        using var document = System.Text.Json.JsonDocument.Parse(line.RecommendedStepsJson!);
+        Assert.Equal(System.Text.Json.JsonValueKind.Array, document.RootElement.ValueKind);
+    }
+
+    [Fact]
+    public async Task Every_excluded_item_needing_review_opens_a_review_item_in_a_partial_batch()
+    {
+        var queue = new FakeReviewQueue();
+        var (wf, _, devices, _, _) = Build(reviewQueue: queue);
+        var covered = TestData.Device(serial: "GOOD-1", end: Today.AddMonths(3));
+        var busyOne = TestData.Device(serial: "BUSY-1", end: Today.AddMonths(3));
+        var busyTwo = TestData.Device(serial: "BUSY-2", end: Today.AddMonths(3));
+        devices.Devices.AddRange([covered, busyOne, busyTwo]);
+        devices.ReturnInProgressByDevice[busyOne.Id] = true;
+        devices.ReturnInProgressByDevice[busyTwo.Id] = true;
+
+        var result = await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(covered), Found(busyOne), Found(busyTwo)], Today = Today },
+            CancellationToken.None);
+
+        Assert.Equal(StepOutcome.PartiallyCreated, result.Outcome);
+        Assert.Equal(2, queue.Items.Count);
+        Assert.All(queue.Items, item => Assert.NotNull(item.RmaRequestId));
+    }
+}
+
+internal sealed class FakeReviewQueue : IReviewQueue
+{
+    public List<ReviewItem> Items { get; } = [];
+
+    public Task AddAsync(ReviewItem item, CancellationToken cancellationToken)
+    {
+        Items.Add(item);
+        return Task.CompletedTask;
     }
 }
 

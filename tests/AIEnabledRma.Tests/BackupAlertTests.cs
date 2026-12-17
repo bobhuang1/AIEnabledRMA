@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.Json;
 
 namespace AIEnabledRma.Tests;
@@ -16,12 +15,17 @@ public sealed class BackupAlertTests
     {
         var backup = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-backup.service"));
         var freshness = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-backup-freshness.service"));
+        var reconcile = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-reconcile.service"));
         var timer = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-backup-freshness.timer"));
         var template = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-alert@.service"));
 
         Assert.Contains("OnFailure=rma-alert@%n.service", backup, StringComparison.Ordinal);
 
         Assert.Contains("OnFailure=rma-alert@%n.service", freshness, StringComparison.Ordinal);
+
+        // The reconciliation sweep is scheduled too. A failed sweep is an unanswered payment
+        // provider, and it must reach the same receiver instead of only the journal.
+        Assert.Contains("OnFailure=rma-alert@%n.service", reconcile, StringComparison.Ordinal);
         Assert.Contains("Type=oneshot", freshness, StringComparison.Ordinal);
         Assert.Contains("EnvironmentFile=/srv/aienabledrma/prod.env", freshness, StringComparison.Ordinal);
         Assert.Contains("scripts/backup-freshness.sh", freshness, StringComparison.Ordinal);

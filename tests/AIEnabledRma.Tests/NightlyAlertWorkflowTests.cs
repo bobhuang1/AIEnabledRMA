@@ -30,6 +30,8 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("workflow_run:", alert, StringComparison.Ordinal);
         Assert.Contains("types: [completed]", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'failure'", alert, StringComparison.Ordinal);
+        Assert.Contains("github.event.workflow_run.conclusion == 'timed_out'", alert, StringComparison.Ordinal);
+        Assert.Contains("github.event.workflow_run.conclusion == 'cancelled'", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'success'", alert, StringComparison.Ordinal);
 
         // A named workflow also runs on pull requests, where a red run is already visible on the PR.
@@ -149,10 +151,10 @@ public sealed class NightlyAlertWorkflowTests
 
         foreach (var name in ScheduledWorkflows)
         {
-            github.Runs[name] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
         }
 
-        github.Runs["mutation"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
+        github.Runs["mutation.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
 
         var first = await RunScriptAsync(
             github,
@@ -161,12 +163,12 @@ public sealed class NightlyAlertWorkflowTests
 
         Assert.Equal(0, first.ExitCode);
         var issue = Assert.Single(github.Issues);
-        Assert.Equal("Scheduled run missing: mutation", issue.Title);
+        Assert.Equal("Scheduled run missing: mutation.yml", issue.Title);
         Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
         Assert.Contains("Limit: every 26 hour(s)", issue.Body, StringComparison.Ordinal);
         Assert.Contains("https://github.com/owner/repo/actions/runs/old", issue.Body, StringComparison.Ordinal);
 
-        github.Runs["mutation"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
+        github.Runs["mutation.yml"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
 
         var second = await RunScriptAsync(
             github,
@@ -176,6 +178,53 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Equal(0, second.ExitCode);
         Assert.Equal("closed", issue.State);
         Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_timed_out_or_cancelled_run_opens_or_updates_the_failure_issue()
+    {
+        await using var github = new FakeGitHub();
+
+        // A run that times out or is cancelled is not a success, and the next run that succeeds
+        // would otherwise close an issue that was never opened for it.
+        foreach (var conclusion in new[] { "timed_out", "cancelled" })
+        {
+            var result = await RunScriptAsync(
+                github,
+                ["run", conclusion],
+                new Dictionary<string, string>
+                {
+                    ["WORKFLOW_NAME"] = "restore-drill-scheduled",
+                    ["RUN_URL"] = $"https://github.com/owner/repo/actions/runs/{conclusion}",
+                    ["RUN_ID"] = "9",
+                    ["RUN_HEAD"] = "abc123",
+                });
+
+            Assert.Equal(0, result.ExitCode);
+        }
+
+        var issue = Assert.Single(github.Issues);
+        Assert.Equal("Scheduled run failed: restore-drill-scheduled", issue.Title);
+        Assert.Equal("open", issue.State);
+        Assert.Contains("timed out", issue.Body, StringComparison.Ordinal);
+        Assert.Contains("- Outcome: timed_out", issue.Body, StringComparison.Ordinal);
+        Assert.Contains("was cancelled", issue.Comments.Single(), StringComparison.Ordinal);
+        Assert.Contains("- Outcome: cancelled", issue.Comments.Single(), StringComparison.Ordinal);
+
+        var success = await RunScriptAsync(
+            github,
+            ["run", "success"],
+            new Dictionary<string, string>
+            {
+                ["WORKFLOW_NAME"] = "restore-drill-scheduled",
+                ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/10",
+                ["RUN_ID"] = "10",
+                ["RUN_HEAD"] = "def456",
+            });
+
+        Assert.Equal(0, success.ExitCode);
+        Assert.Equal("closed", issue.State);
+        Assert.Equal(2, issue.Comments.Count);
     }
 
     private static async Task<(int ExitCode, string Output, string Error)> RunScriptAsync(
@@ -321,6 +370,13 @@ public sealed class NightlyAlertWorkflowTests
             if (request.Method == "GET" && runs.Success)
             {
                 var name = runs.Groups[1].Value;
+
+                // The script must address workflows by file name (ending in .yml); a stub that
+                // also answered the bare name would hide a call GitHub answers 404 to.
+                if (!name.EndsWith(".yml", StringComparison.Ordinal))
+                {
+                    return TestHttpResponse.Json("""{"message":"not found"}""", 404);
+                }
 
                 lock (_lock)
                 {

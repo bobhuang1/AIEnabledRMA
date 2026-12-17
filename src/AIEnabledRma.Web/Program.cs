@@ -131,20 +131,32 @@ builder.Services.Configure<WizardOptions>(builder.Configuration.GetSection(Wizar
 builder.Services.AddMemoryCache(options =>
     options.SizeLimit = builder.Configuration.GetValue<long?>("Wizard:OfferCacheSize") ?? 10_000);
 
+static RateLimitPartition<string> PerAddressFixedWindow(HttpContext context, int permitLimit) =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = permitLimit,
+            Window = TimeSpan.FromMinutes(1),
+        });
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
     // QueueLimit keeps its default of zero, which is why a refused caller is turned away rather
     // than parked.
-    options.AddPolicy(RateLimitPolicies.WizardWrites, context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 30,
-                Window = TimeSpan.FromMinutes(1),
-            }));
+    options.AddPolicy(RateLimitPolicies.WizardWrites, context => PerAddressFixedWindow(context, 30));
+
+    // The webhook is anonymous and does real work before it can refuse a bad signature. Stripe
+    // retries a failed delivery a few times, so 120 a minute per address leaves room for retries
+    // and still stops a script from turning the endpoint into a signature-check loop.
+    options.AddPolicy(RateLimitPolicies.StripeWebhook, context => PerAddressFixedWindow(context, 120));
+
+    // The proxy probes readiness every 15 seconds (4 a minute). 120 a minute per address is far
+    // above that and still bounds a caller that repeatedly makes this host open a database
+    // connection.
+    options.AddPolicy(RateLimitPolicies.HealthReady, context => PerAddressFixedWindow(context, 120));
 });
 
 // Development only: run the demo on a fixed date (Demo:Today=yyyy-MM-dd), for showing the seeded
@@ -376,7 +388,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
 
         log.LogInformation("Stripe webhook {Type} {EventId} accepted.", delivery.Type, delivery.EventId);
         return Results.Ok();
-    });
+    }).RequireRateLimiting(RateLimitPolicies.StripeWebhook);
 }
 
 // Startup diagnostics, mirroring the RAG service. The wizard depends on two things that can
@@ -437,7 +449,7 @@ app.MapGet("/health/ready", async (RmaDbContext db, CancellationToken cancellati
     return ready
         ? Results.Ok(new { status = "ready" })
         : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
-});
+}).RequireRateLimiting(RateLimitPolicies.HealthReady);
 
 app.MapGet("/health", (
     HttpContext context,

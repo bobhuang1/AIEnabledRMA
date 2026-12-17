@@ -119,12 +119,12 @@ public static class McpHttpAuthentication
     /// <summary>
     /// <c>azp</c> is the authorized party Keycloak puts in when a client acts on someone's behalf,
     /// which is the value the allow-list is really about; <c>client_id</c> is the more direct claim
-    /// and is what most issuers mint. Either naming an allowed client is enough.
+    /// and is what most issuers mint. Either naming an allowed client is enough, so both claims
+    /// are checked rather than only the first one present.
     /// </summary>
-    private static bool IsListedClient(ClaimsPrincipal user, string[] allowedClientIds)
-    {
-        var clientId = user.FindFirst("client_id")?.Value ?? user.FindFirst("azp")?.Value;
-
-        return clientId is not null && allowedClientIds.Contains(clientId, StringComparer.Ordinal);
-    }
+    private static bool IsListedClient(ClaimsPrincipal user, string[] allowedClientIds) =>
+        user.Claims
+            .Where(claim => claim.Type is "client_id" or "azp")
+            .Select(claim => claim.Value)
+            .Any(clientId => allowedClientIds.Contains(clientId, StringComparer.Ordinal));
 }

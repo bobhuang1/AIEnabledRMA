@@ -227,10 +227,6 @@ internal sealed record TestHttpRequest(
 {
     public string Path => Target.Split('?', 2)[0];
 
-    public string Query => Target.Contains('?', StringComparison.Ordinal)
-        ? Target[(Target.IndexOf('?', StringComparison.Ordinal) + 1)..]
-        : string.Empty;
-
     public string? Header(string name) =>
         Headers.TryGetValue(name, out var value) ? value : null;
 }

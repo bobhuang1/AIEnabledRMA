@@ -25,7 +25,10 @@ public sealed class TrustedProxyOptions
 {
     public const string SectionName = "ReverseProxy";
 
-    /// <summary>IP addresses of proxies whose <c>X-Forwarded-For</c> entries are believed.</summary>
+    /// <summary>
+    /// IP addresses of proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> entries
+    /// are believed.
+    /// </summary>
     public List<string> TrustedProxies { get; set; } = [];
 
     /// <summary>True when the deployment has named at least one proxy.</summary>
@@ -64,8 +67,11 @@ public sealed class TrustedProxyOptions
     {
         var options = new ForwardedHeadersOptions
         {
-            // Only the client address; scheme and host are not this host's business.
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor,
+            // The client address partitions the write limit. The scheme is what makes an https
+            // request behind the TLS proxy look https to this host, so HSTS and secure cookies
+            // behave as they do on a direct connection. The host header is left alone: the proxy
+            // forwards the original Host, and a rewritten host would change generated links.
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
         };
 
         // ForwardLimit keeps the framework default of one hop, so the entry counted is the one

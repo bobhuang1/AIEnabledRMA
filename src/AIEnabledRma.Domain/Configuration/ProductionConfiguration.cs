@@ -114,6 +114,16 @@ public static class ProductionConfiguration
             {
                 problems.Add(ProductionSecrets.Problem("Payments:Stripe:PublishableKey"));
             }
+
+            // The default is https, so an absent setting is safe. An explicit plain-http URL would
+            // send the secret key and the card token across the network unwrapped.
+            var stripeBaseUrl = configuration["Payments:Stripe:BaseUrl"];
+            if (stripeBaseUrl is not null
+                && (!Uri.TryCreate(stripeBaseUrl, UriKind.Absolute, out var stripeUri)
+                    || stripeUri.Scheme != Uri.UriSchemeHttps))
+            {
+                problems.Add("Payments:Stripe:BaseUrl must be an https URL in Production.");
+            }
         }
 
         // An API key the provider rejects is the same fault as a placeholder payment key: present,

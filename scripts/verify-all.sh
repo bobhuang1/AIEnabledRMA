@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs the four gates CI runs, in the order CI runs them, from a checkout.
+# Runs the local gates CI runs, in the order CI runs them, from a checkout.
 #
 # CI is the authority, but its logs need an authenticated request, and this repository's runs failed
 # at the build step with nothing readable behind the annotation. Running the same commands here
@@ -8,7 +8,7 @@
 # and docs/mcp.md was measured in the first place.
 #
 # Usage:
-#   scripts/verify-all.sh                # all four, build-and-test first
+#   scripts/verify-all.sh                # all gates, build-and-test first
 #   scripts/verify-all.sh suite auth     # a subset, in the order given
 #   scripts/verify-all.sh restore        # the backup drill: dump, restore, migrate, read back
 #
@@ -43,13 +43,32 @@ step() { printf '\n== %s\n' "$1"; }
 
 fail() { printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2; exit 1; }
 
+# docker.exe reads host paths rather than the shell's /c/... form.
+hostpath() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
 cleanup() {
+    # The trap runs on every exit, including a failed gate. It must report the gate's status
+    # rather than its own: a failed removal here once turned a passing suite into a failure.
+    local status=$?
+    trap - EXIT
+
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
     docker network rm "$SUITE_NETWORK" >/dev/null 2>&1 || true
 
-    if [ -n "$SUITE_DIR" ]; then
-        rm -rf "$SUITE_DIR"
+    if [ -n "$SUITE_DIR" ] && [ -d "$SUITE_DIR" ]; then
+        # The suite runs as root inside the SDK container, so the copied tree can hold files the
+        # host user cannot delete. Delete the contents from inside a container when that happens,
+        # and never let tidying up decide the exit status.
+        if ! rm -rf "$SUITE_DIR" >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
+            docker run --rm -v "$(hostpath "$SUITE_DIR"):/work" "$SDK_IMAGE" \
+                bash -lc 'find /work -mindepth 1 -delete' >/dev/null 2>&1 || true
+            rm -rf "$SUITE_DIR" >/dev/null 2>&1 || true
+        fi
     fi
+
+    exit "$status"
 }
 
 trap cleanup EXIT
@@ -81,11 +100,7 @@ suite() {
         | tar -xf - -C "$SUITE_DIR"
 
     local mount
-    if command -v cygpath >/dev/null 2>&1; then
-        mount=$(cygpath -w "$SUITE_DIR")
-    else
-        mount=$SUITE_DIR
-    fi
+    mount=$(hostpath "$SUITE_DIR")
 
     MSYS_NO_PATHCONV=1 docker run --rm --network "$SUITE_NETWORK" \
         -v rma-verify-all-nuget:/root/.nuget/packages \
@@ -163,6 +178,12 @@ images() {
     # like a deployment with nothing to report, so the unit test is part of the gate.
     step "alerts: the scrape configuration resolves and every rule fires on the series it names"
     ./scripts/verify-alerts.sh
+
+    # The committed Caddyfile is what a deployment serves through. The proxy check drives it with
+    # Caddy's internal CA and two stub upstreams, so both HTTPS routes are proved without a public
+    # hostname or an ACME account.
+    step "proxy: the committed Caddyfile serves both front doors over HTTPS"
+    ./scripts/verify-proxy.sh
 }
 
 restore() {

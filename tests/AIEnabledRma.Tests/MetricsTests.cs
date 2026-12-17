@@ -180,6 +180,43 @@ public sealed class MetricsTests
     }
 
     [Fact]
+    public void The_document_reports_the_model_wait_histogram_in_prometheus_format()
+    {
+        using var snapshot = new MetricsSnapshot();
+
+        RmaMetrics.RecordChat("stub", TimeSpan.FromSeconds(25), new ChatCompletion { Text = "ok" });
+        RmaMetrics.RecordChat("stub", TimeSpan.FromMilliseconds(250), new ChatCompletion { Text = "ok" });
+
+        var text = snapshot.Render();
+
+        Assert.Contains("# TYPE rma_chat_duration_seconds histogram", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_bucket{provider=\"stub\",result=\"ok\",le=\"0.5\"} 1",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_bucket{provider=\"stub\",result=\"ok\",le=\"20\"} 1",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_bucket{provider=\"stub\",result=\"ok\",le=\"30\"} 2",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_bucket{provider=\"stub\",result=\"ok\",le=\"+Inf\"} 2",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_sum{provider=\"stub\",result=\"ok\"} 25.25",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "rma_chat_duration_seconds_count{provider=\"stub\",result=\"ok\"} 2",
+            text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_document_reports_every_counter_before_the_first_request()
     {
         using var snapshot = new MetricsSnapshot();

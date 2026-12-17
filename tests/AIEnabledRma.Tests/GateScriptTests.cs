@@ -39,6 +39,7 @@ public sealed class GateScriptTests
 
         Assert.Contains("./scripts/verify-auth.sh", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/verify-images.sh", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-proxy.sh", script, StringComparison.Ordinal);
         Assert.Contains("dotnet test AIEnabledRma.slnx --no-build", script, StringComparison.Ordinal);
 
         // The build-and-test job also refuses a model that disagrees with its migrations and a
@@ -71,6 +72,13 @@ public sealed class GateScriptTests
         // CI has no age on the image, so it runs the drill through the script the docs give a machine
         // without it. The drill itself is still the command both gates run.
         Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // The same wrapper is used by the scheduled copy of the drill, so its runner needs no
+        // package step either.
+        var scheduled = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
+        Assert.Contains("./scripts/with-age.sh ./scripts/verify-all.sh restore", scheduled, StringComparison.Ordinal);
+        Assert.DoesNotContain("apt-get install", scheduled, StringComparison.Ordinal);
 
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
@@ -252,7 +260,7 @@ public sealed class GateScriptTests
         // The whole label, not the words "app layer": the header comment carries those too, and a
         // mutation that deleted the printed line passed every assertion when it was matched that way.
         Assert.Contains("app layer (COPY --from=build /app", script, StringComparison.Ordinal);
-        Assert.Contains("whole image", script, StringComparison.Ordinal);
+        Assert.Contains("whole image (sum of all layer blobs)", script, StringComparison.Ordinal);
         Assert.Contains("AIEnabledRma.Rag.dll", script, StringComparison.Ordinal);
 
         // A differing layer outside the app layer means the app-layer delta is not the whole story,

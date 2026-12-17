@@ -33,30 +33,37 @@ case "$url" in
     *) echo "alert-webhook: RMA_ALERT_WEBHOOK_URL must start with https://." >&2; exit 2 ;;
 esac
 
-case "$url" in
-    *example.com*|*example.org*|*example.net*|*example.test*)
+url_host=${url#*://}
+url_host=${url_host%%/*}
+url_host=${url_host#*@}
+url_host=${url_host%%:*}
+lower_host=${url_host,,}
+case "$lower_host" in
+    example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*rehearsal.invalid|*replace-me*|*replace-with-*|*placeholder*)
         echo "alert-webhook: RMA_ALERT_WEBHOOK_URL names a published example host; refusing." >&2
         exit 2
         ;;
 esac
 
+host=${HOSTNAME:-unknown host}
+
 case "$unit" in
     rma-backup.service)
         alertname=RmaBackupFailed
         severity=critical
-        summary="The nightly RMA database backup failed on ${HOSTNAME:-unknown host}"
+        summary="The nightly RMA database backup failed on ${host}"
         description="scripts/backup.sh did not finish. Read the journal with journalctl -u rma-backup.service and follow '3. Restore the database' in docs/operations.md."
         ;;
     rma-backup-freshness.service)
         alertname=RmaBackupStale
         severity=critical
-        summary="The off-host RMA database backup is stale on ${HOSTNAME:-unknown host}"
+        summary="The off-host RMA database backup is stale on ${host}"
         description="No backup newer than the allowed age was found at BACKUP_REMOTE, or the check could not list it. Read '3. Restore the database' and 'Database backups' in docs/operations.md, and check journalctl -u rma-backup-freshness.service."
         ;;
     *)
         alertname=RmaUnitFailed
         severity=warning
-        summary="The RMA unit ${unit} failed on ${HOSTNAME:-unknown host}"
+        summary="The RMA unit ${unit} failed on ${host}"
         description="Read journalctl -u ${unit} on the host and follow docs/operations.md."
         ;;
 esac
@@ -68,7 +75,7 @@ json_escape() {
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 summary_json=$(json_escape "$summary")
 description_json=$(json_escape "$description")
-host=$(json_escape "${HOSTNAME:-unknown}")
+host=$(json_escape "$host")
 alertname_json=$(json_escape "$alertname")
 unit_json=$(json_escape "$unit")
 severity_json=$(json_escape "$severity")

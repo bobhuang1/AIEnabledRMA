@@ -11,6 +11,28 @@ namespace AIEnabledRma.Data;
 /// <summary>Commits the tracked changes as one transaction.</summary>
 public sealed class EfUnitOfWork(RmaDbContext db) : IUnitOfWork
 {
+    public Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var strategy = db.Database.CreateExecutionStrategy();
+
+        return strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                var result = await action();
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        });
+    }
+
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
         try

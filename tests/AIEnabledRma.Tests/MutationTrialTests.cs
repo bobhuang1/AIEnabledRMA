@@ -30,12 +30,12 @@ public sealed class MutationTrialTests
             .Where(row => row.Length > 0 && !row.StartsWith('#') && row.Contains('@'))
             .ToList();
 
-        // 28 and 16 are the two numbers the journal claims were killed red first; a list that quietly
-        // lost a row would still pass every check below, because it would agree with itself. The
-        // boundary list is 16: the 20 distinct mutants the 22-row pass ran (239 and 240 were listed
-        // three times each), less the five that lived in `RmaPolicyEvaluator.IsInWarranty` when that
-        // helper was deleted on 2026-12-03, plus the return-window boundary the separate hand trial
-        // found on line 115.
+        // 28 and 16 are the policy numbers the journal claims were killed red first; a list that
+        // quietly lost a row would still pass every check below, because it would agree with itself.
+        // The boundary list is 16: the 20 distinct mutants the 22-row pass ran (239 and 240 were
+        // listed three times each), less the five that lived in `RmaPolicyEvaluator.IsInWarranty`
+        // when that helper was deleted on 2026-12-03, plus the return-window boundary the separate
+        // hand trial found on line 115.
         Assert.Equal(rows, mutants.Count);
 
         foreach (var mutant in mutants)

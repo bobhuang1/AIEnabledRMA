@@ -9,6 +9,7 @@ Run every command from the checkout that holds `prod.env`. Each block below assu
 ```bash
 cd /srv/aienabledrma
 COMPOSE="docker compose -f docker-compose.prod.yml --env-file prod.env"
+OPERATOR_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)   # the Web host's operator key
 ```
 
 A value from `deploy/prod.env.example` stops a host at startup. The host names the setting and
@@ -24,14 +25,27 @@ key.
 | Backup credentials | `/etc/aienabledrma/rclone.conf`, `/etc/aienabledrma/backup.age.key` | the key must not travel with the objects it opens |
 | Database data | the `pgdata` volume | reach it through the `postgres` container; it publishes no port |
 | Certificates and ACME account | the `caddy-data` volume | deleting the volume means new issuance |
-| Backup units | `deploy/rma-backup.service`, `deploy/rma-backup.timer` | 01:20 nightly, `Persistent=true` |
+| Backup, reconcile and alert units | `deploy/rma-backup.service`, `deploy/rma-backup.timer`, `deploy/rma-backup-freshness.service`, `deploy/rma-backup-freshness.timer`, `deploy/rma-reconcile.service`, `deploy/rma-reconcile.timer`, `rma-alert@.service` | backup 01:20 nightly, reconcile 02:40, freshness check 05:20; `OnFailure` sends one alert |
+
+The scheduled units run as `User=rma` in the `docker` group. Create that account once, and give it the
+backup directories and credentials it reads and writes:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin rma
+sudo usermod -aG docker rma
+sudo install -d -o root -g rma -m 750 /etc/aienabledrma
+sudo install -d -o rma -g rma -m 700 /var/backups/aienabledrma
+sudo chown root:rma /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key /etc/aienabledrma/alert.env
+sudo chmod 640 /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key /etc/aienabledrma/alert.env
+```
 
 Two keys guard the operational endpoints, and they are different values:
 
 - `RMA_OPERATIONS_KEY` is the Web host's key. It guards `/metrics` and the detail of `/health`.
 - `RAG_ADMIN_KEY` is the RAG host's key. It guards `/diagnostics`, `/retrieve` and `/rag/reload`.
 
-Both travel in the `X-Rag-Admin-Key` header. Do not copy one value into the other setting.
+Both travel in the `X-Rag-Admin-Key` header. Do not copy one value into the other setting. `OPERATOR_KEY`
+in the blocks below is the `RMA_OPERATIONS_KEY` value from `prod.env`.
 
 ## Signs that the pack is healthy
 
@@ -50,13 +64,21 @@ does not check the database. Read `/health/ready` for that.
 
 ### The counters have a scraper
 
-`/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml` scrapes the
-web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
+`/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
+the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
 `rules.yml` holds four alert rules: a triage failure, a retrieval fallback, a failed payment, and a
 model that answers slower than twenty seconds. Each one names the section of this runbook to read
 next. The fourth reads the histogram beside the counters: `rma.chat.duration` is how long the model
 call took, and `rma.chat.tokens` is what the provider said it used, so the cost and the wait of a real
 provider are numbers rather than a guess.
+
+The scrape target is rendered from `RMA_WEB_HOST` rather than committed; run this on the monitoring
+host, then reload Prometheus:
+
+```bash
+RMA_WEB_HOST=$RMA_WEB_HOST scripts/render-prometheus-config.sh /etc/prometheus/prometheus.yml
+```
+
 Without that scraper the counters are written and nobody sees them.
 
 ### A smoke of the front door
@@ -116,7 +138,7 @@ a request got a 5xx: a 429 is the limiter working.
 ### Route an alert
 
 A rule that fires with no Alertmanager behind it is a red row on a page nobody has open. `alerting:`
-in `prometheus.yml` sends the alerts to an Alertmanager on `alertmanager:9093`, and that Alertmanager
+in the rendered `prometheus.yml` sends the alerts to an Alertmanager on `alertmanager:9093`, and that Alertmanager
 loads a file this repository does not commit, because the receiver's address differs per deployment.
 Render it from the template on the monitoring host:
 
@@ -136,15 +158,14 @@ own all accept. Change `webhook_configs` to `slack_configs` or `email_configs` i
 you have one of those; what must stay is that every alert reaches a person.
 
 Scheduled GitHub workflows use the same goal without an Alertmanager:
-`.github/workflows/nightly-alert.yml` opens or comments on one issue per failed scheduled workflow,
-closes it when the workflow succeeds again, and runs a daily watchdog at 07:17 UTC that reports a
-missing or stale successful run. The logic is `scripts/nightly-alert.sh`; it uses the repository token
-only. Host-side backup alerts do not go through Alertmanager either: `deploy/rma-backup.service` and
-`deploy/rma-backup-freshness.service` carry `OnFailure=rma-alert@%n.service`, which runs
-`scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https URL named by
-`RMA_ALERT_WEBHOOK_URL` in `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, mode 600).
-The freshness timer (`deploy/rma-backup-freshness.timer`, daily at 05:20) fails when the newest
-encrypted object at the destination is older than `BACKUP_MAX_AGE_HOURS`, default 26.
+`.github/workflows/nightly-alert.yml` and `scripts/nightly-alert.sh` open or comment on one issue
+per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
+or stale successful runs. They use only the repository token. Host-side backup alerts also skip
+Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
+`scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
+`/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, mode 600). The freshness timer checks
+daily at 05:20 and fails when the newest encrypted destination object is older than
+`BACKUP_MAX_AGE_HOURS` (default 26).
 
 Prove the path once, with a test alert rather than a real incident:
 

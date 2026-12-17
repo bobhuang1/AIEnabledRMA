@@ -68,8 +68,7 @@ public sealed class BrowserChatTests : IAsyncLifetime
             return {
                 elements: function () {
                     return {
-                        create: function (type) {
-                            window.__stripeStub.cardType = type;
+                        create: function () {
                             return {
                                 mount: function (selector) {
                                     window.__stripeStub.mounted = selector;
@@ -80,8 +79,7 @@ public sealed class BrowserChatTests : IAsyncLifetime
                         }
                     };
                 },
-                createPaymentMethod: function (options) {
-                    window.__stripeStub.options = options;
+                createPaymentMethod: function () {
                     return Promise.resolve({ paymentMethod: { id: 'pm_local_stub_card' } });
                 }
             };

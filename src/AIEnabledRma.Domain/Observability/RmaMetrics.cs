@@ -84,14 +84,26 @@ public static class RmaMetrics
         "{token}",
         "Tokens the provider reported, by direction and provider.");
 
+    /// <summary>
+    /// The bucket boundaries for the model-wait histogram. Kept here so the scraper renders the same
+    /// boundaries the instrument records, including the buckets past the thirty-second timeout.
+    /// </summary>
+    public static readonly double[] ChatDurationBucketBoundaries = [0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60];
+
     public static readonly Histogram<double> ChatDuration = Meter.CreateHistogram<double>(
         "rma.chat.duration",
         "s",
         "Time the model call took, by provider and result.",
         advice: new InstrumentAdvice<double>
         {
-            HistogramBucketBoundaries = [0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60],
+            HistogramBucketBoundaries = ChatDurationBucketBoundaries,
         });
+
+    /// <summary>The boundaries a histogram instrument was declared with, so a scraper can render it.</summary>
+    public static IReadOnlyList<double> BucketBoundariesFor(string instrumentName) =>
+        string.Equals(instrumentName, ChatDuration.Name, StringComparison.Ordinal)
+            ? ChatDurationBucketBoundaries
+            : [];
 
     /// <summary>
     /// Counts one triage result by the class the workflow acts on. <paramref name="reviewThreshold"/>

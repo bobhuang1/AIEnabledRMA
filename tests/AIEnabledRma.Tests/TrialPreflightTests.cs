@@ -73,6 +73,38 @@ public sealed class TrialPreflightTests
     }
 
     [Fact]
+    public void The_preflight_rejects_an_unknown_provider_a_placeholder_audit_key_and_a_missing_backup_destination()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-preflight-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            var alert = Path.Combine(directory.FullName, "alert.env");
+            WriteRealEnv(env);
+            File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+            var placeholderAuditKey = Convert.ToBase64String(
+                System.Text.Encoding.UTF8.GetBytes("replace-with-a-long-random-key-placeholder"));
+            File.AppendAllText(
+                env,
+                $"\nAI_PROVIDER=mystery-model\nMCP_AUDIT_HASH_KEY={placeholderAuditKey}\n"
+                + "BACKUP_REMOTE=replace-with-a-destination-outside-this-host\n");
+
+            var (exit, output, error) = RunPreflight("--env-file", env, "--alert-env", alert, "--skip-dns", "--skip-compose");
+            var text = output + error;
+
+            Assert.NotEqual(0, exit);
+            Assert.Contains("AI_PROVIDER is a known provider", text, StringComparison.Ordinal);
+            Assert.Contains("MCP_AUDIT_HASH_KEY", text, StringComparison.Ordinal);
+            Assert.Contains("BACKUP_REMOTE is not a placeholder", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void The_local_https_proxy_test_runs_the_committed_caddyfile_and_ci_runs_it()
     {
         var script = RepositoryText("scripts", "verify-proxy.sh");
@@ -109,6 +141,7 @@ public sealed class TrialPreflightTests
             STRIPE_WEBHOOK_SECRET=whsec_trial_key_123
             STRIPE_PUBLISHABLE_KEY=pk_test_trial_key_123
             RAG_ADMIN_KEY=long-random-rag-key
+            BACKUP_REMOTE=s3:rma-trial-backups/postgres
             AI_PROVIDER=openai-compatible
             AI_BASE_URL=https://llm.rma-trial.net/v1
             AI_API_KEY=long-random-ai-key

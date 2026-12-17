@@ -764,6 +764,12 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("recommended_steps_json");
 
+                    b.Property<bool>("RequiresPayment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_payment")
+                        .HasDefaultValue(false);
+
                     b.Property<Guid>("RmaRequestId")
                         .HasColumnType("uuid")
                         .HasColumnName("rma_request_id");

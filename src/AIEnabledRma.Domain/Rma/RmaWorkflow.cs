@@ -158,7 +158,8 @@ public sealed partial class RmaWorkflow(
     IOptions<RmaPolicyOptions> policyOptions,
     IClock clock,
     ILogger<RmaWorkflow> logger,
-    IReviewQueue? reviewQueue = null) : IRmaWorkflow
+    IReviewQueue? reviewQueue = null,
+    ICustomerRepository? customerRepository = null) : IRmaWorkflow
 {
     private readonly RmaPolicyOptions _policy = policyOptions.Value;
 
@@ -181,9 +182,17 @@ public sealed partial class RmaWorkflow(
         // Evaluate every device. A single ineligible device does not sink the batch, because
         // customers routinely return a mix: a working accessory alongside a broken unit.
         var decisions = new List<(DeviceLookupResult Device, RmaEligibilityDecision Decision)>();
+        var seenDeviceIds = new HashSet<Guid>();
 
         foreach (var device in command.Devices)
         {
+            if (device.Device is not null && !seenDeviceIds.Add(device.Device.Id))
+            {
+                // The same unit listed twice is one line, not two: two lines would double-count
+                // its repair price and send one serial to the bench twice.
+                continue;
+            }
+
             if (device.Device is null)
             {
                 // Nothing was looked up, so nothing was refused: an identifier that resolves to
@@ -241,18 +250,8 @@ public sealed partial class RmaWorkflow(
                 worst.Reason,
                 string.Join(", ", worst.MatchedRuleIds));
 
-            // Human review creates no return, so this row is the only trace a person will see (P10).
-            if (worst.Eligibility == RmaEligibility.RequiresHumanReview)
-            {
-                await EnqueueAsync(
-                    ReviewSources.StartRefused,
-                    worst.Reason.ToString(),
-                    worst.Explanation,
-                    string.Join(", ", command.Devices.Select(d => d.Device?.SerialNumber).Where(s => s is not null)),
-                    rmaId: null,
-                    command.CustomerId,
-                    cancellationToken);
-            }
+            // Human review creates no return, so each review row is the only trace a person will see (P10).
+            await EnqueueHumanReviewAsync(excluded, rmaId: null, customerId: command.CustomerId, cancellationToken);
 
             return new StepResult
             {
@@ -309,21 +308,23 @@ public sealed partial class RmaWorkflow(
                 includable.SelectMany(d => d.Decision.MatchedRuleIds).Distinct(StringComparer.OrdinalIgnoreCase)),
         };
 
-        foreach (var (device, _) in includable)
+        foreach (var (device, decision) in includable)
         {
             request.Lines.Add(new RmaLine
             {
                 Id = Guid.NewGuid(),
                 RmaRequestId = request.Id,
                 DeviceId = device.Device!.Id,
+                Device = device.Device,
                 ProblemDescription = string.Empty,
+                RequiresPayment = decision.Eligibility == RmaEligibility.EligibleForPaidRepair,
             });
         }
 
         // Priced the moment the request exists, not when the customer reaches the shipping
         // step. The payment step authorises whatever is stored on the request, so a paid repair
         // that could be read before it was priced authorised zero and shipped for free.
-        ApplyPricing(request, includable.Select(d => d.Device.Device!.Product));
+        ApplyPricing(request);
 
         // Exclusions are persisted with the request, not returned only in the response. The
         // wizard warns on the page that follows this step, and a refresh or a new session must
@@ -348,6 +349,8 @@ public sealed partial class RmaWorkflow(
 
         await rmaRepository.AddAsync(request, cancellationToken);
         await CommitAsync(cancellationToken);
+
+        await EnqueueHumanReviewAsync(excluded, request.Id, request.CustomerId, cancellationToken);
 
         if (excluded.Count == 0)
         {
@@ -424,16 +427,25 @@ public sealed partial class RmaWorkflow(
         // the request cancelled, which is a state support can still audit.
         request.TroubleshootingSummary = Truncate(triage.Verdict.Summary, 2000);
 
+        // A fallback, a scope refusal and an abstention are not evidence of a defect. Storing
+        // them as "DefectConfirmed" made the bench record say troubleshooting agreed when it
+        // had not answered at all.
+        var failed = triage.UsedFallback || triage.RefusedByScopeGuard || triage.AbstainedFromCoverage;
+        var verdict = failed
+            ? (triage.UsedFallback ? "TriageFallback" : "TriageRefused")
+            : triage.Verdict.Resolved ? "ResolvedByTroubleshooting" : "DefectConfirmed";
+
         var articleIds = string.Join(',', triage.Sources.Select(s => s.Id));
-        var stepsJson = System.Text.Json.JsonSerializer.Serialize(triage.Verdict.Steps);
+        var stepsJson = SerializeSteps(triage.Verdict.Steps);
+        var category = failed ? null : SanitizeCategory(triage.Verdict.ProblemCategoryCode);
 
         foreach (var line in request.Lines)
         {
-            line.TriageVerdict = triage.Verdict.Resolved ? "ResolvedByTroubleshooting" : "DefectConfirmed";
-            line.TriageConfidence = triage.Verdict.Confidence;
+            line.TriageVerdict = verdict;
+            line.TriageConfidence = failed ? null : triage.Verdict.Confidence;
             line.TriageArticleIds = Truncate(articleIds, 1000);
-            line.RecommendedStepsJson = Truncate(stepsJson, 4000);
-            line.ProblemCategoryCode ??= triage.Verdict.ProblemCategoryCode;
+            line.RecommendedStepsJson = stepsJson;
+            line.ProblemCategoryCode ??= category;
         }
 
         request.UpdatedAtUtc = clock.UtcNow;
@@ -525,13 +537,19 @@ public sealed partial class RmaWorkflow(
                 continue;
             }
 
-            decisions.Add(eligibilityService.Evaluate(new RmaPolicyRequest
+            var lineDecision = eligibilityService.Evaluate(new RmaPolicyRequest
             {
                 Device = device,
                 Today = clock.Today,
                 ProblemDescription = statementOf(line),
                 HasReturnInProgress = false,
-            }));
+            });
+
+            // The fee follows the line, not the request: a covered unit in the same return as a
+            // paid repair must not be charged, and a cause that becomes covered must stop being
+            // charged.
+            line.RequiresPayment = lineDecision.Eligibility == RmaEligibility.EligibleForPaidRepair;
+            decisions.Add(lineDecision);
         }
 
         // Nothing to evaluate against. Inventing a decision here would be worse than leaving
@@ -573,12 +591,11 @@ public sealed partial class RmaWorkflow(
         // shipping and payment steps can ask for money against a stale zero. Pricing on every
         // such decision rather than only on the first is what keeps a fee quoted from an older
         // price table from surviving an edit to the description it was quoted against.
-        if (decision.Eligibility == RmaEligibility.EligibleForPaidRepair)
-        {
-            request.Kind = RmaRequestKind.PaidRepair;
-            request.EligibilityReason = Truncate(decision.Reason.ToString(), 64);
-            ApplyPricing(request, request.Lines.Select(l => l.Device?.Product));
-        }
+        request.Kind = request.Lines.Any(l => l.RequiresPayment)
+            ? RmaRequestKind.PaidRepair
+            : RmaRequestKind.Warranty;
+        request.EligibilityReason = Truncate(decision.Reason.ToString(), 64);
+        ApplyPricing(request);
 
         return null;
     }
@@ -733,10 +750,31 @@ public sealed partial class RmaWorkflow(
             return cannotShip;
         }
 
-        if (addressId is { } address)
+        if (addressId is not { } address)
         {
-            request.ShipToAddressId = address;
+            return new StepResult
+            {
+                Outcome = StepOutcome.InvalidTransition,
+                RmaId = request.Id,
+                RmaNumber = request.RmaNumber,
+                Message = "Choose a shipping address before continuing.",
+                Status = request.Status,
+            };
         }
+
+        if (!await OwnsAddressAsync(request, address, cancellationToken))
+        {
+            return new StepResult
+            {
+                Outcome = StepOutcome.InvalidTransition,
+                RmaId = request.Id,
+                RmaNumber = request.RmaNumber,
+                Message = "That address is not on this customer's account.",
+                Status = request.Status,
+            };
+        }
+
+        request.ShipToAddressId = address;
 
         // A paid repair charges the sum of its lines' product prices, once per request for all
         // the units being repaired. Stored as the deposit so the payment step authorises for
@@ -746,7 +784,7 @@ public sealed partial class RmaWorkflow(
         // The covered amount is taken from the product price table, not from any tier: two
         // different products on the same request each bring their own price, and the charge
         // an out-of-warranty repair actually carries is the one the fee-quoting tool reports.
-        ApplyPricing(request, request.Lines.Select(l => l.Device?.Product));
+        ApplyPricing(request);
 
         var total = new Domain.Common.Money(request.ShippingCharge + request.DepositAmount,
             request.CurrencyCode);
@@ -879,48 +917,91 @@ public sealed partial class RmaWorkflow(
             return cannotConfirm;
         }
 
+        if (request.ShipToAddressId is null)
+        {
+            return new StepResult
+            {
+                Outcome = StepOutcome.InvalidTransition,
+                RmaId = request.Id,
+                RmaNumber = request.RmaNumber,
+                Message = "A shipping address is required before the return can be confirmed.",
+                Status = request.Status,
+            };
+        }
+
         // The duplicate rule lives here rather than only at intake. Intake used to count any
         // return that was not cancelled or closed, which meant a visitor could hold a unit by
         // starting a return and abandoning it — the serial only had to be known once, and the
         // owner was then told there was already an open return. Confirmation is where this
         // return joins the in-flight set, so it is where the unit is checked for another one
         // that got there first.
-        foreach (var deviceId in request.Lines.Select(l => l.DeviceId).Distinct())
-        {
-            if (await deviceRepository.HasReturnInProgressAsync(
-                    deviceId, request.Id, cancellationToken))
+        //
+        // The check and the status write are one transaction with the device rows locked: two
+        // returns carrying the same unit confirmed at the same instant both saw no other
+        // in-flight return and both became AwaitingShipment.
+        return await unitOfWork.ExecuteInTransactionAsync(
+            async () =>
             {
-                return await RefuseAsync(
-                    request,
-                    Denied(
-                        RmaDecisionReason.DuplicateOpenRequest,
-                        "Another return for this item is already on its way to us, so a specialist "
-                        + "will confirm which one to use."),
-                    "confirmation",
-                    cancellationToken);
-            }
-        }
+                var deviceIds = request.Lines.Select(l => l.DeviceId).Distinct().ToList();
+                await rmaRepository.LockDevicesAsync(deviceIds, cancellationToken);
 
-        request.Status = RmaRequestStatus.AwaitingShipment;
-        request.UpdatedAtUtc = clock.UtcNow;
+                foreach (var deviceId in deviceIds)
+                {
+                    if (await deviceRepository.HasReturnInProgressAsync(
+                            deviceId, request.Id, cancellationToken))
+                    {
+                        return await RefuseAsync(
+                            request,
+                            Denied(
+                                RmaDecisionReason.DuplicateOpenRequest,
+                                "Another return for this item is already on its way to us, so a specialist "
+                                + "will confirm which one to use."),
+                            "confirmation",
+                            cancellationToken);
+                    }
+                }
 
-        // The status guard cannot see a replayed page: a double submission and the first
-        // confirmation both read the same Approved row, so only the token refuses the second one.
-        // TryCommitAsync reloads the row and reports where it actually is, rather than going through
-        // this same refusal a second time with its own wording.
-        if (await TryCommitAsync(request, "confirmation", cancellationToken) is { } confirmationConflict)
+                request.Status = RmaRequestStatus.AwaitingShipment;
+                request.UpdatedAtUtc = clock.UtcNow;
+
+                // The status guard cannot see a replayed page: a double submission and the first
+                // confirmation both read the same Approved row, so only the token refuses the second one.
+                // TryCommitAsync reloads the row and reports where it actually is, rather than going through
+                // this same refusal a second time with its own wording.
+                if (await TryCommitAsync(request, "confirmation", cancellationToken) is { } confirmationConflict)
+                {
+                    return confirmationConflict;
+                }
+
+                return new StepResult
+                {
+                    Outcome = StepOutcome.Completed,
+                    RmaId = request.Id,
+                    RmaNumber = request.RmaNumber,
+                    Message = "Return confirmed.",
+                    Status = request.Status,
+                };
+            },
+            cancellationToken);
+    }
+
+    private async Task EnqueueHumanReviewAsync(
+        IEnumerable<(DeviceLookupResult Device, RmaEligibilityDecision Decision)> excluded,
+        Guid? rmaId,
+        Guid? customerId,
+        CancellationToken cancellationToken)
+    {
+        foreach (var item in excluded.Where(e => e.Decision.Eligibility == RmaEligibility.RequiresHumanReview))
         {
-            return confirmationConflict;
+            await EnqueueAsync(
+                ReviewSources.StartRefused,
+                item.Decision.Reason.ToString(),
+                item.Decision.Explanation,
+                item.Device.Device?.SerialNumber ?? item.Device.Identifier,
+                rmaId,
+                customerId,
+                cancellationToken);
         }
-
-        return new StepResult
-        {
-            Outcome = StepOutcome.Completed,
-            RmaId = request.Id,
-            RmaNumber = request.RmaNumber,
-            Message = "Return confirmed.",
-            Status = request.Status,
-        };
     }
 
     private async Task EnqueueAsync(
@@ -947,7 +1028,7 @@ public sealed partial class RmaWorkflow(
                     Source = source,
                     Reason = reason,
                     Explanation = explanation is null || explanation.Length <= 2000 ? explanation : explanation[..2000],
-                    Serials = serials,
+                    Serials = serials is null ? null : Truncate(serials, 1000),
                     RmaRequestId = rmaId,
                     CustomerId = customerId,
                 },
@@ -1038,7 +1119,7 @@ public sealed partial class RmaWorkflow(
     /// later keeps the stored amount current if the table changed while the request sat in the
     /// database.
     /// </summary>
-    private void ApplyPricing(RmaRequest request, IEnumerable<Product?> products)
+    private void ApplyPricing(RmaRequest request)
     {
         // Nothing is ever charged for shipping, and a covered return charges nothing at all.
         request.ShippingCharge = 0m;
@@ -1049,7 +1130,10 @@ public sealed partial class RmaWorkflow(
             return;
         }
 
-        var prices = products.Select(_policy.RepairPrice).ToList();
+        var prices = request.Lines
+            .Where(l => l.RequiresPayment)
+            .Select(l => _policy.RepairPrice(l.Device?.Product))
+            .ToList();
 
         // The currency is the price table's, never the caller's: a fee is a number in a
         // specific currency, and accepting a client-chosen code would let "69 USD" be
@@ -1067,6 +1151,65 @@ public sealed partial class RmaWorkflow(
         }
 
         request.DepositAmount = prices.Sum(p => p.Fee);
+    }
+
+    private async Task<bool> OwnsAddressAsync(
+        RmaRequest request,
+        Guid addressId,
+        CancellationToken cancellationToken)
+    {
+        if (request.CustomerId is not { } customerId)
+        {
+            // A walk-in return has no account to own an address; the caller supplied one.
+            return true;
+        }
+
+        if (customerRepository is not null)
+        {
+            var customer = await customerRepository.GetByIdAsync(customerId, cancellationToken);
+            return customer is not null && customer.Addresses.Any(a => a.Id == addressId);
+        }
+
+        return request.Customer is { } loaded && loaded.Addresses.Any(a => a.Id == addressId);
+    }
+
+    private static string SerializeSteps(IReadOnlyList<TriageStep>? steps)
+    {
+        var bounded = (steps ?? [])
+            .Where(s => s is not null)
+            .Select(s => new TriageStep
+            {
+                Instruction = Truncate(s.Instruction ?? string.Empty, 300),
+                ArticleId = string.IsNullOrWhiteSpace(s.ArticleId) ? null : Truncate(s.ArticleId, 64),
+            })
+            .Take(6)
+            .ToList();
+
+        // Drop complete steps until the JSON fits the column, so the stored value stays valid JSON
+        // rather than a chopped-off string.
+        while (bounded.Count > 0)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(bounded);
+            if (json.Length <= 4000)
+            {
+                return json;
+            }
+
+            bounded.RemoveAt(bounded.Count - 1);
+        }
+
+        return "[]";
+    }
+
+    private static string? SanitizeCategory(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = new string(raw.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        return cleaned.Length == 0 ? null : Truncate(cleaned, 64);
     }
 
     private static string Truncate(string? value, int max) =>

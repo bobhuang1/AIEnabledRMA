@@ -53,37 +53,29 @@ fail() {
     exit 1
 }
 
-mkdir -p "$WORK/web" "$WORK/mcp"
+start_stub() {
+    local name=$1 alias=$2 body=$3
 
-cat > "$WORK/web/Caddyfile" <<'EOF'
+    mkdir -p "$WORK/$alias"
+    cat > "$WORK/$alias/Caddyfile" <<EOF
 {
     admin off
     auto_https off
 }
 :8080 {
-    respond "web-upstream" 200
+    respond "$body" 200
 }
 EOF
 
-cat > "$WORK/mcp/Caddyfile" <<'EOF'
-{
-    admin off
-    auto_https off
+    MSYS_NO_PATHCONV=1 docker run -d --name "$name" --network "$NET" --network-alias "$alias" \
+        -v "$(hostpath "$WORK/$alias"):/etc/caddy:ro" "$CADDY_IMAGE" \
+        caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 }
-:8080 {
-    respond "mcp-upstream" 200
-}
-EOF
 
 docker network create "$NET" >/dev/null
 
-MSYS_NO_PATHCONV=1 docker run -d --name "$WEB" --network "$NET" --network-alias web \
-    -v "$(hostpath "$WORK/web"):/etc/caddy:ro" "$CADDY_IMAGE" \
-    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
-
-MSYS_NO_PATHCONV=1 docker run -d --name "$MCP" --network "$NET" --network-alias mcp \
-    -v "$(hostpath "$WORK/mcp"):/etc/caddy:ro" "$CADDY_IMAGE" \
-    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+start_stub "$WEB" web web-upstream
+start_stub "$MCP" mcp mcp-upstream
 
 # The committed Caddyfile is mounted unchanged. localhost and 127.0.0.1 make Caddy use its internal
 # CA, so no ACME challenge or public name is involved.
@@ -96,24 +88,20 @@ MSYS_NO_PATHCONV=1 docker run -d --name "$PROXY" --network "$NET" \
     "$CADDY_IMAGE" >/dev/null
 
 root_cert="$WORK/root.crt"
-ready=no
 
 for _ in $(seq 1 60); do
     if ! docker inspect -f '{{.State.Running}}' "$PROXY" 2>/dev/null | grep -q true; then
         fail "the proxy stays running" "$(docker logs "$PROXY" 2>&1 | tail -20)"
     fi
 
-    if [ -s "$root_cert" ] || docker cp "$PROXY:/data/caddy/pki/authorities/local/root.crt" "$root_cert" >/dev/null 2>&1; then
-        if [ -s "$root_cert" ]; then
-            ready=yes
-            break
-        fi
+    if docker cp "$PROXY:/data/caddy/pki/authorities/local/root.crt" "$root_cert" >/dev/null 2>&1 && [ -s "$root_cert" ]; then
+        break
     fi
 
     sleep 1
 done
 
-[ "$ready" = yes ] || fail "the proxy produced its local root certificate" "$(docker logs "$PROXY" 2>&1 | tail -20)"
+[ -s "$root_cert" ] || fail "the proxy produced its local root certificate" "$(docker logs "$PROXY" 2>&1 | tail -20)"
 
 port=$(docker port "$PROXY" 443/tcp | head -n 1 | sed 's/.*://')
 [ -n "$port" ] || fail "the proxy publishes its HTTPS port"

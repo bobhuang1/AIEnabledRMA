@@ -5,7 +5,7 @@
 # runs the first two modes after a scheduled run and the watchdog on a daily schedule.
 #
 # Usage:
-#   scripts/nightly-alert.sh run failure|success
+#   scripts/nightly-alert.sh run failure|timed_out|cancelled|success
 #   scripts/nightly-alert.sh watchdog
 #
 # Environment:
@@ -16,15 +16,15 @@
 #   NOW_EPOCH           optional; the watchdog's clock, in seconds since the epoch
 #
 # The issue is looked up by title, so one scheduled workflow has one open failure issue no matter
-# how many runs fail before somebody reads it. A success closes that issue with a comment naming the
-# run. The watchdog opens a separate issue when the newest successful scheduled run is older than
+# how many runs fail before somebody reads it. A failed, timed-out or cancelled run opens or updates
+# that issue. A success closes it with a comment naming the run. The watchdog opens a separate issue when the newest successful scheduled run is older than
 # the window for that workflow, which catches a schedule that stopped running at all — the case a
 # run-finished webhook can never report.
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s run failure|success | watchdog\n' "$0" >&2
+    printf 'usage: %s run failure|timed_out|cancelled|success | watchdog\n' "$0" >&2
     exit 2
 }
 
@@ -34,7 +34,7 @@ CONCLUSION=${2:-}
 case "$MODE" in
     run)
         case "$CONCLUSION" in
-            failure|success) ;;
+            failure|timed_out|cancelled|success) ;;
             *) usage ;;
         esac
         ;;
@@ -126,46 +126,49 @@ close_if_open() {
 run_mode() {
     : "${WORKFLOW_NAME:?set WORKFLOW_NAME}"
     local title="Scheduled run failed: ${WORKFLOW_NAME}"
+    local lead
     local body
 
-    if [ "$CONCLUSION" = failure ]; then
+    if [ "$CONCLUSION" != success ]; then
         : "${RUN_URL:?set RUN_URL}"
         : "${RUN_ID:?set RUN_ID}"
         : "${RUN_HEAD:?set RUN_HEAD}"
-
-        body=$(printf '%s\n' \
-            "The scheduled workflow '${WORKFLOW_NAME}' failed." \
-            "" \
-            "- Run: ${RUN_URL}" \
-            "- Run id: ${RUN_ID}" \
-            "- Commit: ${RUN_HEAD}" \
-            "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")
-
-        open_or_comment "$title" "$body"
-        return
+        case "$CONCLUSION" in
+            failure) lead="The scheduled workflow '${WORKFLOW_NAME}' failed." ;;
+            timed_out) lead="The scheduled workflow '${WORKFLOW_NAME}' timed out." ;;
+            cancelled) lead="The scheduled workflow '${WORKFLOW_NAME}' was cancelled." ;;
+        esac
+    else
+        lead="The scheduled workflow '${WORKFLOW_NAME}' succeeded and the failure is cleared."
     fi
 
     body=$(printf '%s\n' \
-        "The scheduled workflow '${WORKFLOW_NAME}' succeeded and the failure is cleared." \
+        "$lead" \
         "" \
+        "- Outcome: ${CONCLUSION}" \
         "- Run: ${RUN_URL:-unknown}" \
         "- Run id: ${RUN_ID:-unknown}" \
         "- Commit: ${RUN_HEAD:-unknown}" \
         "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")
 
-    close_if_open "$title" "$body"
+    if [ "$CONCLUSION" != success ]; then
+        open_or_comment "$title" "$body"
+    else
+        close_if_open "$title" "$body"
+    fi
 }
 
 watchdog_mode() {
     local now=${NOW_EPOCH:-$(date -u +%s)}
     local failures=0
+    # The GitHub API addresses a workflow by its file name, so the suffix is part of the name.
     local checks=(
-        "restore-drill-scheduled:26"
-        "mutation:26"
-        "mutation-trials-scheduled:26"
-        "hybrid-scale-scheduled:26"
-        "browser-test-scheduled:192"
-        "dependency-audit-scheduled:192"
+        "restore-drill-scheduled.yml:26"
+        "mutation.yml:26"
+        "mutation-trials-scheduled.yml:26"
+        "hybrid-scale-scheduled.yml:26"
+        "browser-test-scheduled.yml:192"
+        "dependency-audit-scheduled.yml:192"
     )
 
     local entry name max_hours max_seconds title runs latest epoch url created age detail body
@@ -203,7 +206,6 @@ watchdog_mode() {
         ')
 
         if [ -z "$latest" ]; then
-            detail="no successful scheduled run was found."
             body=$(printf '%s\n' \
                 "The scheduled workflow '${name}' has no successful scheduled run." \
                 "" \

@@ -18,7 +18,7 @@ namespace AIEnabledRma.Tests;
 /// </remarks>
 public sealed class PrometheusAlertTests
 {
-    private const string ConfigPath = "deploy/prometheus/prometheus.yml";
+    private const string ConfigPath = "deploy/prometheus/prometheus.yml.tmpl";
     private const string RulesPath = "deploy/prometheus/rules.yml";
     private const string RuleTestsPath = "deploy/prometheus/rules_test.yml";
     private const string MetricsSourcePath = "src/AIEnabledRma.Domain/Observability/RmaMetrics.cs";
@@ -144,6 +144,14 @@ public sealed class PrometheusAlertTests
         // fail the certificate check on a deployment that is working.
         Assert.Contains("scheme: https", config, StringComparison.Ordinal);
         Assert.Contains("rma-web", config, StringComparison.Ordinal);
+
+        // The target is a placeholder, not a committed host: the renderer fills it from RMA_WEB_HOST,
+        // which is the name the proxy's certificate is issued for.
+        Assert.Contains("- targets: - ${RMA_WEB_HOST}:443", config, StringComparison.Ordinal);
+        Assert.DoesNotContain("returns.example.com", config, StringComparison.Ordinal);
+        Assert.True(
+            File.Exists(Path.Combine(RepositoryRoot(), "scripts", "render-prometheus-config.sh")),
+            "the scrape configuration template has no renderer.");
 
         // The rules file it loads is the one in this directory, so an edit here is an edit that is
         // read: a rule_files entry pointing at a name nothing ships evaluates nothing.

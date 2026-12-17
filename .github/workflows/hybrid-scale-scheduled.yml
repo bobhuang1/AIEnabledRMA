@@ -56,6 +56,9 @@ jobs:
       RMA_TEST_CONNECTION: "Host=localhost;Port=5432;Database=postgres;Username=rmauser;Password=rmapassword"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      # The fixture must fail rather than skip when the database is unreachable: a skipped scale
+      # test is not a measurement.
+      RMA_REQUIRE_LIVE_DATABASE: "1"
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -95,6 +98,14 @@ jobs:
           set -euo pipefail
           if ! grep -Eq "Total tests:[[:space:]]+[1-9]" hybrid-scale.log; then
             echo "::error::No scale test ran. A skipped filter is not a measurement."
+            exit 1
+          fi
+          if ! grep -Eq "Passed:[[:space:]]+[1-9]" hybrid-scale.log; then
+            echo "::error::No scale test passed."
+            exit 1
+          fi
+          if grep -Eq "Skipped:[[:space:]]+[1-9]" hybrid-scale.log; then
+            echo "::error::A scale test was skipped; the live database was not available."
             exit 1
           fi
 

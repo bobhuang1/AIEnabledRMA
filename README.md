@@ -58,7 +58,8 @@ ambiguous-identity path; `j.smith@example.com` resolves to exactly one customer.
 
 The Web and MCP hosts call the same `AddRmaData` registration, so the fuzzy-match thresholds an
 agent's lookup tool uses cannot drift apart from the ones the tests exercise. The RAG host
-serves the knowledge index and references only the domain project, so it opens no database.
+serves the knowledge index and references the domain and privacy projects, not the data project, so
+it opens no database unless the vector store is enabled.
 
 The customer wizard is the deliberate exception. Its intake calls `LookupExactAsync`, which
 accepts only a serial number or alternate identifier (MAC, IMEI) the caller typed in full — no
@@ -216,11 +217,15 @@ and `User` in the service to that checkout:
 
 ```bash
 sudo cp deploy/rma-reconcile.service deploy/rma-reconcile.timer /etc/systemd/system/
+sudo cp deploy/rma-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now rma-reconcile.timer
 systemctl list-timers rma-reconcile.timer      # when it next fires
 journalctl -u rma-reconcile.service -n 50      # what the last run said
 ```
+
+A failed sweep carries `OnFailure=rma-alert@%n.service` and reaches the same alert receiver as the
+backup units.
 
 A crontab line does the same where there is no systemd, at the cost of the journal:
 
@@ -353,8 +358,10 @@ Debian and Ubuntu; nothing else on the host is needed.
 
 ```bash
 sudo apt install age
+sudo install -d -o root -g rma -m 750 /etc/aienabledrma
 age-keygen -o /etc/aienabledrma/backup.age.key
-chmod 600 /etc/aienabledrma/backup.age.key
+sudo chown root:rma /etc/aienabledrma/backup.age.key
+sudo chmod 640 /etc/aienabledrma/backup.age.key
 ```
 
 Keep a copy of that file somewhere other than the destination. A dump without its identity is a
@@ -399,13 +406,20 @@ rehearsal and behave like every other night.
 before the reconciliation sweep, with `Persistent=true` so a night the host was down is not skipped.
 `deploy/rma-backup-freshness.service` and its daily timer at 05:20 check that the newest encrypted
 object at the destination is no older than `BACKUP_MAX_AGE_HOURS` (default 26).
-Both units carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
+The backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
 Alertmanager-shaped alert to the receiver named by `RMA_ALERT_WEBHOOK_URL` in
-`/etc/aienabledrma/alert.env`. Install on the host that holds `prod.env` and `rclone.conf`:
+`/etc/aienabledrma/alert.env`. The units run as `User=rma` in the `docker` group, so create that
+account and the directories it reads and writes. Install on the host that holds `prod.env` and
+`rclone.conf`:
 
 ```bash
-sudo install -d -m 700 /etc/aienabledrma
-sudo install -m 600 deploy/alert.env.example /etc/aienabledrma/alert.env   # then edit the URL
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin rma
+sudo usermod -aG docker rma
+sudo install -d -o root -g rma -m 750 /etc/aienabledrma
+sudo install -d -o rma -g rma -m 700 /var/backups/aienabledrma
+sudo chown root:rma /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key
+sudo chmod 640 /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key
+sudo install -o root -g rma -m 640 deploy/alert.env.example /etc/aienabledrma/alert.env   # then edit the URL
 sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/
 sudo cp deploy/rma-backup-freshness.service deploy/rma-backup-freshness.timer deploy/rma-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -772,9 +786,10 @@ dotnet run --project src/AIEnabledRma.Web
 Walk a return:
 
 1. **Start** (`/RmaWizard/Start`) — enter customer + serial(s), one per line.
-2. **Triage** (`/RmaWizard/Triage/{id}`) — describe the fault. A local `example-local` model
-   is the default AI provider in Development, so no API key is needed. Production refuses it: a
-   deployment must name a real provider (`Ai:Provider=openai-compatible`). The description is also re-checked
+2. **Triage** (`/RmaWizard/Triage/{id}`) — describe the fault. The bundled `example-local`
+   model (deterministic canned text, not a real model) is the default AI provider in Development,
+   so no API key is needed. Production refuses it: a deployment must name a real provider
+   (`Ai:Provider=openai-compatible`). The description is also re-checked
    against the deterministic excluded-cause rules (`RmaPolicy:ExcludedCauses` →
    `RmaPolicyEvaluator`), so liquid or impact damage reported here is refused now rather than
    covered, because intake runs before any fault description exists.
@@ -830,7 +845,7 @@ match exactly, because a partial contact search is an enumeration oracle however
 is masked; terms shorter than three characters are refused outright.
 
 Every call of every MCP tool — these five, the device lookups, and the policy tools — writes a row
-to `mcp_tool_calls` (tool, caller, argument hashes rather than values, result count, latency) and
+to `mcp_tool_calls` (tool, caller, keyed argument fingerprints rather than values, result count, latency) and
 counts against a per-caller limit of 60 calls a minute, configurable under `Mcp:Budget` — one
 caller is the process on stdio and the token's client and subject on the HTTP transport. Both happen
 at one choke point on the `tools/call` request rather than inside each tool, so a tool added later
@@ -844,7 +859,7 @@ Every tool above masks except the last. `reveal_customer_contact` is D3's audite
 token has to carry the support scope (`Mcp:Http:SupportScope`, `rma:support` by default), which is
 a separate grant from the read scope because reading masked data and reading one unmasked record
 are different permissions; the call has to state a reason; and the reason is the one argument
-value `mcp_tool_calls` keeps as written, while every other argument stays a hash. A caller without
+value `mcp_tool_calls` keeps as written, while every other argument stays a keyed fingerprint. A caller without
 the grant is refused before the record is read, so a refusal is not an existence check. stdio has
 no token, so a local agent's only view of a customer is the masked one, and the committed realm
 lets `mcp-agent` request the scope without holding it by default — an everyday agent token cannot
@@ -876,10 +891,10 @@ end to end, including the paid-repair path that lands on the payment step and bi
 per-product price.
 
 Two evaluations run as ordinary tests, because a number nobody re-measures is a claim about
-last month. `eval/retrieval-golden.json` holds forty questions with the articles that would
+last month. `eval/retrieval-golden.json` holds forty-eight questions with the articles that would
 answer them, and `RetrievalGoldenSetTests` scores whatever `IKnowledgeRetriever` the host
 registers against recorded recall@3, MRR and precision@3 floors. `eval/triage-golden.json`
-holds twenty-three fault statements with the class each request should end in, and
+holds twenty-four fault statements with the class each request should end in, and
 `TriageGoldenSetTests` runs them through the registered pipeline — redaction, retrieval, the
 scope guard, the bundled model, citation verification and the fail-closed fallback —
 recording class agreement, recall@6, MRR, citation validity and precision, the human-review
@@ -924,10 +939,10 @@ rules hold until someone changes the workflow on purpose:
   saved tar rather than the daemon's socket, so the script is the same command on a workstation.
 - **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
   request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
-  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows two published examples - the
-  README line that names `OperatorAuth`'s settings, and the base64 placeholder the example settings used to
-  ship for `MCP_AUDIT_HASH_KEY` - as regexes rather than path exclusions, so a real secret in either file
-  still fails.
+  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows three published examples - the
+  README line that names `OperatorAuth`'s settings, the base64 placeholder the example settings used to
+  ship for `MCP_AUDIT_HASH_KEY`, and the synthetic trial-preflight values in `TrialPreflightTests.cs` - as
+  regexes rather than path exclusions, so a real secret in any of them still fails.
 - **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
   names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
   unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate
@@ -1024,9 +1039,10 @@ Rag:
     RequireReview: false     # always on in Production, whatever this says
 ```
 
-`Rag:Admin:ApiKey` is the operator credential, presented as `X-Rag-Admin-Key`: it guards the RAG
-host's `/rag/reload` and the detailed `/health`, and the Web host's own `/health` counts. The Web
-host refuses to start outside Development when it is empty, because without a key those endpoints
+Both hosts use the same header, `X-Rag-Admin-Key`, with different values: `RMA_OPERATIONS_KEY` on
+the Web host (bound there as `Rag:Admin:ApiKey`) guards `/metrics` and the detailed `/health`, while
+`RAG_ADMIN_KEY` on the RAG host guards `/diagnostics`, `/retrieve` and `/rag/reload`. The Web host
+refuses to start outside Development when its key is empty, because without a key those endpoints
 admit any loopback caller — and behind a reverse proxy on the same machine every caller is loopback,
 so a keyless Production would publish the corpus size, the load errors and the model name to whoever
 can reach the proxy. In Development an empty key admits loopback only, which is why the value is
@@ -1330,23 +1346,24 @@ registration with a real provider before taking money.
 
 ## Health
 
-`GET /health` reports the two things that fail independently and both look like "the assistant
-is broken" to a customer: the loaded knowledge base (including per-file load errors) and the
-configured AI provider. It does **not** check the database. Do not wire this endpoint into a
-liveness or readiness probe and read a green result as "the app can serve returns".
+`GET /health` answers `{"status":"ok"}` to anyone, which is what the container and edge probes
+read. With the operator key in `X-Rag-Admin-Key` it also reports the loaded knowledge base
+(including per-file load errors), the configured AI provider, and the reconciliation sweep status.
+It does **not** check the database; read `/health/ready` for that. Do not wire `/health/ready` into
+a liveness probe: a host that lost its database is still running.
 
 ## Metrics
 
-`GET /metrics` answers with the three counters an operator needs without reading the log: what
+`GET /metrics` answers with the five instruments an operator needs without reading the log: what
 triage decided, whether retrieval answered from the vector store or fell back to the lexical
-index, and which payments did not complete. The body is the Prometheus text format, so a scraper
-reads it as it is.
+index, which payments did not complete, how long the model call took, and how many provider tokens
+it used. The body is the Prometheus text format, so a scraper reads it as it is.
 
 ```bash
-curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
+curl -H "X-Rag-Admin-Key: $RMA_OPERATIONS_KEY" https://returns.example.com/metrics
 ```
 
-- The gate is the operator key that `/health`'s detail and the RAG admin endpoints already use:
+- The gate is the Web host's operator key, `RMA_OPERATIONS_KEY` (bound as `Rag:Admin:ApiKey`):
   the header is compared in fixed time, loopback is admitted when no key is configured, and a
   refusal is a 404 rather than a body that confirms the path exists.
 - `rma_triage_outcomes_total{outcome=...,reason=...}` counts each triage by the class the
@@ -1356,6 +1373,9 @@ curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
   the lexical index did: `embedding`, `model-mismatch` or `store`.
 - `rma_payments_failures_total{stage=...}` counts a payment attempt that did not complete, by the
   stage that refused it: `authorize`, `declined`, `capture`, `void`, `lookup` or `webhook`.
+- `rma_chat_duration_seconds` is a histogram of the model call wait, by result
+  (`result="ok"` or `result="failed"`), and `rma_chat_tokens_total` counts the tokens the
+  provider reported using.
 - Every series is present from startup with a value of 0, so a dashboard can tell "zero" from
   "missing". The counters live in the process, so they reset with the host — what a rate query
   over a counter expects.
@@ -1374,7 +1394,7 @@ required value is missing.
 The operations runbook is [`docs/operations.md`](docs/operations.md): deploy, rollback, restore,
 certificate renewal and key rotation, with the command and the check for each.
 
-- Every image names the commit it was built from, in its label and in the RAG host's first log line.
+- Every image names the commit it was built from, in its label and in the web, mcp and rag hosts' startup log lines.
   Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
   commit, refuses when git cannot name one rather than labelling the images `unknown`, and runs
   `up -d --build` against `prod.env` (`PROD_ENV_FILE` overrides the file; any compose subcommand can be

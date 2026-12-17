@@ -233,6 +233,7 @@ public sealed class RmaLineConfiguration : IEntityTypeConfiguration<RmaLine>
         builder.ToTable("rma_lines");
         builder.HasKey(l => l.Id);
         builder.Property(l => l.ProblemCategoryCode).HasMaxLength(64);
+        builder.Property(l => l.RequiresPayment).HasDefaultValue(false);
         builder.Property(l => l.ProblemDescription).HasMaxLength(4000).IsRequired();
         builder.Property(l => l.WhatCustomerTried).HasMaxLength(4000);
         builder.Property(l => l.RecommendedStepsJson).HasMaxLength(4000);
