@@ -237,7 +237,7 @@ public sealed class KnowledgeBaseVerificationTests
             new KnowledgeBaseLoader(new RecordingLogger<KnowledgeBaseLoader>(), Options.Create(new KnowledgeBaseOptions())).Load(Root);
 
         public KnowledgeBaseStartupCheck Check(string environment) =>
-            new(Load(), new HostingEnvironment { EnvironmentName = environment }, Logger);
+            new(Load(), new HostingEnvironment { EnvironmentName = environment }, Logger, new KnowledgeBaseOptions());
 
         public void Dispose()
         {

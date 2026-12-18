@@ -132,11 +132,10 @@ public static class StripeWebhookReader
                     CreatedAtUtc = now,
                     Source = refund ? ReviewSources.PaymentRefunded : ReviewSources.PaymentDisputed,
                     Reason = "Stripe:" + type,
-                    Explanation = refund
-                        ? $"Refund {targetId} on {intentId ?? "an unknown PaymentIntent"} for "
-                          + $"{rmaNumber ?? "an unknown return"}{moneyText}."
-                        : $"Dispute {targetId} on {intentId ?? "an unknown PaymentIntent"} for "
-                          + $"{rmaNumber ?? "an unknown return"}{moneyText}.",
+                    Explanation =
+                        $"{(refund ? "Refund" : "Dispute")} {targetId} on "
+                        + $"{intentId ?? "an unknown PaymentIntent"} for "
+                        + $"{rmaNumber ?? "an unknown return"}{moneyText}.",
                     ProviderAmount = amount,
                     ProviderCurrencyCode = currencyCode,
                 };

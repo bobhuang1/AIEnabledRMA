@@ -63,12 +63,12 @@ public sealed class ReviewQueueGaugeProbe(
 
             RmaMetrics.RecordReviewQueueOpen(open);
         }
-        catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
-        {
-            logger.LogDebug("The review queue gauge poll ran out of time.");
-        }
         catch (OperationCanceledException)
         {
+            if (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogDebug("The review queue gauge poll ran out of time.");
+            }
         }
         catch (Exception failure)
         {

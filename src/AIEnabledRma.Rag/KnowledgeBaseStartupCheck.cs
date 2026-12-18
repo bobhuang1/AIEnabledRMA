@@ -20,7 +20,7 @@ public sealed class KnowledgeBaseStartupCheck(
     KnowledgeBaseLoadResult loaded,
     IHostEnvironment environment,
     ILogger<KnowledgeBaseStartupCheck> logger,
-    KnowledgeBaseOptions? options = null) : IHostedService
+    KnowledgeBaseOptions options) : IHostedService
 {
     /// <summary>How many problems the refusal quotes before it summarises the rest.</summary>
     private const int QuotedProblems = 5;
@@ -45,7 +45,7 @@ public sealed class KnowledgeBaseStartupCheck(
             KnowledgeBaseLoader.ReviewedHashesFileName,
             problems.Count);
 
-        var intervalDays = options?.ReviewIntervalDays ?? new KnowledgeBaseOptions().ReviewIntervalDays;
+        var intervalDays = options.ReviewIntervalDays;
         var due = KnowledgeReview.Due(loaded.Articles, DateTimeOffset.UtcNow, intervalDays);
 
         if (due.Count > 0)

@@ -171,12 +171,8 @@ public interface IOperationsRepository
 {
     Task<IReadOnlyList<ReviewItem>> OpenReviewItemsAsync(int take, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// How many open items wait on a person, for the queue gauge and its alert. The default
-    /// counts the whole open list so a store without its own count still answers.
-    /// </summary>
-    async Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
-        (await OpenReviewItemsAsync(int.MaxValue, cancellationToken)).Count;
+    /// <summary>How many open items wait on a person, for the queue gauge and its alert.</summary>
+    Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// The newest recorded run of one scheduled sweep, or null when it never recorded one: the row

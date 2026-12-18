@@ -822,6 +822,9 @@ public sealed class OperatorServiceTests
         public Task<IReadOnlyList<ReviewItem>> OpenReviewItemsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ReviewItem>>([.. Items.Values]);
 
+        public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Items.Values.Count(item => item.Status == ReviewStatuses.Open));
+
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);
 

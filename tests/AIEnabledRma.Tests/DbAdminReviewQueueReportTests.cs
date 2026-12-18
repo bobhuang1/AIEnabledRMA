@@ -175,6 +175,9 @@ public sealed class DbAdminReviewQueueReportTests
         public Task<ReviewItem?> GetReviewItemAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult(Items.FirstOrDefault(item => item.Id == id));
 
+        public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Items.Count(item => item.Status == ReviewStatuses.Open));
+
         /// <summary>Not what this test is about; the sweep ledger has its own tests.</summary>
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);

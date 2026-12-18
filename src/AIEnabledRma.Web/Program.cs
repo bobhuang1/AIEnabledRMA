@@ -126,10 +126,7 @@ builder.Services.AddOptions<SmtpNotificationOptions>()
         $"{SmtpNotificationOptions.SectionName} needs Host, Port and FromAddress when Enabled is true.")
     .ValidateOnStart();
 
-if (builder.Configuration.GetSection(SmtpNotificationOptions.SectionName).Get<SmtpNotificationOptions>()?.Enabled == true)
-{
-    builder.Services.AddSingleton<ICustomerNotifier, SmtpCustomerNotifier>();
-}
+builder.Services.AddSingleton<ICustomerNotifier, SmtpCustomerNotifier>();
 
 // Abuse control for the POSTs an anonymous visitor can drive over and over: Start writes a
 // request and consumes a reference from the sequence, Triage spends a model call, and
@@ -464,7 +461,8 @@ static async Task<IResult> HealthDetailsAsync(
         {
             articleCount = index.Articles.Count,
             loadErrorCount = index.LoadErrors.Count,
-            reviewDueCount = KnowledgeReview.Due(index.Articles, clock.UtcNow, knowledgeOptions.Value.ReviewIntervalDays).Count,
+            reviewDueCount = index.Articles.Count(article =>
+                KnowledgeReview.IsDue(article, clock.UtcNow, knowledgeOptions.Value.ReviewIntervalDays)),
         },
         ai = new { provider = chatModel.ProviderName },
         reconciliation = await ReconciliationHealthAsync(operations, clock, cancellationToken),

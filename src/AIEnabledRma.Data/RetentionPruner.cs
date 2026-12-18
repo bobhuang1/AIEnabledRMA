@@ -1,4 +1,5 @@
 using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Rma;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIEnabledRma.Data;
@@ -113,9 +114,9 @@ public static class RetentionPruner
             // Only terminal returns: an open return is live work, whatever its age. Lines and
             // exclusions are removed by the database's cascading foreign keys with their request.
             var old = db.RmaRequests.Where(request =>
-                (request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Closed
-                 || request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Cancelled
-                 || request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Rejected)
+                (request.Status == RmaRequestStatus.Closed
+                 || request.Status == RmaRequestStatus.Cancelled
+                 || request.Status == RmaRequestStatus.Rejected)
                 && request.UpdatedAtUtc < cutoff);
             tables.Add(new PrunedTable(
                 RetentionTargets.BusinessRecords,

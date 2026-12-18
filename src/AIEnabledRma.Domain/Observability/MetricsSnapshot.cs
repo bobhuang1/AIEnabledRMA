@@ -99,45 +99,14 @@ public sealed class MetricsSnapshot : IDisposable
                      .GroupBy(entry => entry.Name, StringComparer.Ordinal)
                      .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
-            var name = PrometheusName(instrument.Key);
-            var description = instrument.First().Description;
-
-            text.Append("# HELP ").Append(name).Append(' ')
-                .Append(EscapeHelp(string.IsNullOrWhiteSpace(description) ? name : description))
-                .Append('\n');
-            text.Append("# TYPE ").Append(name).Append(" counter\n");
-
-            foreach (var entry in instrument.OrderBy(e => e.Labels, StringComparer.Ordinal))
-            {
-                text.Append(name);
-
-                if (entry.Labels.Length > 0)
-                {
-                    text.Append('{').Append(entry.Labels).Append('}');
-                }
-
-                text.Append(' ').Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
-            }
+            AppendFamily(text, instrument, PrometheusName(instrument.Key), "counter");
         }
 
         foreach (var instrument in _gauges.Values
                      .GroupBy(entry => entry.Name, StringComparer.Ordinal)
                      .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
-            var name = BaseName(instrument.Key);
-            var description = instrument.First().Description;
-
-            text.Append("# HELP ").Append(name).Append(' ')
-                .Append(EscapeHelp(string.IsNullOrWhiteSpace(description) ? name : description))
-                .Append('\n');
-            text.Append("# TYPE ").Append(name).Append(" gauge\n");
-
-            foreach (var entry in instrument.OrderBy(e => e.Labels, StringComparer.Ordinal))
-            {
-                text.Append(name);
-                AppendLabels(text, entry.Labels);
-                text.Append(' ').Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
-            }
+            AppendFamily(text, instrument, BaseName(instrument.Key), "gauge");
         }
 
         foreach (var instrument in _histograms.Values
@@ -209,6 +178,27 @@ public sealed class MetricsSnapshot : IDisposable
         }
 
         return name;
+    }
+
+    private static void AppendFamily(
+        StringBuilder text,
+        IEnumerable<Entry> entries,
+        string name,
+        string type)
+    {
+        var description = entries.First().Description;
+
+        text.Append("# HELP ").Append(name).Append(' ')
+            .Append(EscapeHelp(string.IsNullOrWhiteSpace(description) ? name : description))
+            .Append('\n');
+        text.Append("# TYPE ").Append(name).Append(' ').Append(type).Append('\n');
+
+        foreach (var entry in entries.OrderBy(e => e.Labels, StringComparer.Ordinal))
+        {
+            text.Append(name);
+            AppendLabels(text, entry.Labels);
+            text.Append(' ').Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        }
     }
 
     private static string FormatBoundary(double value) =>

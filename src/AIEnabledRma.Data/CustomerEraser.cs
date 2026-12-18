@@ -30,7 +30,7 @@ public sealed record CustomerErasureResult(
 /// </remarks>
 public static class CustomerEraser
 {
-    public static async Task<IReadOnlyList<Customer>> FindAsync(
+    private static async Task<IReadOnlyList<Customer>> FindAsync(
         RmaDbContext db,
         string email,
         CancellationToken cancellationToken)
