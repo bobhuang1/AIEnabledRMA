@@ -118,15 +118,17 @@ dotnet run --project tools/DbAdmin -- migrate
 dotnet run --project tools/DbAdmin -- seed
 ```
 
-`DbAdmin` commands: `migrate`, `migrations`, `seed` (only when the catalog is empty),
-`reset --force` (drop schema, migrate, seed, realign the RMA number sequence), `stats`,
-`refusals` (what the scope guard turned away, ranked — see below), `prune` (delete audit rows past
-their retention window — see below).
+`DbAdmin` commands: `migrate` (exits non-zero when any migration is still pending), `migrations`,
+`seed` (only when the catalog is empty), `reset --force` (drop schema, migrate, seed, realign the
+RMA number sequence), `stats`, `refusals` (what the scope guard turned away, ranked — see below),
+`prune` (delete rows past their retention window — see below), `erase-customer` (anonymise one
+customer and remove addresses, dry run by default) and `kb-review-due` (list knowledge articles due
+for review, exits non-zero when any are due).
 
 ### Retention
 
-Five tables are audit trails rather than business records, so each has a window after which its rows
-are deleted. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
+Five audit tables are kept for their retention window, and terminal returns are kept for seven
+years. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
 endpoint, for the same reason `migrate` and `seed` are not — a running site should never be a way to
 delete production data.
 
@@ -137,6 +139,7 @@ delete production data.
 | `review_items` | 90 days **after resolution** | `resolved_at_utc`; an open item is never pruned |
 | `webhook_events` | 90 days | the delivery (`received_at_utc`) |
 | `triage_refusals` | 365 days | the refusal (`at_utc`) |
+| `rma_requests` (closed, cancelled or rejected only) | 2555 days (seven years) | `updated_at_utc`; an open return is never pruned |
 
 `DbAdmin stats` prints these five tables after the business ones, because the number an operator wants
 before a prune run is how much has accumulated, not only how many returns exist. `--json` writes the
@@ -154,10 +157,15 @@ dotnet run --project tools/DbAdmin -- prune --webhook-events --apply     # one t
 
 The dry run is the default and prints the cutoff it would use and the rows it would lose per table, so
 `--apply` is a decision about a number somebody has seen rather than a guess. Naming no table prunes
-all five; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
+all six; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
 named", because with `--apply` that would quietly turn one table into the whole trail. Each delete is a
 range scan on the column the table already indexes for time, and the count and the delete are built
 from one query, so the report cannot promise a number the next command does not remove.
+
+`erase-customer --email <email> [--customer-id <guid>] [--apply]` anonymises the matching customer
+row, clears its personal fields, removes its address rows and leaves every return in place; the
+email becomes a non-deliverable address unique to the customer id. It is a dry run unless
+`--apply` is passed, and stops the service that emails the customer from reaching them again.
 
 `operator_actions` is tied to the return window on purpose: an action explains a decision for as long
 as that decision can be disputed, and keeping the return while deleting who moved it would leave the

@@ -3,6 +3,7 @@ using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Domain.Operations;
 
@@ -99,6 +100,12 @@ public static class ReviewSources
     public const string TriageLowConfidence = "triage-low-confidence";
     public const string PaymentFailed = "payment-failed";
 
+    /// <summary>A refund was recorded on a charge this host knows. Money moved back to the customer.</summary>
+    public const string PaymentRefunded = "payment-refunded";
+
+    /// <summary>The provider opened or closed a dispute on a charge. Money may be held or returned.</summary>
+    public const string PaymentDisputed = "payment-disputed";
+
     /// <summary>
     /// The provider and this database disagree about a transaction that already exists. Different
     /// from <see cref="PaymentFailed"/>, which is an authorisation the provider refused: nothing
@@ -165,6 +172,13 @@ public interface IOperationsRepository
     Task<IReadOnlyList<ReviewItem>> OpenReviewItemsAsync(int take, CancellationToken cancellationToken);
 
     /// <summary>
+    /// How many open items wait on a person, for the queue gauge and its alert. The default
+    /// counts the whole open list so a store without its own count still answers.
+    /// </summary>
+    async Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+        (await OpenReviewItemsAsync(int.MaxValue, cancellationToken)).Count;
+
+    /// <summary>
     /// The newest recorded run of one scheduled sweep, or null when it never recorded one: the row
     /// that tells a quiet night from a timer that stopped, for the health detail and the dashboard.
     /// </summary>
@@ -193,8 +207,13 @@ public sealed class OperatorService(
     IPaymentGateway payments,
     IUnitOfWork unitOfWork,
     IClock clock,
-    ILogger<OperatorService> logger)
+    ILogger<OperatorService> logger,
+    IOptions<OperatorMoneyOptions>? moneyOptions = null,
+    ICustomerRepository? customers = null,
+    ICustomerNotifier? notifier = null)
 {
+    private readonly decimal _captureLimit = (moneyOptions?.Value ?? new OperatorMoneyOptions()).MaxCaptureAmount;
+
     public Task<OperatorResult> MarkReceivedAsync(Guid rmaId, string operatorName, CancellationToken cancellationToken) =>
         OnRequestAsync(rmaId, operatorName, "receive", null, async request =>
         {
@@ -224,6 +243,15 @@ public sealed class OperatorService(
             if (string.IsNullOrEmpty(request.PaymentTransactionId) || request.DepositAmount <= 0)
             {
                 return new OperatorResult(false, "This return has no authorised repair fee to capture.");
+            }
+
+            if (request.DepositAmount > _captureLimit)
+            {
+                return new OperatorResult(
+                    false,
+                    $"The repair fee {request.DepositAmount:0.00} {request.CurrencyCode} is above the operator "
+                    + $"capture limit of {_captureLimit:0.00} {request.CurrencyCode}. A supervisor must raise "
+                    + "Operations:Money:MaxCaptureAmount or handle this return.");
             }
 
             var captured = await payments.CaptureAsync(request.PaymentTransactionId, cancellationToken);
@@ -372,6 +400,12 @@ public sealed class OperatorService(
         }
 
         logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, result.Succeeded ? "ok" : "refused");
+
+        if (result.Succeeded)
+        {
+            await NotifyAsync(request, cancellationToken);
+        }
+
         return result;
     }
 
@@ -430,7 +464,49 @@ public sealed class OperatorService(
         }
 
         logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, outcome!.Succeeded ? "ok" : "refused");
-        return outcome!;
+
+        if (outcome.Succeeded)
+        {
+            await NotifyAsync(request, cancellationToken);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// Tells the customer about a status change, after the change is stored. A missing customer,
+    /// an opt-out or a delivery failure is logged and never undoes the operator's action.
+    /// </summary>
+    private async Task NotifyAsync(RmaRequest request, CancellationToken cancellationToken)
+    {
+        if (notifier is null || customers is null || request.CustomerId is not { } customerId)
+        {
+            return;
+        }
+
+        try
+        {
+            var customer = await customers.GetByIdAsync(customerId, cancellationToken);
+            if (customer is null || !customer.EmailOptIn)
+            {
+                return;
+            }
+
+            await notifier.NotifyAsync(
+                CustomerNotifications.StatusChanged(
+                    customer.Email,
+                    customer.FirstName,
+                    request.RmaNumber,
+                    request.Status),
+                cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                failure,
+                "Could not send the status notification for {Rma}.",
+                request.RmaNumber);
+        }
     }
 
     private OperatorAction Action(string operatorName, string action, string target, string? detail, bool succeeded) => new()

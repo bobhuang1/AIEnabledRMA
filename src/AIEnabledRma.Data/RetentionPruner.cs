@@ -44,7 +44,7 @@ public static class RetentionPruner
             throw new ArgumentException("Name at least one table to prune.", nameof(targets));
         }
 
-        var tables = new List<PrunedTable>(5);
+        var tables = new List<PrunedTable>(6);
 
         if (targets.HasFlag(RetentionTargets.McpToolCalls))
         {
@@ -103,6 +103,23 @@ public static class RetentionPruner
             tables.Add(new PrunedTable(
                 RetentionTargets.TriageRefusals,
                 "triage_refusals",
+                cutoff,
+                await CountOrDeleteAsync(old, apply, cancellationToken)));
+        }
+
+        if (targets.HasFlag(RetentionTargets.BusinessRecords))
+        {
+            var cutoff = policy.BusinessRecordsBefore(now);
+            // Only terminal returns: an open return is live work, whatever its age. Lines and
+            // exclusions are removed by the database's cascading foreign keys with their request.
+            var old = db.RmaRequests.Where(request =>
+                (request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Closed
+                 || request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Cancelled
+                 || request.Status == AIEnabledRma.Domain.Rma.RmaRequestStatus.Rejected)
+                && request.UpdatedAtUtc < cutoff);
+            tables.Add(new PrunedTable(
+                RetentionTargets.BusinessRecords,
+                "rma_requests",
                 cutoff,
                 await CountOrDeleteAsync(old, apply, cancellationToken)));
         }

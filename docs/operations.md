@@ -25,6 +25,7 @@ key.
 | Backup credentials | `/etc/aienabledrma/rclone.conf`, `/etc/aienabledrma/backup.age.key` | the key must not travel with the objects it opens |
 | Database data | the `pgdata` volume | reach it through the `postgres` container; it publishes no port |
 | Certificates and ACME account | the `caddy-data` volume | deleting the volume means new issuance |
+| Data-protection keys | the `dataprotection` volume | operator sessions and antiforgery tokens survive a restart and several web instances (`DataProtection:KeyPath`) |
 | Backup, reconcile and alert units | `deploy/rma-backup.service`, `deploy/rma-backup.timer`, `deploy/rma-backup-freshness.service`, `deploy/rma-backup-freshness.timer`, `deploy/rma-reconcile.service`, `deploy/rma-reconcile.timer`, `rma-alert@.service` | backup 01:20 nightly, reconcile 02:40, freshness check 05:20; `OnFailure` sends one alert |
 
 The scheduled units run as `User=rma` in the `docker` group. Create that account once, and give it the
@@ -66,11 +67,12 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
 the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds four alert rules: a triage failure, a retrieval fallback, a failed payment, and a
-model that answers slower than twenty seconds. Each one names the section of this runbook to read
-next. The fourth reads the histogram beside the counters: `rma.chat.duration` is how long the model
-call took, and `rma.chat.tokens` is what the provider said it used, so the cost and the wait of a real
-provider are numbers rather than a guess.
+`rules.yml` holds five alert rules: a triage failure, a retrieval fallback, a failed payment, a
+model that answers slower than twenty seconds, and a human-review queue above ten items for thirty
+minutes. Each one names the section of this runbook to read next. The fourth reads the histogram
+beside the counters: `rma.chat.duration` is how long the model call took, and `rma.chat.tokens` is
+what the provider said it used, so the cost and the wait of a real provider are numbers rather
+than a guess.
 
 The scrape target is rendered from `RMA_WEB_HOST` rather than committed; run this on the monitoring
 host, then reload Prometheus:
@@ -134,6 +136,28 @@ It prints p50, p95 and the maximum latency, the statuses it saw, and how many re
 limiter answered with 429. A burst of GETs measures the read path; a burst of POSTs measures the
 limiter as much as the server, and both are worth knowing before a launch. It exits non-zero only when
 a request got a 5xx: a 429 is the limiter working.
+
+### Retention, erasure and article review
+
+Audit rows and terminal returns past their window are deleted by `prune`, dry run by default:
+
+```bash
+$COMPOSE run --rm reconcile-payments prune
+$COMPOSE run --rm reconcile-payments prune --business-records --apply
+```
+
+A customer's personal details are anonymised in place and their address rows removed with
+`erase-customer`; returns stay for accounting. The dry run prints the masked match first:
+
+```bash
+$COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com
+$COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com --apply
+```
+
+Successive wizard submits are counted in the database, so all web instances share one allowance.
+A knowledge article whose `reviewed_at` is older than the configured interval produces a startup
+warning, a row on the operator dashboard, a count in the `/health` detail and a `kb-review-due`
+listing on the host checkout.
 
 ### Route an alert
 
@@ -203,9 +227,10 @@ internal CA against two local upstream stubs. CI runs it after `verify-alerts.sh
 scripts/prod-release.sh
 ```
 
-This runs `scripts/prod-up.sh`, which names the commit in `GIT_REVISION` and runs
-`up -d --build`. Then it records the release in `deploy/releases.log`: one line with the UTC time,
-the commit, and the image reference and image id of `web`, `mcp` and `rag`.
+This runs `scripts/prod-up.sh`, which names the commit in `GIT_REVISION`, builds the images, runs
+the one-shot `migrate` service (`DbAdmin migrate`), and only then runs `up -d --no-build`. Then it
+records the release in `deploy/releases.log`: one line with the UTC time, the commit, and the image
+reference and image id of `web`, `mcp` and `rag`.
 
 It refuses, and writes nothing, when a service is not running, when an image carries no commit, or
 when the three images name two different commits. A record that names part of the pack cannot be
@@ -232,12 +257,16 @@ needs, but `docker image prune -a` removes those tags, and the way back with the
    `reviewed_by` and a `reviewed_at` on every article; a new article without them stops the host
    with an error that names the file.
 4. `$COMPOSE logs proxy --tail 20` has no certificate error.
+5. When `SMTP_ENABLED` is true, one confirmed return sends a confirmation email to the customer.
 
 The old containers keep running until the new images are built successfully. A failed build leaves
 the previous release in service, and the release record is not touched. Fix the build, then repeat.
 
-A deploy does not change the database content. A corpus change needs a new image, because the RAG
-host reads the corpus at startup.
+A deploy applies pending migrations before the new containers start. The migrate step exits
+non-zero when any migration is still pending, and the deploy stops before `up`, so the old
+containers stay in service. Migrations are forward-only: roll back code only as described in the
+rollback section. A corpus change needs a new image, because the RAG host reads the corpus at
+startup.
 
 ### When to roll back instead of debug
 

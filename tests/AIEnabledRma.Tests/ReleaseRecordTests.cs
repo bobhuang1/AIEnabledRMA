@@ -206,7 +206,7 @@ public sealed class ReleaseRecordTests
         Assert.True(result.ExitCode == 0, result.Error);
 
         var calls = host.Calls();
-        var build = Array.FindIndex(calls, call => call.Contains(" up -d --build", StringComparison.Ordinal));
+        var build = Array.FindIndex(calls, call => call.EndsWith(" build", StringComparison.Ordinal));
 
         Assert.True(build >= 0, $"the stub never saw the build: {string.Join(" | ", calls)}");
 

@@ -101,6 +101,8 @@ public static class RmaDataServiceCollectionExtensions
         services.AddScoped<IEligibilityService, RmaPolicyEvaluator>();
         services.AddScoped<AIEnabledRma.Domain.Operations.IOperationsRepository, EfOperationsRepository>();
         services.AddSingleton<AIEnabledRma.Domain.Operations.IReviewQueue, EfReviewQueue>();
+        services.AddScoped<AIEnabledRma.Domain.Operations.IWizardOfferStore, EfWizardOfferStore>();
+        services.AddSingleton<AIEnabledRma.Domain.Operations.IRateLimitStore, SharedRateLimitStore>();
 
         // Scoped, because the ledger's answer is a database primary key and the insert has to run on
         // the request's own context: a singleton would share one context between concurrent

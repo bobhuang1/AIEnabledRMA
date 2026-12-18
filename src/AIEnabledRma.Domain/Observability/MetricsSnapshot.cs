@@ -25,6 +25,7 @@ namespace AIEnabledRma.Domain.Observability;
 public sealed class MetricsSnapshot : IDisposable
 {
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Entry> _gauges = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, HistogramEntry> _histograms = new(StringComparer.Ordinal);
     private readonly MeterListener _listener;
 
@@ -44,6 +45,16 @@ public sealed class MetricsSnapshot : IDisposable
         _listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
             var labels = Labels(tags);
+
+            if (instrument is Gauge<long>)
+            {
+                var gauge = _gauges.GetOrAdd(
+                    $"{instrument.Name}|{labels}",
+                    _ => new Entry(instrument.Name, labels, instrument.Description, instrument.Unit));
+                gauge.Set(value);
+                return;
+            }
+
             var entry = _entries.GetOrAdd(
                 $"{instrument.Name}|{labels}",
                 _ => new Entry(instrument.Name, labels, instrument.Description, instrument.Unit));
@@ -109,6 +120,26 @@ public sealed class MetricsSnapshot : IDisposable
             }
         }
 
+        foreach (var instrument in _gauges.Values
+                     .GroupBy(entry => entry.Name, StringComparer.Ordinal)
+                     .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var name = BaseName(instrument.Key);
+            var description = instrument.First().Description;
+
+            text.Append("# HELP ").Append(name).Append(' ')
+                .Append(EscapeHelp(string.IsNullOrWhiteSpace(description) ? name : description))
+                .Append('\n');
+            text.Append("# TYPE ").Append(name).Append(" gauge\n");
+
+            foreach (var entry in instrument.OrderBy(e => e.Labels, StringComparer.Ordinal))
+            {
+                text.Append(name);
+                AppendLabels(text, entry.Labels);
+                text.Append(' ').Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            }
+        }
+
         foreach (var instrument in _histograms.Values
                      .GroupBy(entry => entry.Name, StringComparer.Ordinal)
                      .OrderBy(group => group.Key, StringComparer.Ordinal))
@@ -157,8 +188,11 @@ public sealed class MetricsSnapshot : IDisposable
     /// <c>rma.triage.outcomes</c> is the instrument's name; a counter's series ends in
     /// <c>_total</c>, and a dot is not a character a metric name may carry.
     /// </summary>
-    private static string PrometheusName(string instrument) =>
-        instrument.Replace('.', '_').Replace('-', '_') + "_total";
+    private static string PrometheusName(string instrument) => BaseName(instrument) + "_total";
+
+    /// <summary>The instrument name in the metric-name alphabet, without a suffix.</summary>
+    private static string BaseName(string instrument) =>
+        instrument.Replace('.', '_').Replace('-', '_');
 
     /// <summary>
     /// A histogram's Prometheus name carries its unit, so seconds become <c>_seconds</c>. The alert
@@ -166,7 +200,7 @@ public sealed class MetricsSnapshot : IDisposable
     /// </summary>
     private static string PrometheusHistogramName(string instrument, string? unit)
     {
-        var name = instrument.Replace('.', '_').Replace('-', '_');
+        var name = BaseName(instrument);
 
         if (string.Equals(unit, "s", StringComparison.OrdinalIgnoreCase)
             && !name.EndsWith("_seconds", StringComparison.Ordinal))
@@ -236,6 +270,8 @@ public sealed class MetricsSnapshot : IDisposable
         public long Value => Interlocked.Read(ref _value);
 
         public void Add(long value) => Interlocked.Add(ref _value, value);
+
+        public void Set(long value) => Interlocked.Exchange(ref _value, value);
     }
 
     private sealed class HistogramEntry

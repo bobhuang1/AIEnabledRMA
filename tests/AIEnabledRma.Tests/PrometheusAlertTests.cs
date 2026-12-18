@@ -66,6 +66,22 @@ public sealed class PrometheusAlertTests
     }
 
     /// <summary>
+    /// The review-queue rule reads a gauge rather than a counter, so its name carries no
+    /// <c>_total</c> suffix. The instrument has to exist in <c>RmaMetrics</c> and be declared as a
+    /// gauge, because a rule over a name nothing emits stays silent for ever.
+    /// </summary>
+    [Fact]
+    public void The_review_queue_rule_reads_the_gauge_the_host_declares()
+    {
+        var metrics = RepositoryFile(MetricsSourcePath);
+        var rules = RepositoryFile(RulesPath);
+
+        Assert.Contains("rma_review_queue_open > 10", rules, StringComparison.Ordinal);
+        Assert.Contains("Gauge<long> ReviewQueueOpen", metrics, StringComparison.Ordinal);
+        Assert.Contains("\"rma.review.queue.open\"", metrics, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A selector value is a series: <c>outcome="failed"</c> matches nothing unless the host counts a
     /// failure under that exact string. The sets come from the source, so a renamed constant — the
     /// labels are the constants <c>RmaMetrics</c> declares — fails here instead of producing a rule
@@ -201,9 +217,10 @@ public sealed class PrometheusAlertTests
 
         var alerts = Alerts();
 
-        // One rule per counter, plus one for the model's own wait, so a rule that stops existing is a
-        // missing alert and not a shorter file: triage, retrieval, payment, slow provider.
-        Assert.Equal(4, alerts.Count);
+        // One rule per counter, one for the model's own wait and one for the review-queue gauge, so a
+        // rule that stops existing is a missing alert and not a shorter file: triage, retrieval,
+        // payment, slow provider, review backlog.
+        Assert.Equal(5, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {

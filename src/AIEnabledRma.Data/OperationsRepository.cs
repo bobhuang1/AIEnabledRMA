@@ -14,6 +14,9 @@ public sealed class EfOperationsRepository(RmaDbContext db) : IOperationsReposit
             .Take(take)
             .ToListAsync(cancellationToken);
 
+    public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+        db.ReviewItems.CountAsync(r => r.Status == ReviewStatuses.Open, cancellationToken);
+
     public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
         db.SweepRuns
             .AsNoTracking()

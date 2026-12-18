@@ -3,6 +3,7 @@ using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Rag;
+using AIEnabledRma.Rag.Knowledge;
 using AIEnabledRma.Rag.Store;
 using AIEnabledRma.Web.Security;
 using Microsoft.AspNetCore.Authentication;
@@ -23,6 +24,7 @@ public sealed class OperatorController(
     IOperationsRepository operations,
     IRmaRepository requests,
     KnowledgeIndexHolder knowledge,
+    IOptions<KnowledgeBaseOptions> knowledgeOptions,
     IOptions<OperatorAuthOptions> authOptions,
     IClock clock,
     IServiceProvider services) : Controller
@@ -60,6 +62,10 @@ public sealed class OperatorController(
         }
 
         var lastSweep = await operations.LastSweepAsync(SweepSources.PaymentReconciliation, cancellationToken);
+        var reviewIntervalDays = knowledgeOptions.Value.ReviewIntervalDays;
+        var reviewDue = KnowledgeReview.Due(knowledge.Current.Articles, clock.UtcNow, reviewIntervalDays)
+            .Select(a => (a.Id, a.Title, a.ReviewedAt))
+            .ToList();
 
         return View(new OperatorDashboard
         {
@@ -77,6 +83,8 @@ public sealed class OperatorController(
                 .ToList(),
             Requests = await operations.RequestsInStatusAsync(Waiting, 100, cancellationToken),
             UnreviewedArticles = knowledge.Current.Articles.Where(a => a.ReviewedBy is null || a.ReviewedAt is null).Select(a => (a.Id, a.Title, a.ContentHash)).ToList(),
+            ReviewDueArticles = reviewDue,
+            ReviewIntervalDays = reviewIntervalDays,
             KnowledgeLoadErrors = knowledge.Current.LoadErrors,
             CaseReportJson = caseReport,
             RecentActions = await operations.RecentActionsAsync(25, cancellationToken),
@@ -200,6 +208,10 @@ public sealed record OperatorDashboard
     public required IReadOnlyList<RmaRequest> Requests { get; init; }
 
     public required IReadOnlyList<(string Id, string Title, string ContentHash)> UnreviewedArticles { get; init; }
+
+    public required IReadOnlyList<(string Id, string Title, DateTimeOffset? ReviewedAt)> ReviewDueArticles { get; init; }
+
+    public required int ReviewIntervalDays { get; init; }
 
     public required IReadOnlyList<string> KnowledgeLoadErrors { get; init; }
 

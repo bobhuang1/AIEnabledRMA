@@ -2,13 +2,13 @@ using System.Text.Json;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
 using AIEnabledRma.Web.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 
 namespace AIEnabledRma.Web.Controllers;
@@ -39,8 +39,9 @@ public sealed class RmaWizardController(
     IConfiguration configuration,
     TimeProvider timeProvider,
     Microsoft.Extensions.Options.IOptions<WizardOptions> wizardOptions,
-    Microsoft.Extensions.Caching.Memory.IMemoryCache chooserOffers) : Controller
+    IWizardOfferStore chooserOffers) : Controller
 {
+    private static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(15);
     /// <summary>Where the answer the assistant gave travels to the details step.</summary>
     private const string TriageAnswerKey = "rma-triage-answer";
 
@@ -105,7 +106,7 @@ public sealed class RmaWizardController(
             .OrderByDescending(c => CustomerProjection.IsExactContactMatch(form.Customer, c))
             .ToList();
 
-        var offers = customerMatches
+        var accountOffers = customerMatches
             .Select(c => new CustomerMatchView(
                 c.Id,
                 CustomerProjection.MaskName(c.FirstName, c.LastName),
@@ -114,22 +115,20 @@ public sealed class RmaWizardController(
             .ToList();
 
         // The POST has to know which accounts were offered so a rewritten id is refused.
-        // The list is held server-side under an opaque key: it is not customer data worth
-        // a cookie round trip, and a client that drops or rewrites the key gets the start
-        // page rather than an account it was never offered.
+        // The list is held server-side under an opaque key, in the database so every web
+        // instance can read it: it is not customer data worth a cookie round trip, and a
+        // client that drops or rewrites the key gets the start page rather than an account it
+        // was never offered.
         var offer = Guid.NewGuid().ToString("N");
         // The identifiers travel with the offer, so the chooser acts on the units this visitor
         // typed (at most 50) rather than on whatever a rewritten form posts back (plan S6).
-        // Size 1 per entry against the cache's SizeLimit bounds the memory a flood of starts
-        // can take (plan S7).
-        chooserOffers.Set(
-            OfferKey(offer),
-            new ChooserOffer(offers, identifiers),
-            new Microsoft.Extensions.Caching.Memory.MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
-                Size = 1,
-            });
+        var now = timeProvider.GetUtcNow();
+        await chooserOffers.SaveAsync(
+            offer,
+            JsonSerializer.Serialize(new ChooserOffer(accountOffers, identifiers)),
+            now.Add(OfferLifetime),
+            now,
+            cancellationToken);
 
         return RedirectToAction(nameof(ChooseCustomer), new
         {
@@ -144,11 +143,11 @@ public sealed class RmaWizardController(
     /// returns history.
     /// </summary>
     [HttpGet]
-    public IActionResult ChooseCustomer(string? offer, string? region)
+    public async Task<IActionResult> ChooseCustomer(string? offer, string? region, CancellationToken cancellationToken)
     {
         // An unknown or expired offer is not a chooser: the POST would refuse it, so the GET
         // sends the visitor back to Start rather than rendering a form that cannot be submitted.
-        var offered = Offered(offer);
+        var offered = await OfferedAsync(offer, cancellationToken);
         if (offered is null)
         {
             return RedirectToAction(nameof(Start));
@@ -161,17 +160,27 @@ public sealed class RmaWizardController(
             region));
     }
 
-    private static string OfferKey(string offer) => $"rma-chooser:{offer}";
-
     /// <summary>What a visitor was shown on the chooser: the accounts and the units they typed.</summary>
-    private sealed record ChooserOffer(IReadOnlyList<CustomerMatchView> Accounts, IReadOnlyList<string> Identifiers);
+    public sealed record ChooserOffer(IReadOnlyList<CustomerMatchView> Accounts, IReadOnlyList<string> Identifiers);
 
-    private ChooserOffer? Offered(string? offer) =>
-        !string.IsNullOrWhiteSpace(offer)
-        && chooserOffers.TryGetValue(OfferKey(offer), out var cached)
-        && cached is ChooserOffer chosen
-            ? chosen
-            : null;
+    private async Task<ChooserOffer?> OfferedAsync(string? offer, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(offer))
+        {
+            return null;
+        }
+
+        try
+        {
+            var payload = await chooserOffers.GetAsync(offer, timeProvider.GetUtcNow(), cancellationToken);
+
+            return payload is null ? null : JsonSerializer.Deserialize<ChooserOffer>(payload);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -188,7 +197,7 @@ public sealed class RmaWizardController(
         // An empty id is the "no account is mine" choice, and it is only available to a visitor
         // who was shown the chooser. Without that, an unknown email would be a different
         // response from a known one.
-        var offered = Offered(offer);
+        var offered = await OfferedAsync(offer, cancellationToken);
         if (offered is null)
         {
             return RedirectToAction(nameof(Start));

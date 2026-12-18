@@ -34,7 +34,7 @@
 @if (address is not null)
 {
     <div class="card">
-        <h3>Shipping to</h3>
+        <h2>Shipping to</h2>
         @* Masked: this page is reachable by anyone holding the request link. *@
         <p>
             @if (!string.IsNullOrWhiteSpace(address.Label))
@@ -47,7 +47,7 @@
 }
 
 <div class="card">
-    <h3>Items</h3>
+    <h2>Items</h2>
     <table>
         <caption class="visually-hidden">The items in this return, their serial numbers and the problem you described</caption>
         <thead>
@@ -71,7 +71,7 @@
 </div>
 
 <div class="card">
-    <h3>Cost</h3>
+    <h2>Cost</h2>
     <dl class="summary">
         @if (Model.IsPaidRepair)
         {

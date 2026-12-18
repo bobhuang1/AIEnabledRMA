@@ -284,6 +284,166 @@ public sealed class BrowserChatTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// Walks the paid path in the browser and audits every rendered page against the accessibility
+    /// baseline: language, title, one visible h1, no skipped heading level, accessible names on
+    /// controls, links and buttons, captioned tables, alt text on images, no positive tabindex and
+    /// no duplicate ids.
+    /// </summary>
+    [Fact(Timeout = 300_000)]
+    public async Task Every_wizard_page_meets_the_accessibility_baseline_in_the_browser()
+    {
+        await using var session = await OpenAsync(TestContext.Current.CancellationToken);
+        var page = session.Page;
+
+        await page.GotoAsync("/RmaWizard/Start");
+        await AuditAccessibilityAsync(page, "Start");
+
+        await page.FillAsync("input[name='Customer']", CustomerEmail);
+        await page.FillAsync("textarea[name='Identifiers']", PaidRepairSerial);
+        await SubmitAsync(page);
+
+        await page.WaitForSelectorAsync("input[name='customerId']");
+        await AuditAccessibilityAsync(page, "ChooseCustomer");
+
+        await page.CheckAsync("input[name='customerId']");
+        await page.ClickAsync("button:has-text('Use this account')");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+        await WaitForTextAsync(page, "What is going wrong?");
+        await AuditAccessibilityAsync(page, "Triage");
+
+        await page.FillAsync("textarea[name='Statement']", UnresolvedStatement);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Describe the problem");
+        await AuditAccessibilityAsync(page, "Problems");
+
+        await page.FillAsync("textarea[name='Lines[0].Description']", "Screen stays black although the fan is running.");
+        await page.FillAsync("input[name='Lines[0].WhatCustomerTried']", "Reseated the cable and tried a second outlet.");
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Where should we send the replacement?");
+        await AuditAccessibilityAsync(page, "Shipping");
+
+        await page.FillAsync("input[name='FreeTextAddress']", Address);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "One more step");
+        await AuditAccessibilityAsync(page, "Payment");
+
+        await page.FillAsync("input[name='PaymentMethodToken']", "tok_test");
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Check this over");
+        await AuditAccessibilityAsync(page, "Confirm");
+
+        await SubmitAsync(page);
+        await WaitForTextAsync(page, "Your return is confirmed");
+        await AuditAccessibilityAsync(page, "Outcome");
+
+        Assert.Empty(session.Errors);
+    }
+
+    private static async Task AuditAccessibilityAsync(IPage page, string step)
+    {
+        var issues = await page.EvaluateAsync<string[]>("""
+            () => {
+            const issues = [];
+            const root = document.documentElement;
+
+            if (!root.getAttribute('lang')) issues.push('html has no lang attribute');
+            if (!document.title.trim()) issues.push('document has no title');
+
+            const visible = el => {
+                const style = getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            };
+
+            const h1s = [...document.querySelectorAll('h1')].filter(visible);
+            if (h1s.length !== 1) issues.push(`expected one visible h1, found ${h1s.length}`);
+
+            const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(visible);
+            let previous = 0;
+            for (const heading of headings) {
+                const level = Number(heading.tagName.slice(1));
+                if (previous > 0 && level > previous + 1) {
+                    issues.push(`heading level skipped from h${previous} to h${level}: ${heading.textContent.trim().slice(0, 40)}`);
+                }
+                previous = level;
+            }
+
+            const accessibleName = el => {
+                if (el.getAttribute('aria-label')) return el.getAttribute('aria-label').trim();
+                const labelledBy = el.getAttribute('aria-labelledby');
+                if (labelledBy) {
+                    const text = labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+                    if (text) return text;
+                }
+                if (el.labels && el.labels.length > 0) {
+                    const text = [...el.labels].map(label => label.textContent ?? '').join(' ').trim();
+                    if (text) return text;
+                }
+                return (el.textContent ?? '').trim() || (el.getAttribute('title') ?? '').trim();
+            };
+
+            for (const control of document.querySelectorAll('input:not([type="hidden"]), select, textarea')) {
+                if (visible(control) && !accessibleName(control)) {
+                    issues.push(`form control has no accessible name: ${control.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const button of document.querySelectorAll('button')) {
+                if (visible(button) && !accessibleName(button)) {
+                    issues.push(`button has no accessible name: ${button.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const link of document.querySelectorAll('a[href]')) {
+                if (visible(link) && !accessibleName(link)) {
+                    issues.push(`link has no accessible name: ${link.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const table of document.querySelectorAll('table')) {
+                const caption = table.querySelector('caption')?.textContent?.trim();
+                const label = table.getAttribute('aria-label')?.trim();
+                const labelledBy = table.getAttribute('aria-labelledby')?.trim();
+                if (!caption && !label && !labelledBy) {
+                    issues.push(`table has no caption or aria-label: ${table.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const image of document.querySelectorAll('img')) {
+                if (!image.hasAttribute('alt')) issues.push(`image has no alt attribute: ${image.outerHTML.slice(0, 80)}`);
+            }
+
+            for (const element of document.querySelectorAll('[tabindex]')) {
+                if (Number(element.getAttribute('tabindex')) > 0) {
+                    issues.push(`positive tabindex on element: ${element.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            const ids = new Map();
+            for (const element of document.querySelectorAll('[id]')) {
+                const id = element.id;
+                if (!id) continue;
+                ids.set(id, (ids.get(id) ?? 0) + 1);
+            }
+            for (const [id, count] of ids) {
+                if (count > 1) issues.push(`duplicate id: ${id} (${count} times)`);
+            }
+
+            return issues;
+            }
+            """);
+
+        Assert.True(
+            issues.Length == 0,
+            $"{step} at {page.Url} has accessibility issues:{Environment.NewLine}{string.Join(Environment.NewLine, issues)}");
+    }
+
+    /// <summary>
     /// The host and a browser, or a skip. The browser is checked first, so a machine without one does
     /// not start a database connection and a host it cannot use.
     /// </summary>

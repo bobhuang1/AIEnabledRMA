@@ -22,6 +22,55 @@ namespace AIEnabledRma.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("AIEnabledRma.Data.RateLimitWindow", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("key");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<DateTimeOffset>("WindowStartUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_start_utc");
+
+                    b.HasKey("Key")
+                        .HasName("pk_rate_limit_windows");
+
+                    b.HasIndex("WindowStartUtc")
+                        .HasDatabaseName("ix_rate_limit_windows_start");
+
+                    b.ToTable("rate_limit_windows", (string)null);
+                });
+
+            modelBuilder.Entity("AIEnabledRma.Data.WizardOffer", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payload");
+
+                    b.HasKey("Key")
+                        .HasName("pk_wizard_offers");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("ix_wizard_offers_expires");
+
+                    b.ToTable("wizard_offers", (string)null);
+                });
+
             modelBuilder.Entity("AIEnabledRma.Domain.Catalog.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -767,8 +816,8 @@ namespace AIEnabledRma.Data.Migrations
                     b.Property<bool>("RequiresPayment")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
-                        .HasColumnName("requires_payment")
-                        .HasDefaultValue(false);
+                        .HasDefaultValue(false)
+                        .HasColumnName("requires_payment");
 
                     b.Property<Guid>("RmaRequestId")
                         .HasColumnType("uuid")

@@ -2,7 +2,7 @@
 # environment (an .env file kept out of git, or the orchestrator's secret store); every one marked
 # :? must be set or compose refuses to start. Nothing but the TLS proxy is published.
 #
-#   scripts/prod-up.sh          # the deploy path: resolves the commit, then `up -d --build`
+#   scripts/prod-up.sh          # the deploy path: resolves the commit, builds, migrates, then `up -d`
 #   scripts/prod-up.sh ps       # any compose subcommand, same environment and the same revision
 #
 # A bare `docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build` still runs, and
@@ -144,6 +144,18 @@ services:
       Embeddings__Model: ${EMBEDDINGS_MODEL:-nomic-embed-text}
       Embeddings__Dimensions: ${EMBEDDINGS_DIMENSIONS:-768}
       Embeddings__ApiKey: ${EMBEDDINGS_API_KEY:-}
+      # Data-protection keys survive a restart and are shared by several web instances.
+      DataProtection__KeyPath: /var/lib/rma/keys
+      # Optional customer notifications; off unless SMTP_ENABLED is set to true.
+      Notifications__Smtp__Enabled: ${SMTP_ENABLED:-false}
+      Notifications__Smtp__Host: ${SMTP_HOST:-}
+      Notifications__Smtp__Port: ${SMTP_PORT:-587}
+      Notifications__Smtp__FromAddress: ${SMTP_FROM:-}
+      Notifications__Smtp__FromName: ${SMTP_FROM_NAME:-Returns}
+      Notifications__Smtp__UserName: ${SMTP_USERNAME:-}
+      Notifications__Smtp__Password: ${SMTP_PASSWORD:-}
+    volumes:
+      - dataprotection:/var/lib/rma/keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -205,6 +217,23 @@ services:
       retries: 6
       start_period: 20s
 
+  # Schema migration, one-shot, run by scripts/prod-up.sh before the new web containers start.
+  # Behind the `ops` profile, so a plain `up` does not start it; restart: "no" because a finished
+  # migration is not a crashed one.
+  migrate:
+    <<: *hardening
+    restart: "no"
+    build:
+      <<: *app-build
+      dockerfile: tools/DbAdmin/Dockerfile
+    profiles: ["ops"]
+    environment:
+      <<: *app-env
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # Payments reconciliation, one-shot. A lost webhook is the quiet failure this exists for: the
   # provider holds the money and the return still says authorised, and nothing records that anybody
   # asked. It used to run only when somebody typed it, so the deploy runs this on a timer instead.
@@ -235,6 +264,7 @@ volumes:
   pgdata:
   caddy-data:
   caddy-config:
+  dataprotection:
 
 # A fixed subnet, so the proxy's address (172.30.0.2) is known to the web host. The dynamic pool
 # starts at .128: Docker hands out addresses from the low end of the subnet, so a service started

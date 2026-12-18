@@ -19,7 +19,8 @@ namespace AIEnabledRma.Rag;
 public sealed class KnowledgeBaseStartupCheck(
     KnowledgeBaseLoadResult loaded,
     IHostEnvironment environment,
-    ILogger<KnowledgeBaseStartupCheck> logger) : IHostedService
+    ILogger<KnowledgeBaseStartupCheck> logger,
+    KnowledgeBaseOptions? options = null) : IHostedService
 {
     /// <summary>How many problems the refusal quotes before it summarises the rest.</summary>
     private const int QuotedProblems = 5;
@@ -43,6 +44,19 @@ public sealed class KnowledgeBaseStartupCheck(
             verification.ManifestEntries,
             KnowledgeBaseLoader.ReviewedHashesFileName,
             problems.Count);
+
+        var intervalDays = options?.ReviewIntervalDays ?? new KnowledgeBaseOptions().ReviewIntervalDays;
+        var due = KnowledgeReview.Due(loaded.Articles, DateTimeOffset.UtcNow, intervalDays);
+
+        if (due.Count > 0)
+        {
+            logger.LogWarning(
+                "Knowledge base review is due for {Due} of {Articles} article(s) (last reviewed more than {Days} day(s) ago, or never): {Ids}.",
+                due.Count,
+                loaded.Articles.Count,
+                intervalDays,
+                string.Join(", ", due.Take(10).Select(article => article.Id)));
+        }
 
         if (problems.Count == 0)
         {

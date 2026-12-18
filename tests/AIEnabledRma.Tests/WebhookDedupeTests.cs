@@ -66,6 +66,27 @@ public sealed class WebhookDedupeTests
     }
 
     [Fact]
+    public async Task A_signed_refund_files_a_payment_refunded_item_with_its_amount()
+    {
+        const string refund = """
+            {"id":"evt_refund","type":"charge.refunded","data":{"object":{"id":"ch_refund","payment_intent":"pi_refund","amount_refunded":6900,"currency":"usd","metadata":{"rma_number":"RMA-2026-00007"}}}}
+            """;
+        var ledger = new RecordingLedger();
+
+        await using var factory = new StripeFactory(ledger);
+        using var client = factory.CreateClient();
+
+        var response = await PostSignedAsync(client, refund);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var effect = Assert.Single(ledger.Effects);
+        Assert.Equal(ReviewSources.PaymentRefunded, effect.Item.Source);
+        Assert.Equal(69m, effect.Item.ProviderAmount);
+        Assert.Equal("USD", effect.Item.ProviderCurrencyCode);
+        Assert.Equal("RMA-2026-00007", effect.RmaNumber);
+    }
+
+    [Fact]
     public async Task A_delivery_of_a_different_event_is_still_processed()
     {
         var ledger = new RecordingLedger();

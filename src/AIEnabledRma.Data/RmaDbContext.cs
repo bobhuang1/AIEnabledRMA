@@ -43,6 +43,10 @@ public sealed class RmaDbContext(DbContextOptions<RmaDbContext> options) : DbCon
 
     public DbSet<TriageRefusal> TriageRefusals => Set<TriageRefusal>();
 
+    public DbSet<WizardOffer> WizardOffers => Set<WizardOffer>();
+
+    public DbSet<RateLimitWindow> RateLimitWindows => Set<RateLimitWindow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // snake_case naming is applied by UseSnakeCaseNamingConvention() on the options
@@ -394,6 +398,29 @@ public sealed class OperatorActionConfiguration : IEntityTypeConfiguration<Opera
         builder.Property(a => a.Target).HasMaxLength(64).IsRequired();
         builder.Property(a => a.Detail).HasMaxLength(2000);
         builder.HasIndex(a => a.AtUtc).HasDatabaseName("ix_operator_actions_at");
+    }
+}
+
+public sealed class WizardOfferConfiguration : IEntityTypeConfiguration<WizardOffer>
+{
+    public void Configure(EntityTypeBuilder<WizardOffer> builder)
+    {
+        builder.ToTable("wizard_offers");
+        builder.HasKey(offer => offer.Key);
+        builder.Property(offer => offer.Key).HasMaxLength(64).IsRequired();
+        builder.Property(offer => offer.Payload).IsRequired();
+        builder.HasIndex(offer => offer.ExpiresAtUtc).HasDatabaseName("ix_wizard_offers_expires");
+    }
+}
+
+public sealed class RateLimitWindowConfiguration : IEntityTypeConfiguration<RateLimitWindow>
+{
+    public void Configure(EntityTypeBuilder<RateLimitWindow> builder)
+    {
+        builder.ToTable("rate_limit_windows");
+        builder.HasKey(window => window.Key);
+        builder.Property(window => window.Key).HasMaxLength(256).IsRequired();
+        builder.HasIndex(window => window.WindowStartUtc).HasDatabaseName("ix_rate_limit_windows_start");
     }
 }
 

@@ -159,7 +159,8 @@ public sealed partial class RmaWorkflow(
     IClock clock,
     ILogger<RmaWorkflow> logger,
     IReviewQueue? reviewQueue = null,
-    ICustomerRepository? customerRepository = null) : IRmaWorkflow
+    ICustomerRepository? customerRepository = null,
+    ICustomerNotifier? notifier = null) : IRmaWorkflow
 {
     private readonly RmaPolicyOptions _policy = policyOptions.Value;
 
@@ -939,7 +940,7 @@ public sealed partial class RmaWorkflow(
         // The check and the status write are one transaction with the device rows locked: two
         // returns carrying the same unit confirmed at the same instant both saw no other
         // in-flight return and both became AwaitingShipment.
-        return await unitOfWork.ExecuteInTransactionAsync(
+        var confirmation = await unitOfWork.ExecuteInTransactionAsync(
             async () =>
             {
                 var deviceIds = request.Lines.Select(l => l.DeviceId).Distinct().ToList();
@@ -983,6 +984,45 @@ public sealed partial class RmaWorkflow(
                 };
             },
             cancellationToken);
+
+        if (confirmation.Outcome == StepOutcome.Completed)
+        {
+            await NotifyConfirmedAsync(request, cancellationToken);
+        }
+
+        return confirmation;
+    }
+
+    /// <summary>
+    /// Emails the confirmation after the transaction committed. A mail failure is logged and the
+    /// confirmed return stands: the customer still has the reference on the page.
+    /// </summary>
+    private async Task NotifyConfirmedAsync(RmaRequest request, CancellationToken cancellationToken)
+    {
+        if (notifier is null || customerRepository is null || request.CustomerId is not { } customerId)
+        {
+            return;
+        }
+
+        try
+        {
+            var customer = await customerRepository.GetByIdAsync(customerId, cancellationToken);
+            if (customer is null || !customer.EmailOptIn)
+            {
+                return;
+            }
+
+            await notifier.NotifyAsync(
+                CustomerNotifications.Confirmed(customer.Email, customer.FirstName, request.RmaNumber),
+                cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                failure,
+                "Could not send the confirmation notification for {Rma}.",
+                request.RmaNumber);
+        }
     }
 
     private async Task EnqueueHumanReviewAsync(

@@ -120,6 +120,17 @@
         <p>Articles refused at load:</p>
         <ul>@foreach (var error in Model.KnowledgeLoadErrors) { <li>@error</li> }</ul>
     }
+    <h3>Review due (@Model.ReviewDueArticles.Count)</h3>
+    @if (Model.ReviewDueArticles.Count == 0)
+    {
+        <p>No article is due for review (interval @Model.ReviewIntervalDays days).</p>
+    }
+    else
+    {
+        <p>Last reviewed more than @Model.ReviewIntervalDays days ago, or never reviewed:</p>
+        <ul>@foreach (var article in Model.ReviewDueArticles) { <li>@article.Id - @article.Title - @(article.ReviewedAt?.ToString("yyyy-MM-dd") ?? "never reviewed")</li> }</ul>
+    }
+
     @if (Model.UnreviewedArticles.Count == 0)
     {
         <p>Every loaded article is reviewed.</p>

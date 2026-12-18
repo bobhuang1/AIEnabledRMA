@@ -86,6 +86,12 @@ public sealed class KnowledgeBaseOptions
     /// and an edited one is an answer nobody has read.
     /// </summary>
     public bool RequireReview { get; set; }
+
+    /// <summary>
+    /// How many days after <c>reviewed_at</c> an article is due for review again. Used by the
+    /// startup warning, the operator dashboard, the health detail and <c>DbAdmin kb-review-due</c>.
+    /// </summary>
+    public int ReviewIntervalDays { get; set; } = 365;
 }
 
 /// <summary>

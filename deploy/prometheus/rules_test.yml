@@ -179,6 +179,37 @@ tests:
         alertname: RmaModelSlow
         exp_alerts: []
 
+  # ---- rma.review.queue.open: the human-review queue has been over ten for thirty minutes. ------
+  - name: a growing review queue fires
+    interval: 1m
+    input_series:
+      - series: 'rma_review_queue_open'
+        values: '0x5 11x45'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RmaReviewQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The human-review queue is growing
+              description: >-
+                More than ten open review items have waited for an operator for thirty minutes. Read
+                "Signs that the pack is healthy" in docs/operations.md, then open the operator dashboard
+                and check the scheduled payment sweep is still running.
+
+  # A queue at ten or below has not crossed the threshold, and a queue above it for less than the
+  # thirty-minute hold is not yet an alert.
+  - name: a short review queue does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_review_queue_open'
+        values: '0x10 10x30'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RmaReviewQueueBacklog
+        exp_alerts: []
+
   # One attempt that failed is a sample, not a pattern: the counter moved once, and the rule waits
   # fifteen minutes before it reports, so the state is pending here and no alert has been sent.
   - name: one payment failure is not yet an alert

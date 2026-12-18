@@ -217,6 +217,22 @@ public sealed class MetricsTests
     }
 
     [Fact]
+    public void The_document_reports_the_review_queue_gauge_without_a_counter_suffix()
+    {
+        using var snapshot = new MetricsSnapshot();
+
+        RmaMetrics.RecordReviewQueueOpen(12);
+        var text = snapshot.Render();
+
+        Assert.Contains("# TYPE rma_review_queue_open gauge", text, StringComparison.Ordinal);
+        Assert.Contains("rma_review_queue_open 12", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("rma_review_queue_open_total", text, StringComparison.Ordinal);
+
+        RmaMetrics.RecordReviewQueueOpen(3);
+        Assert.Contains("rma_review_queue_open 3", snapshot.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_document_reports_every_counter_before_the_first_request()
     {
         using var snapshot = new MetricsSnapshot();

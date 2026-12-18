@@ -1,8 +1,10 @@
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Tests;
 
@@ -250,6 +252,106 @@ public sealed class OperatorServiceTests
         Assert.Equal("screen replaced", action.Detail);
 
         Assert.Contains(harness.Logger.Entries, entry => entry.Message.EndsWith(": ok", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Capturing_above_the_operator_limit_is_refused_before_the_provider_and_audited()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("capture limit", result.Message, StringComparison.Ordinal);
+        Assert.Contains("500.00", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.Equal(RmaRequestStatus.Received, harness.Rma.Requests[0].Status);
+        Assert.False(Assert.Single(harness.Operations.Actions).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_capture_exactly_at_the_limit_is_allowed()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 500m));
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_successful_capture_notifies_the_opted_in_customer()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+            EmailOptIn = true,
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } }.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        var sent = Assert.Single(harness.Notifier.Sent);
+        Assert.Equal("jane@example.com", sent.RecipientEmail);
+        Assert.Contains(request.RmaNumber, sent.Subject, StringComparison.Ordinal);
+        Assert.Contains("InRepair", sent.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_opted_out_customer_is_not_notified()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+            EmailOptIn = false,
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } }.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Empty(harness.Notifier.Sent);
+    }
+
+    [Fact]
+    public async Task A_notification_failure_does_not_undo_a_successful_capture_and_is_logged()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } };
+        harness.Notifier.Failure = new InvalidOperationException("smtp down");
+        harness.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(RmaRequestStatus.InRepair, request.Status);
+        Assert.Contains(
+            harness.Logger.Entries,
+            entry => entry.Level == LogLevel.Warning
+                     && entry.Message.Contains("Could not send the status notification", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -673,7 +775,22 @@ public sealed class OperatorServiceTests
 
         public RecordingLogger<OperatorService> Logger { get; } = new();
 
-        public OperatorService Service => new(Rma, Operations, Payments, UnitOfWork, Clock, Logger);
+        public FakeCustomerRepository Customers { get; } = new();
+
+        public RecordingCustomerNotifier Notifier { get; } = new();
+
+        public decimal CaptureLimit { get; set; } = 500m;
+
+        public OperatorService Service => new(
+            Rma,
+            Operations,
+            Payments,
+            UnitOfWork,
+            Clock,
+            Logger,
+            Options.Create(new OperatorMoneyOptions { MaxCaptureAmount = CaptureLimit }),
+            Customers,
+            Notifier);
 
         public Harness With(RmaRequest request)
         {

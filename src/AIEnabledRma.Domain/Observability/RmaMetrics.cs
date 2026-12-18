@@ -58,6 +58,12 @@ public static class RmaMetrics
         "{attempt}",
         "Payment attempts that did not complete, by the stage that refused them.");
 
+    /// <summary>The number of open items waiting for an operator, set by the hosted probe.</summary>
+    public static readonly Gauge<long> ReviewQueueOpen = Meter.CreateGauge<long>(
+        "rma.review.queue.open",
+        "{item}",
+        "Open human-review items waiting for an operator.");
+
     /// <summary>The model call succeeded; the duration histogram's label.</summary>
     public const string ChatOk = "ok";
 
@@ -164,6 +170,10 @@ public static class RmaMetrics
     /// <summary>Counts one payment attempt that did not complete, by the stage that refused it.</summary>
     public static void RecordPaymentFailure(string stage) =>
         PaymentFailures.Add(1, new KeyValuePair<string, object?>("stage", stage));
+
+    /// <summary>Sets the open human-review queue depth read by the backlog alert.</summary>
+    public static void RecordReviewQueueOpen(int count) =>
+        ReviewQueueOpen.Record(Math.Max(0, count));
 
     /// <summary>Records one model call: how long it took, and what the provider said it used.</summary>
     /// <remarks>

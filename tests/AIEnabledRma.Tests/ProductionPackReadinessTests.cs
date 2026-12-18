@@ -157,10 +157,10 @@ public sealed class ProductionPackReadinessTests
             .Where(dependency => dependency.Condition == "condition: service_healthy")
             .ToList();
 
-        // Five today — proxy waits for web and mcp, those two wait for postgres, and the scheduled
-        // reconciliation one-shot waits for postgres as well — and the count is pinned so a parse
-        // that stops finding them fails here instead of reporting a pack with no waits.
-        Assert.Equal(5, waits.Count);
+        // Six today — proxy waits for web and mcp, those two wait for postgres, and the migrate and
+        // scheduled reconciliation one-shots wait for postgres as well — and the count is pinned so
+        // a parse that stops finding them fails here instead of reporting a pack with no waits.
+        Assert.Equal(6, waits.Count);
 
         foreach (var (_, to, _) in waits)
         {
@@ -208,7 +208,7 @@ public sealed class ProductionPackReadinessTests
         var dependencies = Dependencies(RepositoryFile(Pack));
 
         // Pinned: a parse that stopped finding entries would otherwise pass while checking nothing.
-        Assert.Equal(5, dependencies.Count);
+        Assert.Equal(6, dependencies.Count);
 
         foreach (var dependency in dependencies)
         {

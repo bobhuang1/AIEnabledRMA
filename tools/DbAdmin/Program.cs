@@ -19,14 +19,19 @@ using Microsoft.Extensions.Options;
 // would mean a running site could be a way to mutate production data.
 //
 // Usage:
-//   DbAdmin migrate              apply pending migrations
+//   DbAdmin migrate              apply pending migrations; exits 1 if any are still pending
 //   DbAdmin migrations          list discovered, applied and pending migrations
 //   DbAdmin seed                 apply migrations, then insert demo data if the catalog is empty
 //   DbAdmin reset --force        drop every table, then migrate and seed
 //   DbAdmin stats [--json]       row counts per table, including the four audit tables; --json
 //                                writes the same counts as one object, for a monitor
 //   DbAdmin prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events]
-//                                delete audit rows past their retention window; dry run by default
+//                 [--triage-refusals] [--business-records]
+//                                delete rows past their retention window; dry run by default
+//   DbAdmin erase-customer --email <email> [--apply] [--customer-id <guid>]
+//                                anonymise a customer and remove address rows; dry run by default
+//   DbAdmin kb-review-due [--days <n>] [--path <dir>]
+//                                list knowledge articles due for review; exits 1 when any are due
 //   DbAdmin kb-ingest [--rebuild] [--path <dir>]
 //                                chunk, embed and publish the knowledge base to the pgvector store
 //   DbAdmin kb-cases --file <cases.json> [--report <path>] [--publish --reviewed-by <name>]
@@ -97,6 +102,14 @@ switch (command)
 {
     case "migrate":
         await db.Database.MigrateAsync();
+        var stillPending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+        if (stillPending.Count > 0)
+        {
+            Console.Error.WriteLine(
+                $"Migrations are still pending after migrate: {string.Join(", ", stillPending)}");
+            return 1;
+        }
+
         Console.WriteLine("Migrations applied.");
         break;
 
@@ -209,6 +222,7 @@ switch (command)
             ["--review-items"] = RetentionTargets.ReviewItems,
             ["--webhook-events"] = RetentionTargets.WebhookEvents,
             ["--triage-refusals"] = RetentionTargets.TriageRefusals,
+            ["--business-records"] = RetentionTargets.BusinessRecords,
         };
 
         var apply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
@@ -230,7 +244,7 @@ switch (command)
             // --apply that turns one table into the whole audit trail. Refuse it instead.
             Console.Error.WriteLine(
                 $"prune does not understand '{arg}'. Use --apply and, optionally, "
-                + $"{string.Join(", ", tables.Keys)}; naming none prunes all five.");
+                + $"{string.Join(", ", tables.Keys)}; naming none prunes all six.");
             return 1;
         }
 
@@ -244,6 +258,144 @@ switch (command)
 
         PrintPrune(report);
         return 0;
+    }
+
+    case "erase-customer":
+    {
+        string? email = null;
+        Guid? onlyCustomer = null;
+        var apply = false;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--apply")
+            {
+                apply = true;
+                continue;
+            }
+
+            if (flag == "--email" && value is not null)
+            {
+                email = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--customer-id" && value is not null && Guid.TryParse(value, out var parsedId))
+            {
+                onlyCustomer = parsedId;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"erase-customer does not understand '{args[i]}'. Use --email <email>, optional --customer-id <guid>, and --apply.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            Console.Error.WriteLine("erase-customer needs --email <email>.");
+            return 1;
+        }
+
+        var plans = (await CustomerEraser.PlanAsync(db, email, CancellationToken.None))
+            .Where(plan => onlyCustomer is null || plan.Id == onlyCustomer.Value)
+            .ToList();
+
+        if (plans.Count == 0)
+        {
+            Console.Error.WriteLine($"No customer matched {email.Trim()}.");
+            return 1;
+        }
+
+        if (!apply)
+        {
+            Console.WriteLine("Erasure (dry run): nothing is changed until you re-run with --apply.");
+        }
+        else
+        {
+            Console.WriteLine("Erasure applied:");
+        }
+
+        foreach (var plan in plans)
+        {
+            Console.WriteLine(
+                $"  {plan.Id}  {plan.MaskedName} <{plan.MaskedEmail}>  "
+                + $"{plan.AddressCount} address(es), {plan.ReturnCount} return(s) kept");
+
+            if (apply)
+            {
+                var result = await CustomerEraser.EraseAsync(db, plan.Id, CancellationToken.None);
+                Console.WriteLine(
+                    $"    erased: {result.AddressesRemoved} address(es) removed, "
+                    + $"{result.ReturnsKept} return(s) kept, email now {result.NewEmail}");
+            }
+        }
+
+        return 0;
+    }
+
+    case "kb-review-due":
+    {
+        var corpusOptions = host.Services.GetRequiredService<IOptions<KnowledgeBaseOptions>>().Value;
+        var intervalDays = corpusOptions.ReviewIntervalDays;
+        string? pathArg = null;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--days" && value is not null
+                && int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var days)
+                && days > 0)
+            {
+                intervalDays = days;
+                i++;
+                continue;
+            }
+
+            if (flag == "--path" && value is not null)
+            {
+                pathArg = value;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"kb-review-due does not understand '{args[i]}'. Use --days <count> and --path <dir>.");
+            return 1;
+        }
+
+        var root = RagServiceCollectionExtensions.ResolveKnowledgeBaseRoot(pathArg ?? "knowledge-base");
+        var corpus = new KnowledgeBaseLoader(NullLogger<KnowledgeBaseLoader>.Instance, Options.Create(corpusOptions))
+            .Load(root);
+
+        foreach (var error in corpus.Errors)
+        {
+            Console.Error.WriteLine($"Load error: {error}");
+        }
+
+        var due = KnowledgeReview.Due(corpus.Articles, DateTimeOffset.UtcNow, intervalDays);
+
+        Console.WriteLine($"Knowledge base: {root}");
+        foreach (var article in due)
+        {
+            Console.WriteLine(
+                $"  due  {article.Id}  {article.Title}  "
+                + $"(reviewed: {(article.ReviewedAt is { } at ? at.ToString("yyyy-MM-dd") : "never")})");
+        }
+
+        Console.WriteLine(
+            due.Count == 0
+                ? $"No article is due (interval {intervalDays} day(s), {corpus.Articles.Count} loaded)."
+                : $"{due.Count} of {corpus.Articles.Count} article(s) due for review (interval {intervalDays} day(s)).");
+
+        return due.Count > 0 || corpus.Errors.Count > 0 ? 1 : 0;
     }
 
     case "kb-ingest":
@@ -615,7 +767,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>]|kb-review-due [--days <n>] [--path <dir>]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
         return 1;
 }
 
@@ -656,9 +808,12 @@ static void PrintPrune(PruneReport report)
     {
         // The review queue has a second rule the cutoff alone cannot say, and the operator reading
         // the report is the person who has to trust it.
-        var scope = table.Target == RetentionTargets.ReviewItems
-            ? $"resolved at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open items are never pruned)"
-            : $"at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z";
+        var scope = table.Target switch
+        {
+            RetentionTargets.ReviewItems => $"resolved at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open items are never pruned)",
+            RetentionTargets.BusinessRecords => $"updated at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open returns are never pruned)",
+            _ => $"at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z",
+        };
 
         Console.WriteLine($"  {table.Table,-16} {scope}");
         Console.WriteLine($"  {string.Empty,-16} {table.Rows} row(s) {(report.Applied ? "deleted" : "would be deleted")}");

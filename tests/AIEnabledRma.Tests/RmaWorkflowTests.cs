@@ -63,7 +63,8 @@ public sealed class RmaWorkflowTests
         FakePaymentGateway Payments, RecordingUnitOfWork Commits) Build(
         IEligibilityService? eligibility = null,
         IReviewQueue? reviewQueue = null,
-        ICustomerRepository? customers = null)
+        ICustomerRepository? customers = null,
+        ICustomerNotifier? notifier = null)
     {
         var rmas = new FakeRmaRepository();
         var devices = new FakeDeviceRepository();
@@ -83,7 +84,8 @@ public sealed class RmaWorkflowTests
             new FakeClock(Now),
             NullLogger<RmaWorkflow>.Instance,
             reviewQueue,
-            customers);
+            customers,
+            notifier);
 
         return (workflow, rmas, devices, payments, unitOfWork);
     }
@@ -994,6 +996,74 @@ public sealed class RmaWorkflowTests
 
         Assert.Equal(StepOutcome.Completed, result.Outcome);
         Assert.Equal(RmaRequestStatus.AwaitingShipment, rmas.Requests[0].Status);
+    }
+
+    [Fact]
+    public async Task Confirmation_notifies_the_opted_in_customer_about_the_confirmed_return()
+    {
+        var customer = new AIEnabledRma.Domain.Customers.Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+            EmailOptIn = true,
+        };
+        var address = TestData.Address(customerId: customer.Id);
+        customer.Addresses.Add(address);
+        var customers = new FakeCustomerRepository { ById = customer };
+        var notifier = new RecordingCustomerNotifier();
+        var (wf, rmas, devices, payments, _) = Build(customers: customers, notifier: notifier);
+        var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
+        devices.Devices.Add(device);
+        payments.PaymentRequired = false;
+
+        var start = await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(device)], Today = Today, CustomerId = customer.Id },
+            CancellationToken.None);
+
+        await wf.SetShippingAsync(start.RmaId!.Value, address.Id, CancellationToken.None);
+        var result = await wf.ConfirmAsync(start.RmaId!.Value, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Completed, result.Outcome);
+        var sent = Assert.Single(notifier.Sent);
+        Assert.Equal("jane@example.com", sent.RecipientEmail);
+        Assert.Equal("Jane", sent.RecipientName);
+        Assert.Contains(rmas.Requests[0].RmaNumber, sent.Subject, StringComparison.Ordinal);
+        Assert.Contains(rmas.Requests[0].RmaNumber, sent.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_notification_failure_does_not_undo_a_confirmed_return()
+    {
+        var customer = new AIEnabledRma.Domain.Customers.Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+        };
+        var address = TestData.Address(customerId: customer.Id);
+        customer.Addresses.Add(address);
+        var customers = new FakeCustomerRepository { ById = customer };
+        var notifier = new RecordingCustomerNotifier { Failure = new InvalidOperationException("smtp down") };
+        var (wf, rmas, devices, payments, _) = Build(customers: customers, notifier: notifier);
+        var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
+        devices.Devices.Add(device);
+        payments.PaymentRequired = false;
+
+        var start = await wf.StartAsync(
+            new StartRmaCommand { Devices = [Found(device)], Today = Today, CustomerId = customer.Id },
+            CancellationToken.None);
+
+        await wf.SetShippingAsync(start.RmaId!.Value, address.Id, CancellationToken.None);
+        var result = await wf.ConfirmAsync(start.RmaId!.Value, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Completed, result.Outcome);
+        Assert.Equal(RmaRequestStatus.AwaitingShipment, rmas.Requests[0].Status);
+        Assert.Empty(notifier.Sent);
     }
 
     [Fact]

@@ -412,11 +412,12 @@ public sealed class GateScriptTests
     {
         var pack = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"));
 
-        // One build definition, used by every service the pack builds. A service that grew its own
-        // context block would quietly drop the argument, which is the state this replaces.
+        // One build definition, used by every service the pack builds: web, mcp, rag, the migrate
+        // job and the reconcile job. A service that grew its own context block would quietly drop
+        // the argument, which is the state this replaces.
         Assert.Contains("x-app-build: &app-build", pack, StringComparison.Ordinal);
         Assert.Contains("GIT_REVISION: ${GIT_REVISION:-unknown}", pack, StringComparison.Ordinal);
-        Assert.Equal(4, pack.Split("<<: *app-build").Length - 1);
+        Assert.Equal(5, pack.Split("<<: *app-build").Length - 1);
 
         foreach (var dockerfile in new[]
                  {

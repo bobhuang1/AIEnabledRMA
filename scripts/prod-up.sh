@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The deploy path: name the commit, then run the pack.
 #
-#   scripts/prod-up.sh                          # up -d --build with the checkout's commit
+#   scripts/prod-up.sh                          # build, migrate, then up -d with the checkout's commit
 #   scripts/prod-up.sh ps                       # any compose subcommand, same environment
 #   PROD_ENV_FILE=staging.env scripts/prod-up.sh
 #
@@ -39,8 +39,13 @@ if [ ! -f "$env_file" ]; then
     exit 2
 fi
 
+# The deploy path builds the images, applies pending migrations with the one-shot migrate service,
+# and only then starts the pack on those images. A migration that fails stops here, before the old
+# containers are replaced. Any explicit compose subcommand is passed through unchanged.
 if [ "$#" -eq 0 ]; then
-    set -- up -d --build
+    GIT_REVISION="$GIT_REVISION" docker compose -f docker-compose.prod.yml --env-file "$env_file" --profile ops build
+    GIT_REVISION="$GIT_REVISION" docker compose -f docker-compose.prod.yml --env-file "$env_file" --profile ops run --rm migrate
+    set -- up -d --no-build
 fi
 
 GIT_REVISION="$GIT_REVISION" exec docker compose -f docker-compose.prod.yml --env-file "$env_file" "$@"

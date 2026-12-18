@@ -206,6 +206,24 @@ internal sealed class FakeDeviceRepository : IDeviceRepository
         Task.FromResult(ReturnInProgressByDevice.TryGetValue(deviceId, out var inProgress) && inProgress);
 }
 
+internal sealed class RecordingCustomerNotifier : ICustomerNotifier
+{
+    public List<CustomerNotification> Sent { get; } = [];
+
+    public Exception? Failure { get; set; }
+
+    public Task NotifyAsync(CustomerNotification notification, CancellationToken cancellationToken)
+    {
+        if (Failure is not null)
+        {
+            throw Failure;
+        }
+
+        Sent.Add(notification);
+        return Task.CompletedTask;
+    }
+}
+
 internal sealed class FakeCustomerRepository : ICustomerRepository
 {
     public List<Address> Addresses { get; } = [];

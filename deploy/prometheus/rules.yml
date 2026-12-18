@@ -1,5 +1,6 @@
-# What the three counters mean when they move, as alert rules: one rule per counter, so a counter
-# that starts moving is the counter an operator is told about.
+# What the counters and the review-queue gauge mean when they move, as alert rules: one rule per
+# counter, plus one for the review-queue gauge, so a number that starts moving is the number an
+# operator is told about.
 #
 # Every rule here reads a counter the hosts write themselves (src/AIEnabledRma.Domain/Observability/
 # RmaMetrics.cs), so the number cannot disagree with what the process did. The names are the
@@ -95,3 +96,20 @@ groups:
             docs/operations.md, then check the provider's own status page: a slow provider becomes
             `RmaTriageFailing` when calls start to time out, and rma.chat.tokens shows what the slow
             calls are costing.
+
+      # rma.review.queue.open: the number of open items waiting for a person, published by the web
+      # host's probe every minute. A queue that passed ten items and stayed there for half an hour
+      # means nobody is working it, or the nightly sweep is filing the same problem again. ten is
+      # above the handful a normal week leaves, and thirty minutes is long enough that a burst of
+      # triage reviews does not page anyone.
+      - alert: RmaReviewQueueBacklog
+        expr: rma_review_queue_open > 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: The human-review queue is growing
+          description: >-
+            More than ten open review items have waited for an operator for thirty minutes. Read
+            "Signs that the pack is healthy" in docs/operations.md, then open the operator dashboard
+            and check the scheduled payment sweep is still running.
