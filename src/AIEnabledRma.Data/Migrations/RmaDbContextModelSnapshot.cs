@@ -525,9 +525,19 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("action");
 
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
                     b.Property<DateTimeOffset>("AtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("at_utc");
+
+                    b.Property<string>("CurrencyCode")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency_code");
 
                     b.Property<string>("Detail")
                         .HasMaxLength(2000)

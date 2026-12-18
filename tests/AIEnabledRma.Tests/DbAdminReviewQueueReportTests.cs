@@ -191,6 +191,12 @@ public sealed class DbAdminReviewQueueReportTests
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([]);
 
+        public Task<decimal> CapturedTodayAsync(
+            string operatorName,
+            string currencyCode,
+            DateTimeOffset sinceUtc,
+            CancellationToken cancellationToken) => Task.FromResult(0m);
+
         public void AddAction(OperatorAction action)
         {
         }

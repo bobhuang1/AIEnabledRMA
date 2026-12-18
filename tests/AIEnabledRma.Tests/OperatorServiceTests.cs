@@ -250,8 +250,90 @@ public sealed class OperatorServiceTests
         Assert.True(action.Succeeded);
         Assert.Equal("capture", action.Action);
         Assert.Equal("screen replaced", action.Detail);
+        Assert.Equal(69m, action.Amount);
+        Assert.Equal("EUR", action.CurrencyCode);
 
         Assert.Contains(harness.Logger.Entries, entry => entry.Message.EndsWith(": ok", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_currency_specific_limit_applies_instead_of_the_fallback()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 800m, "JPY"));
+        harness.Money.MaxCaptureAmounts["JPY"] = 1000m;
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_limit_with_a_different_approver_succeeds_and_records_the_approval()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", "supervisor-two", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+
+        var action = Assert.Single(harness.Operations.Actions);
+        Assert.Equal(600m, action.Amount);
+        Assert.Equal("EUR", action.CurrencyCode);
+        Assert.Contains("approved by supervisor-two", action.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_limit_cannot_be_approved_by_the_same_person()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", " Operator-One ", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("needs a different person to approve it", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.False(Assert.Single(harness.Operations.Actions).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_approved_limit_is_refused_even_with_an_approver()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 6000m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", "supervisor-two", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("above the approved capture limit of 5000.00 EUR", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_capture_past_the_daily_limit_is_refused_before_the_provider()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 400m));
+        harness.Operations.Actions.Add(new OperatorAction
+        {
+            Id = Guid.NewGuid(),
+            AtUtc = Later.AddMinutes(-5),
+            Operator = "operator-one",
+            Action = "capture",
+            Target = "RMA-2026-00000",
+            Succeeded = true,
+            Amount = 1800m,
+            CurrencyCode = "EUR",
+        });
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("daily capture limit of 2000.00 EUR", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.Equal(RmaRequestStatus.Received, harness.Rma.Requests[0].Status);
     }
 
     [Fact]
@@ -302,7 +384,8 @@ public sealed class OperatorServiceTests
         var sent = Assert.Single(harness.Notifier.Sent);
         Assert.Equal("jane@example.com", sent.RecipientEmail);
         Assert.Contains(request.RmaNumber, sent.Subject, StringComparison.Ordinal);
-        Assert.Contains("InRepair", sent.Body, StringComparison.Ordinal);
+        Assert.Contains("in repair", sent.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("InRepair", sent.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -736,7 +819,8 @@ public sealed class OperatorServiceTests
     private static RmaRequest Request(
         RmaRequestStatus status,
         string? transactionId = null,
-        decimal deposit = 0m) => new()
+        decimal deposit = 0m,
+        string currency = "EUR") => new()
     {
         Id = Guid.NewGuid(),
         RmaNumber = "RMA-2026-00001",
@@ -744,7 +828,7 @@ public sealed class OperatorServiceTests
         Kind = RmaRequestKind.Warranty,
         CreatedAtUtc = Now,
         UpdatedAtUtc = Now,
-        CurrencyCode = "EUR",
+        CurrencyCode = currency,
         PaymentTransactionId = transactionId,
         DepositAmount = deposit,
     };
@@ -779,7 +863,13 @@ public sealed class OperatorServiceTests
 
         public RecordingCustomerNotifier Notifier { get; } = new();
 
-        public decimal CaptureLimit { get; set; } = 500m;
+        public OperatorMoneyOptions Money { get; } = new();
+
+        public decimal CaptureLimit
+        {
+            get => Money.MaxCaptureAmount;
+            set => Money.MaxCaptureAmount = value;
+        }
 
         public OperatorService Service => new(
             Rma,
@@ -788,7 +878,7 @@ public sealed class OperatorServiceTests
             UnitOfWork,
             Clock,
             Logger,
-            Options.Create(new OperatorMoneyOptions { MaxCaptureAmount = CaptureLimit }),
+            Options.Create(Money),
             Customers,
             Notifier);
 
@@ -835,6 +925,19 @@ public sealed class OperatorServiceTests
 
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([.. Actions]);
+
+        public Task<decimal> CapturedTodayAsync(
+            string operatorName,
+            string currencyCode,
+            DateTimeOffset sinceUtc,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(Actions
+                .Where(action => action.Action == "capture"
+                    && action.Succeeded
+                    && action.Operator == operatorName
+                    && action.CurrencyCode == currencyCode
+                    && action.AtUtc >= sinceUtc)
+                .Sum(action => action.Amount ?? 0m));
     }
 
     /// <summary>

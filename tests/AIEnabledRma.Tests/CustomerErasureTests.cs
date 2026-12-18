@@ -1,13 +1,14 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIEnabledRma.Tests;
 
 /// <summary>
-/// Customer erasure against PostgreSQL: personal fields are cleared, addresses are removed and
-/// returns survive with their shipping address unlinked.
+/// Customer erasure against PostgreSQL: personal fields are cleared, addresses are removed, free
+/// text on returns and linked review items is redacted, and a durable record names who ran it.
 /// </summary>
 public sealed class CustomerErasureTests : IAsyncLifetime
 {
@@ -23,12 +24,16 @@ public sealed class CustomerErasureTests : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _database.DisposeAsync();
 
     [Fact]
-    public async Task Erasing_a_customer_removes_addresses_and_keeps_the_return()
+    public async Task Erasing_a_customer_removes_addresses_and_redacts_free_text_while_keeping_returns()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var customerId = Guid.NewGuid();
         var addressId = Guid.NewGuid();
         var returnId = Guid.NewGuid();
+        var lineId = Guid.NewGuid();
+        var deviceId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var reviewId = Guid.NewGuid();
 
         await using (var seed = _database.CreateContext())
         {
@@ -42,6 +47,20 @@ public sealed class CustomerErasureTests : IAsyncLifetime
                 PostalCode = "LS1 2AB",
                 CountryCode = "GB",
             };
+
+            seed.Products.Add(new AIEnabledRma.Domain.Catalog.Product
+            {
+                Id = productId,
+                Sku = "SKU-ERASE-1",
+                Name = "Widget",
+            });
+
+            seed.Devices.Add(new AIEnabledRma.Domain.Catalog.Device
+            {
+                Id = deviceId,
+                SerialNumber = "SN-ERASE-1",
+                ProductId = productId,
+            });
 
             seed.Customers.Add(new Customer
             {
@@ -66,8 +85,30 @@ public sealed class CustomerErasureTests : IAsyncLifetime
                 CustomerId = customerId,
                 ShipToAddressId = addressId,
                 Status = RmaRequestStatus.Closed,
+                CancellationReason = "Customer Jane Smith called from 555-0100",
+                TroubleshootingSummary = "Jane said the screen was cracked",
                 CreatedAtUtc = Now,
                 UpdatedAtUtc = Now,
+                Lines = [new RmaLine
+                {
+                    Id = lineId,
+                    DeviceId = deviceId,
+                    ProblemDescription = "My name is Jane Smith and my email is jane@example.com",
+                    WhatCustomerTried = "Sign in as jane@example.com",
+                    RecommendedStepsJson = "[\"Call Jane\"]",
+                }],
+            });
+
+            seed.ReviewItems.Add(new ReviewItem
+            {
+                Id = reviewId,
+                CreatedAtUtc = Now,
+                Source = ReviewSources.StartRefused,
+                Reason = "human review",
+                Explanation = "Jane Smith at jane@example.com asked",
+                CustomerId = customerId,
+                RmaRequestId = returnId,
+                Resolution = "Called Jane Smith back",
             });
 
             await seed.SaveChangesAsync(cancellationToken);
@@ -82,10 +123,13 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.Equal(1, plan.AddressCount);
             Assert.Equal(1, plan.ReturnCount);
 
-            var result = await CustomerEraser.EraseAsync(db, customerId, cancellationToken);
+            var result = await CustomerEraser.EraseAsync(db, customerId, "operator-demo", cancellationToken);
 
             Assert.Equal(1, result.AddressesRemoved);
             Assert.Equal(1, result.ReturnsKept);
+            Assert.Equal(1, result.ReturnsRedacted);
+            Assert.Equal(1, result.LinesRedacted);
+            Assert.Equal(1, result.ReviewItemsRedacted);
             Assert.StartsWith("erased+", result.NewEmail, StringComparison.Ordinal);
             Assert.EndsWith("@invalid", result.NewEmail, StringComparison.Ordinal);
         }
@@ -105,11 +149,30 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.DoesNotContain("jane", customer.Email, StringComparison.OrdinalIgnoreCase);
             Assert.Empty(await check.Addresses.AsNoTracking().Where(a => a.CustomerId == customerId).ToListAsync(cancellationToken));
 
-            var kept = await check.RmaRequests.AsNoTracking().SingleAsync(r => r.Id == returnId, cancellationToken);
+            var kept = await check.RmaRequests.AsNoTracking().Include(r => r.Lines).SingleAsync(r => r.Id == returnId, cancellationToken);
 
             Assert.Equal("RMA-ERASE-00001", kept.RmaNumber);
             Assert.Equal(customerId, kept.CustomerId);
             Assert.Null(kept.ShipToAddressId);
+            Assert.Equal("[erased]", kept.CancellationReason);
+            Assert.Equal("[erased]", kept.TroubleshootingSummary);
+
+            var line = Assert.Single(kept.Lines);
+            Assert.Equal("[erased]", line.ProblemDescription);
+            Assert.Null(line.WhatCustomerTried);
+            Assert.Null(line.RecommendedStepsJson);
+            Assert.Equal("SN-ERASE-1", (await check.Devices.AsNoTracking().SingleAsync(d => d.Id == deviceId, cancellationToken)).SerialNumber);
+
+            var review = await check.ReviewItems.AsNoTracking().SingleAsync(item => item.Id == reviewId, cancellationToken);
+            Assert.Equal("[erased]", review.Explanation);
+            Assert.Equal("[erased]", review.Resolution);
+
+            var action = Assert.Single(await check.OperatorActions.AsNoTracking().Where(a => a.Action == "erase-customer").ToListAsync(cancellationToken));
+            Assert.Equal("operator-demo", action.Operator);
+            Assert.Equal(customerId.ToString(), action.Target);
+            Assert.True(action.Succeeded);
+            Assert.Contains("redacted 1 return(s)", action.Detail!, StringComparison.Ordinal);
+
             Assert.Empty(await CustomerEraser.PlanAsync(check, "jane.smith@example.com", cancellationToken));
         }
     }

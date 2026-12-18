@@ -1,4 +1,6 @@
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Rma;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIEnabledRma.Data;
@@ -16,7 +18,10 @@ public sealed record CustomerErasureResult(
     Guid CustomerId,
     int AddressesRemoved,
     int ReturnsKept,
-    string NewEmail);
+    string NewEmail,
+    int ReturnsRedacted,
+    int LinesRedacted,
+    int ReviewItemsRedacted);
 
 /// <summary>
 /// Erases a customer's personal details while keeping the return records that accounting needs.
@@ -27,9 +32,15 @@ public sealed record CustomerErasureResult(
 /// returns. Addresses are removed; a return's shipping address becomes null by the database's
 /// foreign key. The email becomes a non-deliverable reservation address unique to the id, so the
 /// row cannot collide with another customer and notifications can never reach the person again.
+/// Free text on returns, return lines and linked review items is redacted as well: the policy and
+/// accounting facts stay, the words the customer typed do not. Serial numbers stay because they
+/// identify the unit, not the person. Every applied erasure writes an <see cref="OperatorAction"/>
+/// naming who ran it, in the same transaction as the redaction.
 /// </remarks>
 public static class CustomerEraser
 {
+    private const string Redacted = "[erased]";
+
     private static async Task<IReadOnlyList<Customer>> FindAsync(
         RmaDbContext db,
         string email,
@@ -75,17 +86,31 @@ public static class CustomerEraser
     public static async Task<CustomerErasureResult> EraseAsync(
         RmaDbContext db,
         Guid customerId,
+        string erasedBy,
         CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(erasedBy);
+
         var customer = await db.Customers
             .Include(candidate => candidate.Addresses)
             .FirstOrDefaultAsync(candidate => candidate.Id == customerId, cancellationToken)
             ?? throw new InvalidOperationException($"Customer {customerId} was not found.");
 
-        var returns = await db.RmaRequests.CountAsync(
-            request => request.CustomerId == customerId,
-            cancellationToken);
+        var returns = await db.RmaRequests
+            .Include(request => request.Lines)
+            .Include(request => request.Exclusions)
+            .Where(request => request.CustomerId == customerId)
+            .ToListAsync(cancellationToken);
+
+        var returnIds = returns.Select(request => request.Id).ToList();
+        var reviewItems = await db.ReviewItems
+            .Where(item => item.CustomerId == customerId
+                || (item.RmaRequestId != null && returnIds.Contains(item.RmaRequestId.Value)))
+            .ToListAsync(cancellationToken);
+
         var addresses = customer.Addresses.Count;
+        var linesRedacted = 0;
+        var returnsRedacted = 0;
 
         customer.FirstName = "Erased";
         customer.MiddleName = null;
@@ -104,10 +129,101 @@ public static class CustomerEraser
             db.Addresses.Remove(address);
         }
 
+        foreach (var request in returns)
+        {
+            var changed = false;
+            changed |= RedactField(request.CancellationReason, value => request.CancellationReason = value);
+            changed |= RedactField(request.TroubleshootingSummary, value => request.TroubleshootingSummary = value);
+
+            foreach (var line in request.Lines)
+            {
+                if (line.ProblemDescription != Redacted || line.WhatCustomerTried is not null
+                    || line.RecommendedStepsJson is not null)
+                {
+                    line.ProblemDescription = Redacted;
+                    line.WhatCustomerTried = null;
+                    line.RecommendedStepsJson = null;
+                    linesRedacted++;
+                    changed = true;
+                }
+            }
+
+            foreach (var exclusion in request.Exclusions)
+            {
+                if (exclusion.Explanation is not null)
+                {
+                    exclusion.Explanation = null;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                request.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                returnsRedacted++;
+            }
+        }
+
+        var reviewItemsRedacted = 0;
+        foreach (var item in reviewItems)
+        {
+            var changed = false;
+            if (item.Explanation is not null && item.Explanation != Redacted)
+            {
+                item.Explanation = Redacted;
+                changed = true;
+            }
+
+            if (item.Resolution is not null && item.Resolution != Redacted)
+            {
+                item.Resolution = Redacted;
+                changed = true;
+            }
+
+            if (changed)
+            {
+                reviewItemsRedacted++;
+            }
+        }
+
+        db.OperatorActions.Add(new OperatorAction
+        {
+            Id = Guid.NewGuid(),
+            AtUtc = DateTimeOffset.UtcNow,
+            Operator = Truncate(erasedBy, 256),
+            Action = "erase-customer",
+            Target = customerId.ToString(),
+            Detail = Truncate(
+                $"removed {addresses} address(es); redacted {returnsRedacted} return(s), "
+                + $"{linesRedacted} line(s), {reviewItemsRedacted} review item(s)",
+                2000),
+            Succeeded = true,
+        });
+
         await db.SaveChangesAsync(cancellationToken);
 
-        return new CustomerErasureResult(customerId, addresses, returns, customer.Email);
+        return new CustomerErasureResult(
+            customerId,
+            addresses,
+            returns.Count,
+            customer.Email,
+            returnsRedacted,
+            linesRedacted,
+            reviewItemsRedacted);
     }
+
+    private static bool RedactField(string? value, Action<string?> set)
+    {
+        if (value is null || value == Redacted)
+        {
+            return false;
+        }
+
+        set(Redacted);
+        return true;
+    }
+
+    private static string Truncate(string value, int max) => value[..Math.Min(value.Length, max)];
 
     private static string MaskName(string firstName, string lastName) =>
         (string.IsNullOrWhiteSpace(firstName) ? "***" : firstName[..1] + "***")

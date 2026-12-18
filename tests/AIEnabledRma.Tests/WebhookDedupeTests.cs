@@ -142,7 +142,21 @@ public sealed class WebhookDedupeTests
         Assert.Empty(ledger.Items);
     }
 
-    private static Task<HttpResponseMessage> PostSignedAsync(HttpClient client, string payload)
+    [Fact]
+    public async Task A_delivery_signed_with_the_previous_secret_is_accepted_during_rotation()
+    {
+        var ledger = new RecordingLedger();
+
+        await using var factory = new StripeFactory(ledger, previousSecret: "whsec_previous");
+        using var client = factory.CreateClient();
+
+        var response = await PostSignedAsync(client, CanceledIntent, "whsec_previous");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(ledger.Items);
+    }
+
+    private static Task<HttpResponseMessage> PostSignedAsync(HttpClient client, string payload, string secret = WebhookSecret)
     {
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var request = new HttpRequestMessage(HttpMethod.Post, "/payments/stripe/webhook")
@@ -152,7 +166,7 @@ public sealed class WebhookDedupeTests
 
         request.Headers.Add(
             "Stripe-Signature",
-            $"t={timestamp},v1={StripeWebhookSignature.Sign(payload, timestamp, WebhookSecret)}");
+            $"t={timestamp},v1={StripeWebhookSignature.Sign(payload, timestamp, secret)}");
 
         return client.SendAsync(request, TestContext.Current.CancellationToken);
     }
@@ -193,7 +207,7 @@ public sealed class WebhookDedupeTests
         }
     }
 
-    private sealed class StripeFactory(RecordingLedger ledger)
+    private sealed class StripeFactory(RecordingLedger ledger, string? previousSecret = null)
         : WebApplicationFactory<global::WebAppAnchor>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -203,6 +217,11 @@ public sealed class WebhookDedupeTests
             builder.UseSetting("Payments:Provider", "stripe");
             builder.UseSetting("Payments:Stripe:SecretKey", "sk_test_synthetic");
             builder.UseSetting("Payments:Stripe:WebhookSecret", WebhookSecret);
+
+            if (previousSecret is not null)
+            {
+                builder.UseSetting("Payments:Stripe:WebhookPreviousSecret", previousSecret);
+            }
 
             // Registered after the host's own, which is what the request resolves: the default
             // registration would open PostgreSQL for the ledger.

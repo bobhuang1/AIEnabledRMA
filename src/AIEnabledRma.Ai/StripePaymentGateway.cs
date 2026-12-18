@@ -25,6 +25,13 @@ public sealed class StripeOptions
     public string? WebhookSecret { get; set; }
 
     /// <summary>
+    /// The previous signing secret, accepted while a webhook secret rotates. Set this to the old
+    /// secret, update the endpoint to the new one, then remove the old value after Stripe stops
+    /// signing with it. Both secrets are never required: an empty value is ignored.
+    /// </summary>
+    public string? WebhookPreviousSecret { get; set; }
+
+    /// <summary>
     /// Public key for the Stripe Elements card form (<c>pk_test_...</c> or <c>pk_live_...</c>). The
     /// payment page shows the card form only when the gateway is Stripe and this key is configured.
     /// </summary>
@@ -393,6 +400,23 @@ public static class StripeWebhookSignature
     /// True when one of the header's <c>v1</c> signatures is the HMAC-SHA256 of
     /// <c>{t}.{payload}</c> under <paramref name="secret"/>, and <c>t</c> is within the tolerance.
     /// </summary>
+    /// <summary>
+    /// True when any configured secret verifies the signature, so a rotation can accept the old
+    /// secret and the new one at the same time.
+    /// </summary>
+    public static bool IsValid(
+        string payload,
+        string? header,
+        IEnumerable<string?> secrets,
+        DateTimeOffset now,
+        int toleranceSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+
+        return secrets.Any(secret => !string.IsNullOrWhiteSpace(secret)
+            && IsValid(payload, header, secret, now, toleranceSeconds));
+    }
+
     public static bool IsValid(string payload, string? header, string secret, DateTimeOffset now, int toleranceSeconds)
     {
         if (string.IsNullOrEmpty(header) || string.IsNullOrEmpty(secret))

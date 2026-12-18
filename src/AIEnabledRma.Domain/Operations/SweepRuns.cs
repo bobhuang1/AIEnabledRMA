@@ -40,6 +40,9 @@ public static class SweepSources
 {
     /// <summary>The nightly provider sweep: <c>DbAdmin reconcile-payments</c>.</summary>
     public const string PaymentReconciliation = "reconcile-payments";
+
+    /// <summary>The retention prune: <c>DbAdmin prune</c>, dry run or applied.</summary>
+    public const string RetentionPrune = "retention-prune";
 }
 
 /// <summary>

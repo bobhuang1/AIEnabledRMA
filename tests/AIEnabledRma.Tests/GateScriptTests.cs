@@ -484,8 +484,11 @@ public sealed class GateScriptTests
         var prodUp = Script("prod-up.sh");
 
         Assert.Contains("GIT_REVISION=$(git rev-parse --verify HEAD", prodUp, StringComparison.Ordinal);
-        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" exec docker compose", prodUp, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" docker compose", prodUp, StringComparison.Ordinal);
         Assert.Contains("exit 2", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/backup.sh backup", prodUp, StringComparison.Ordinal);
+        Assert.Contains("up -d --no-build --wait", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/prod-rollback.sh", prodUp, StringComparison.Ordinal);
     }
 
     [Fact]

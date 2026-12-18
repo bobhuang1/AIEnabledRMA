@@ -76,7 +76,7 @@
 <section>
     <h2>Returns in progress (@Model.Requests.Count)</h2>
     <div class="table-scroll">
-    <table>
+    <table aria-label="Returns in progress">
         <thead><tr><th>RMA</th><th>Status</th><th>Kind</th><th>Fee</th><th>Actions</th></tr></thead>
         <tbody>
         @foreach (var request in Model.Requests)
@@ -95,6 +95,7 @@
                     {
                         <form method="post" asp-action="Capture" asp-route-id="@request.Id">
                             <label>Inspection <input name="inspectionNote" required maxlength="2000" /></label>
+                            <label>Approver, if above the limit <input name="approver" maxlength="256" /></label>
                             <button class="btn" type="submit">Capture fee</button>
                         </form>
                     }
@@ -157,7 +158,7 @@
 
 <section>
     <h2>Recent operator actions</h2>
-    <table>
+    <table aria-label="Recent operator actions">
         <thead><tr><th>When</th><th>Operator</th><th>Action</th><th>Target</th><th>Result</th></tr></thead>
         <tbody>
         @foreach (var action in Model.RecentActions)

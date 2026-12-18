@@ -248,13 +248,43 @@ switch (command)
             return 1;
         }
 
-        var report = await RetentionPruner.PruneAsync(
-            db,
-            RetentionPolicy.Default,
-            DateTimeOffset.UtcNow,
-            targets == RetentionTargets.None ? RetentionTargets.All : targets,
-            apply,
-            CancellationToken.None);
+        var sweeps = scope.ServiceProvider.GetRequiredService<ISweepLedger>();
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        PruneReport report;
+
+        try
+        {
+            report = await RetentionPruner.PruneAsync(
+                db,
+                RetentionPolicy.Default,
+                clock.UtcNow,
+                targets == RetentionTargets.None ? RetentionTargets.All : targets,
+                apply,
+                CancellationToken.None);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            await RecordAsync(sweeps, new SweepRun
+            {
+                Id = Guid.NewGuid(),
+                Source = SweepSources.RetentionPrune,
+                AtUtc = clock.UtcNow,
+                Succeeded = false,
+                Detail = Truncate(failure.Message, 1000),
+            });
+            throw;
+        }
+
+        await RecordAsync(sweeps, new SweepRun
+        {
+            Id = Guid.NewGuid(),
+            Source = SweepSources.RetentionPrune,
+            AtUtc = clock.UtcNow,
+            Succeeded = true,
+            Checked = report.Tables.Count,
+            Filed = report.TotalRows,
+            Detail = apply ? "applied" : "dry run",
+        });
 
         PrintPrune(report);
         return 0;
@@ -265,6 +295,11 @@ switch (command)
         string? email = null;
         Guid? onlyCustomer = null;
         var apply = false;
+        var erasedBy = Environment.UserName;
+        if (string.IsNullOrWhiteSpace(erasedBy))
+        {
+            erasedBy = "dbadmin";
+        }
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -291,8 +326,15 @@ switch (command)
                 continue;
             }
 
+            if (flag == "--by" && !string.IsNullOrWhiteSpace(value))
+            {
+                erasedBy = value;
+                i++;
+                continue;
+            }
+
             Console.Error.WriteLine(
-                $"erase-customer does not understand '{args[i]}'. Use --email <email>, optional --customer-id <guid>, and --apply.");
+                $"erase-customer does not understand '{args[i]}'. Use --email <email>, optional --customer-id <guid>, --by <name>, and --apply.");
             return 1;
         }
 
@@ -329,10 +371,12 @@ switch (command)
 
             if (apply)
             {
-                var result = await CustomerEraser.EraseAsync(db, plan.Id, CancellationToken.None);
+                var result = await CustomerEraser.EraseAsync(db, plan.Id, erasedBy, CancellationToken.None);
                 Console.WriteLine(
-                    $"    erased: {result.AddressesRemoved} address(es) removed, "
-                    + $"{result.ReturnsKept} return(s) kept, email now {result.NewEmail}");
+                    $"    erased by {erasedBy}: {result.AddressesRemoved} address(es) removed, "
+                    + $"{result.ReturnsKept} return(s) kept, {result.ReturnsRedacted} return(s) and "
+                    + $"{result.LinesRedacted} line(s) redacted, {result.ReviewItemsRedacted} review item(s) redacted, "
+                    + $"email now {result.NewEmail}");
             }
         }
 
@@ -767,7 +811,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>]|kb-review-due [--days <n>] [--path <dir>]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
         return 1;
 }
 

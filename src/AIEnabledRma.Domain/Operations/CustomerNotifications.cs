@@ -18,7 +18,7 @@ public static class CustomerNotifications
             $"""
             Hello {name},
 
-            We have received your return {rmaNumber}. Its status is Confirmed.
+            We have received your return {rmaNumber}. Its status is confirmed.
 
             Quote {rmaNumber} if you contact us about it.
             """);
@@ -27,16 +27,38 @@ public static class CustomerNotifications
         string email,
         string name,
         string rmaNumber,
-        RmaRequestStatus status) =>
-        new(
+        RmaRequestStatus status)
+    {
+        var wording = FriendlyStatus(status);
+
+        return new(
             email,
             name,
-            $"Return {rmaNumber} is now {status}",
+            $"Return {rmaNumber} is now {wording}",
             $"""
             Hello {name},
 
-            The status of return {rmaNumber} is now {status}.
+            The status of return {rmaNumber} is now {wording}.
 
             Quote {rmaNumber} if you contact us about it.
             """);
+    }
+
+    /// <summary>The customer-facing wording for a status, so a message never shows an enum name.</summary>
+    public static string FriendlyStatus(RmaRequestStatus status) => status switch
+    {
+        RmaRequestStatus.Draft => "not yet submitted",
+        RmaRequestStatus.PendingPayment => "awaiting payment",
+        RmaRequestStatus.Approved => "approved",
+        RmaRequestStatus.AwaitingShipment => "ready to be sent to us",
+        RmaRequestStatus.Received => "received by our team",
+        RmaRequestStatus.InRepair => "in repair",
+        RmaRequestStatus.Repaired => "repaired",
+        RmaRequestStatus.ShippedToCustomer => "on its way back to you",
+        RmaRequestStatus.Closed => "closed",
+        RmaRequestStatus.Cancelled => "cancelled",
+        RmaRequestStatus.Rejected => "not eligible",
+        RmaRequestStatus.NeedsReview => "with a specialist",
+        _ => "updated",
+    };
 }

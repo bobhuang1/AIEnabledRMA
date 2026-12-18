@@ -99,8 +99,8 @@ public sealed class OperatorController(
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Capture(Guid id, string? inspectionNote, CancellationToken cancellationToken) =>
-        Done(await operatorService.CaptureAsync(id, Me, inspectionNote ?? string.Empty, cancellationToken));
+    public async Task<IActionResult> Capture(Guid id, string? inspectionNote, string? approver, CancellationToken cancellationToken) =>
+        Done(await operatorService.CaptureAsync(id, Me, inspectionNote ?? string.Empty, approver, cancellationToken));
 
     [HttpPost]
     [ValidateAntiForgeryToken]

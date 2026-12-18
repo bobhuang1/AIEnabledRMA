@@ -1,0 +1,22 @@
+{
+  "id": "evt_contract_refund",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1766050120,
+  "livemode": false,
+  "type": "charge.refunded",
+  "data": {
+    "object": {
+      "id": "ch_contract_refund",
+      "object": "charge",
+      "amount": 6900,
+      "amount_refunded": 6900,
+      "currency": "usd",
+      "refunded": true,
+      "payment_intent": "pi_contract_refund",
+      "metadata": {
+        "rma_number": "RMA-2026-00044"
+      }
+    }
+  }
+}

@@ -397,6 +397,8 @@ public sealed class OperatorActionConfiguration : IEntityTypeConfiguration<Opera
         builder.Property(a => a.Action).HasMaxLength(32).IsRequired();
         builder.Property(a => a.Target).HasMaxLength(64).IsRequired();
         builder.Property(a => a.Detail).HasMaxLength(2000);
+        builder.Property(a => a.Amount).HasPrecision(18, 2);
+        builder.Property(a => a.CurrencyCode).HasMaxLength(3);
         builder.HasIndex(a => a.AtUtc).HasDatabaseName("ix_operator_actions_at");
     }
 }

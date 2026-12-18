@@ -24,11 +24,12 @@ builder.Services.AddRmaDbContext(builder.Configuration);
 builder.Services.AddRmaData(builder.Configuration);
 builder.Services.AddRmaDataProtection(builder.Configuration);
 builder.Services.AddHostedService<ReviewQueueGaugeProbe>();
+builder.Services.AddHostedService<AIEnabledRma.Web.Security.RateLimitWindowSweep>();
 builder.Services.AddOptions<OperatorMoneyOptions>()
     .Bind(builder.Configuration.GetSection(OperatorMoneyOptions.SectionName))
     .Validate(
-        o => o.MaxCaptureAmount > 0,
-        $"{OperatorMoneyOptions.SectionName}:MaxCaptureAmount must be greater than zero.")
+        o => o.IsUsable(),
+        $"{OperatorMoneyOptions.SectionName} limits must all be greater than zero.")
     .ValidateOnStart();
 
 // The same in-process corpus the RAG service and the MCP tools use, so all three hosts answer
@@ -322,7 +323,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
         if (!StripeWebhookSignature.IsValid(
                 payload,
                 context.Request.Headers["Stripe-Signature"],
-                stripe.Value.WebhookSecret!,
+                [stripe.Value.WebhookSecret, stripe.Value.WebhookPreviousSecret],
                 time.GetUtcNow(),
                 stripe.Value.WebhookToleranceSeconds))
         {

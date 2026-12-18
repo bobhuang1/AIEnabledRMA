@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Observability;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -98,14 +99,6 @@ public sealed class SharedRateLimitStore(
             await using var connection = new NpgsqlConnection(builder.ConnectionString);
             await connection.OpenAsync(cancellationToken);
 
-            await using (var cleanup = connection.CreateCommand())
-            {
-                cleanup.CommandText =
-                    "DELETE FROM rate_limit_windows WHERE window_start_utc < @old";
-                cleanup.Parameters.AddWithValue("old", now - TimeSpan.FromDays(1));
-                await cleanup.ExecuteNonQueryAsync(cancellationToken);
-            }
-
             await using var command = connection.CreateCommand();
             command.CommandText = CountOnce;
             command.Parameters.AddWithValue("key", key);
@@ -117,6 +110,7 @@ public sealed class SharedRateLimitStore(
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            RmaMetrics.RecordRateLimitFallback();
             logger.LogDebug(
                 failure,
                 "The shared rate-limit counter is unavailable; counting {Key} in this process instead.",

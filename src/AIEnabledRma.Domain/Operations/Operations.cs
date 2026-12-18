@@ -159,6 +159,11 @@ public sealed class OperatorAction
     public string? Detail { get; set; }
 
     public required bool Succeeded { get; set; }
+
+    /// <summary>The money a capture action moved, when the action moved money.</summary>
+    public decimal? Amount { get; set; }
+
+    public string? CurrencyCode { get; set; }
 }
 
 /// <summary>Where the workflow files items for human review. Must never throw into the customer's step.</summary>
@@ -187,6 +192,13 @@ public interface IOperationsRepository
 
     Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken);
 
+    /// <summary>The sum one operator has successfully captured in one currency since <paramref name="sinceUtc"/>.</summary>
+    Task<decimal> CapturedTodayAsync(
+        string operatorName,
+        string currencyCode,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken);
+
     void AddAction(OperatorAction action);
 }
 
@@ -208,7 +220,7 @@ public sealed class OperatorService(
     ICustomerRepository? customers = null,
     ICustomerNotifier? notifier = null)
 {
-    private readonly decimal _captureLimit = (moneyOptions?.Value ?? new OperatorMoneyOptions()).MaxCaptureAmount;
+    private readonly OperatorMoneyOptions _money = moneyOptions?.Value ?? new OperatorMoneyOptions();
 
     public Task<OperatorResult> MarkReceivedAsync(Guid rmaId, string operatorName, CancellationToken cancellationToken) =>
         OnRequestAsync(rmaId, operatorName, "receive", null, async request =>
@@ -224,7 +236,24 @@ public sealed class OperatorService(
 
     /// <summary>Captures the repair fee authorised at the payment step, after inspection.</summary>
     public Task<OperatorResult> CaptureAsync(Guid rmaId, string operatorName, string inspectionNote, CancellationToken cancellationToken) =>
-        OnRequestAsync(rmaId, operatorName, "capture", inspectionNote, async request =>
+        CaptureAsync(rmaId, operatorName, inspectionNote, approver: null, cancellationToken);
+
+    /// <summary>
+    /// Captures the repair fee, with a second person's approval when the amount is above the
+    /// operator's currency limit. The approver must be a different person from the operator.
+    /// </summary>
+    public Task<OperatorResult> CaptureAsync(
+        Guid rmaId,
+        string operatorName,
+        string inspectionNote,
+        string? approver,
+        CancellationToken cancellationToken)
+    {
+        var detail = string.IsNullOrWhiteSpace(approver)
+            ? inspectionNote
+            : $"{inspectionNote} (approved by {approver.Trim()})";
+
+        return OnRequestAsync(rmaId, operatorName, "capture", detail, async request =>
         {
             if (string.IsNullOrWhiteSpace(inspectionNote))
             {
@@ -241,13 +270,47 @@ public sealed class OperatorService(
                 return new OperatorResult(false, "This return has no authorised repair fee to capture.");
             }
 
-            if (request.DepositAmount > _captureLimit)
+            var currency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+                ? "USD"
+                : request.CurrencyCode.Trim().ToUpperInvariant();
+            var limit = _money.CaptureLimitFor(currency);
+
+            if (request.DepositAmount > limit)
+            {
+                if (string.IsNullOrWhiteSpace(approver))
+                {
+                    return new OperatorResult(
+                        false,
+                        $"The repair fee {request.DepositAmount:0.00} {currency} is above the operator "
+                        + $"capture limit of {limit:0.00} {currency}. A second person must approve this capture, "
+                        + $"or a supervisor must raise Operations:Money:MaxCaptureAmounts:{currency}.");
+                }
+
+                if (string.Equals(approver.Trim(), operatorName.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return new OperatorResult(
+                        false,
+                        $"A capture above the operator capture limit of {limit:0.00} {currency} needs a different person to approve it.");
+                }
+
+                var approvedLimit = _money.ApprovedCaptureLimitFor(currency);
+                if (request.DepositAmount > approvedLimit)
+                {
+                    return new OperatorResult(
+                        false,
+                        $"The repair fee {request.DepositAmount:0.00} {currency} is above the approved capture limit of {approvedLimit:0.00} {currency}.");
+                }
+            }
+
+            var dayStart = new DateTimeOffset(clock.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+            var dailyLimit = _money.DailyCaptureLimitFor(currency);
+            var already = await operations.CapturedTodayAsync(operatorName, currency, dayStart, cancellationToken);
+            if (already + request.DepositAmount > dailyLimit)
             {
                 return new OperatorResult(
                     false,
-                    $"The repair fee {request.DepositAmount:0.00} {request.CurrencyCode} is above the operator "
-                    + $"capture limit of {_captureLimit:0.00} {request.CurrencyCode}. A supervisor must raise "
-                    + "Operations:Money:MaxCaptureAmount or handle this return.");
+                    $"Capturing {request.DepositAmount:0.00} {currency} would take this operator past the daily "
+                    + $"capture limit of {dailyLimit:0.00} {currency} ({already:0.00} {currency} already captured today).");
             }
 
             var captured = await payments.CaptureAsync(request.PaymentTransactionId, cancellationToken);
@@ -259,6 +322,7 @@ public sealed class OperatorService(
             request.Status = RmaRequestStatus.InRepair;
             return new OperatorResult(true, $"Captured {request.DepositAmount:0.00} {request.CurrencyCode}; moved to repair.");
         }, cancellationToken, moneyMoves: true);
+    }
 
     /// <summary>Voids the authorisation and cancels the return, with a reason.</summary>
     public Task<OperatorResult> VoidAsync(Guid rmaId, string operatorName, string reason, CancellationToken cancellationToken) =>
@@ -439,8 +503,17 @@ public sealed class OperatorService(
                 }
 
                 // The action row joins the same transaction as the status change: a capture that
-                // committed without its audit line would be a charge nobody can account for.
-                operations.AddAction(Action(operatorName, action, request.RmaNumber, detail, outcome.Succeeded));
+                // committed without its audit line would be a charge nobody can account for. A
+                // successful capture records its amount and currency so the daily limit can be
+                // summed from the trail rather than from a second counter that could drift.
+                operations.AddAction(Action(
+                    operatorName,
+                    action,
+                    request.RmaNumber,
+                    detail,
+                    outcome.Succeeded,
+                    action == "capture" && outcome.Succeeded ? request.DepositAmount : null,
+                    action == "capture" && outcome.Succeeded ? request.CurrencyCode : null));
             },
             cancellationToken);
 
@@ -505,7 +578,14 @@ public sealed class OperatorService(
         }
     }
 
-    private OperatorAction Action(string operatorName, string action, string target, string? detail, bool succeeded) => new()
+    private OperatorAction Action(
+        string operatorName,
+        string action,
+        string target,
+        string? detail,
+        bool succeeded,
+        decimal? amount = null,
+        string? currencyCode = null) => new()
     {
         Id = Guid.NewGuid(),
         AtUtc = clock.UtcNow,
@@ -514,6 +594,10 @@ public sealed class OperatorService(
         Target = Truncate(target, 64),
         Detail = detail is null ? null : Truncate(detail, 2000),
         Succeeded = succeeded,
+        Amount = amount,
+        CurrencyCode = amount is null || string.IsNullOrWhiteSpace(currencyCode)
+            ? null
+            : Truncate(currencyCode.Trim().ToUpperInvariant(), 3),
     };
 
     /// <summary>What the operator reads when another writer got there first.</summary>
