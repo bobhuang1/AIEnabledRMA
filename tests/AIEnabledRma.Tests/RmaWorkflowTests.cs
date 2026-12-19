@@ -64,7 +64,7 @@ public sealed class RmaWorkflowTests
         IEligibilityService? eligibility = null,
         IReviewQueue? reviewQueue = null,
         ICustomerRepository? customers = null,
-        ICustomerNotifier? notifier = null)
+        INotificationOutbox? outbox = null)
     {
         var rmas = new FakeRmaRepository();
         var devices = new FakeDeviceRepository();
@@ -85,7 +85,7 @@ public sealed class RmaWorkflowTests
             NullLogger<RmaWorkflow>.Instance,
             reviewQueue,
             customers,
-            notifier);
+            outbox);
 
         return (workflow, rmas, devices, payments, unitOfWork);
     }
@@ -1013,8 +1013,8 @@ public sealed class RmaWorkflowTests
         var address = TestData.Address(customerId: customer.Id);
         customer.Addresses.Add(address);
         var customers = new FakeCustomerRepository { ById = customer };
-        var notifier = new RecordingCustomerNotifier();
-        var (wf, rmas, devices, payments, _) = Build(customers: customers, notifier: notifier);
+        var outbox = new RecordingNotificationOutbox();
+        var (wf, rmas, devices, payments, _) = Build(customers: customers, outbox: outbox);
         var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
         devices.Devices.Add(device);
         payments.PaymentRequired = false;
@@ -1027,11 +1027,12 @@ public sealed class RmaWorkflowTests
         var result = await wf.ConfirmAsync(start.RmaId!.Value, CancellationToken.None);
 
         Assert.Equal(StepOutcome.Completed, result.Outcome);
-        var sent = Assert.Single(notifier.Sent);
-        Assert.Equal("jane@example.com", sent.RecipientEmail);
-        Assert.Equal("Jane", sent.RecipientName);
-        Assert.Contains(rmas.Requests[0].RmaNumber, sent.Subject, StringComparison.Ordinal);
-        Assert.Contains(rmas.Requests[0].RmaNumber, sent.Body, StringComparison.Ordinal);
+        var stored = Assert.Single(outbox.Enqueued);
+        Assert.Equal(CustomerNotifications.ConfirmedKey(rmas.Requests[0].RmaNumber), stored.Key);
+        Assert.Equal("jane@example.com", stored.Notification.RecipientEmail);
+        Assert.Equal("Jane", stored.Notification.RecipientName);
+        Assert.Contains(rmas.Requests[0].RmaNumber, stored.Notification.Subject, StringComparison.Ordinal);
+        Assert.Contains(rmas.Requests[0].RmaNumber, stored.Notification.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1048,8 +1049,8 @@ public sealed class RmaWorkflowTests
         var address = TestData.Address(customerId: customer.Id);
         customer.Addresses.Add(address);
         var customers = new FakeCustomerRepository { ById = customer };
-        var notifier = new RecordingCustomerNotifier { Failure = new InvalidOperationException("smtp down") };
-        var (wf, rmas, devices, payments, _) = Build(customers: customers, notifier: notifier);
+        var outbox = new RecordingNotificationOutbox { Failure = new InvalidOperationException("outbox down") };
+        var (wf, rmas, devices, payments, _) = Build(customers: customers, outbox: outbox);
         var device = TestData.Device(serial: "AX-1", end: Today.AddMonths(3));
         devices.Devices.Add(device);
         payments.PaymentRequired = false;
@@ -1063,7 +1064,7 @@ public sealed class RmaWorkflowTests
 
         Assert.Equal(StepOutcome.Completed, result.Outcome);
         Assert.Equal(RmaRequestStatus.AwaitingShipment, rmas.Requests[0].Status);
-        Assert.Empty(notifier.Sent);
+        Assert.Empty(outbox.Enqueued);
     }
 
     [Fact]

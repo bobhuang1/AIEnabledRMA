@@ -2,6 +2,7 @@ using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Common;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Rag.Knowledge;
@@ -210,10 +211,14 @@ internal sealed class RecordingCustomerNotifier : ICustomerNotifier
 {
     public List<CustomerNotification> Sent { get; } = [];
 
+    public int Calls { get; private set; }
+
     public Exception? Failure { get; set; }
 
     public Task NotifyAsync(CustomerNotification notification, CancellationToken cancellationToken)
     {
+        Calls++;
+
         if (Failure is not null)
         {
             throw Failure;
@@ -221,6 +226,33 @@ internal sealed class RecordingCustomerNotifier : ICustomerNotifier
 
         Sent.Add(notification);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>Records what the workflow and operator service stored in the outbox, keyed as the real one is.</summary>
+internal sealed class RecordingNotificationOutbox : INotificationOutbox
+{
+    public List<(string Key, CustomerNotification Notification)> Enqueued { get; } = [];
+
+    public Exception? Failure { get; set; }
+
+    public Task<bool> EnqueueAsync(
+        CustomerNotification notification,
+        string dedupeKey,
+        CancellationToken cancellationToken)
+    {
+        if (Failure is not null)
+        {
+            throw Failure;
+        }
+
+        if (Enqueued.Any(entry => entry.Key == dedupeKey))
+        {
+            return Task.FromResult(false);
+        }
+
+        Enqueued.Add((dedupeKey, notification));
+        return Task.FromResult(true);
     }
 }
 

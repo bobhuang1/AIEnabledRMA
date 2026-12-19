@@ -47,6 +47,8 @@ public sealed class RmaDbContext(DbContextOptions<RmaDbContext> options) : DbCon
 
     public DbSet<RateLimitWindow> RateLimitWindows => Set<RateLimitWindow>();
 
+    public DbSet<NotificationOutboxMessage> NotificationOutbox => Set<NotificationOutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // snake_case naming is applied by UseSnakeCaseNamingConvention() on the options
@@ -423,6 +425,29 @@ public sealed class RateLimitWindowConfiguration : IEntityTypeConfiguration<Rate
         builder.HasKey(window => window.Key);
         builder.Property(window => window.Key).HasMaxLength(256).IsRequired();
         builder.HasIndex(window => window.WindowStartUtc).HasDatabaseName("ix_rate_limit_windows_start");
+    }
+}
+
+public sealed class NotificationOutboxMessageConfiguration : IEntityTypeConfiguration<NotificationOutboxMessage>
+{
+    public void Configure(EntityTypeBuilder<NotificationOutboxMessage> builder)
+    {
+        builder.ToTable("notification_outbox");
+        builder.HasKey(message => message.Id);
+        builder.Property(message => message.DedupeKey).HasMaxLength(200).IsRequired();
+        builder.Property(message => message.RecipientEmail).HasMaxLength(320).IsRequired();
+        builder.Property(message => message.RecipientName).HasMaxLength(256).IsRequired();
+        builder.Property(message => message.Subject).HasMaxLength(512).IsRequired();
+        builder.Property(message => message.Body).IsRequired();
+        builder.Property(message => message.Status).HasMaxLength(16).IsRequired();
+        builder.Property(message => message.LastError).HasMaxLength(1000);
+
+        // One key per logical message: a retried request or repeated action hits the conflict and
+        // stores no second copy. The due index serves the sender's pending-rows query, and the
+        // status-and-created index serves the operator's failed-message list.
+        builder.HasIndex(message => message.DedupeKey).IsUnique().HasDatabaseName("ux_notification_outbox_dedupe");
+        builder.HasIndex(message => new { message.Status, message.NextAttemptAtUtc }).HasDatabaseName("ix_notification_outbox_due");
+        builder.HasIndex(message => new { message.Status, message.CreatedAtUtc }).HasDatabaseName("ix_notification_outbox_status_created");
     }
 }
 

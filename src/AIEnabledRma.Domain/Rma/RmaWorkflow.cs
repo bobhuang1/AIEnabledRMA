@@ -3,6 +3,7 @@ using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Common;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
@@ -160,7 +161,7 @@ public sealed partial class RmaWorkflow(
     ILogger<RmaWorkflow> logger,
     IReviewQueue? reviewQueue = null,
     ICustomerRepository? customerRepository = null,
-    ICustomerNotifier? notifier = null) : IRmaWorkflow
+    INotificationOutbox? outbox = null) : IRmaWorkflow
 {
     private readonly RmaPolicyOptions _policy = policyOptions.Value;
 
@@ -994,12 +995,12 @@ public sealed partial class RmaWorkflow(
     }
 
     /// <summary>
-    /// Emails the confirmation after the transaction committed. A mail failure is logged and the
-    /// confirmed return stands: the customer still has the reference on the page.
+    /// Stores the confirmation in the outbox after the transaction committed. A failure to store it
+    /// is logged and the confirmed return stands: the customer still has the reference on the page.
     /// </summary>
     private async Task NotifyConfirmedAsync(RmaRequest request, CancellationToken cancellationToken)
     {
-        if (notifier is null || customerRepository is null || request.CustomerId is not { } customerId)
+        if (outbox is null || customerRepository is null || request.CustomerId is not { } customerId)
         {
             return;
         }
@@ -1012,15 +1013,17 @@ public sealed partial class RmaWorkflow(
                 return;
             }
 
-            await notifier.NotifyAsync(
+            await outbox.EnqueueAsync(
                 CustomerNotifications.Confirmed(customer.Email, customer.FirstName, request.RmaNumber),
+                CustomerNotifications.ConfirmedKey(request.RmaNumber),
                 cancellationToken);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            RmaMetrics.RecordNotificationFailure("outbox");
             logger.LogWarning(
                 failure,
-                "Could not send the confirmation notification for {Rma}.",
+                "Could not store the confirmation notification for {Rma}.",
                 request.RmaNumber);
         }
     }

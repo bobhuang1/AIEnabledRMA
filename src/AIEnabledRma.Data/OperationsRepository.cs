@@ -42,6 +42,16 @@ public sealed class EfOperationsRepository(RmaDbContext db) : IOperationsReposit
     public async Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
         await db.OperatorActions.AsNoTracking().OrderByDescending(a => a.AtUtc).Take(take).ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+        int take,
+        CancellationToken cancellationToken) =>
+        await db.NotificationOutbox
+            .AsNoTracking()
+            .Where(message => message.Status == NotificationStatuses.Failed)
+            .OrderByDescending(message => message.CreatedAtUtc)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
     public async Task<decimal> CapturedTodayAsync(
         string operatorName,
         string currencyCode,

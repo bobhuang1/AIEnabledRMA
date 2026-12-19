@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -192,6 +193,11 @@ public interface IOperationsRepository
 
     Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken);
 
+    /// <summary>Customer messages that reached the attempt limit, newest first, for the operator.</summary>
+    Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+        int take,
+        CancellationToken cancellationToken);
+
     /// <summary>The sum one operator has successfully captured in one currency since <paramref name="sinceUtc"/>.</summary>
     Task<decimal> CapturedTodayAsync(
         string operatorName,
@@ -218,7 +224,7 @@ public sealed class OperatorService(
     ILogger<OperatorService> logger,
     IOptions<OperatorMoneyOptions>? moneyOptions = null,
     ICustomerRepository? customers = null,
-    ICustomerNotifier? notifier = null)
+    INotificationOutbox? outbox = null)
 {
     private readonly OperatorMoneyOptions _money = moneyOptions?.Value ?? new OperatorMoneyOptions();
 
@@ -543,12 +549,12 @@ public sealed class OperatorService(
     }
 
     /// <summary>
-    /// Tells the customer about a status change, after the change is stored. A missing customer,
-    /// an opt-out or a delivery failure is logged and never undoes the operator's action.
+    /// Stores the status message in the outbox after the change is committed. A missing customer,
+    /// an opt-out or a failure to store the message is logged and never undoes the operator's action.
     /// </summary>
     private async Task NotifyAsync(RmaRequest request, CancellationToken cancellationToken)
     {
-        if (notifier is null || customers is null || request.CustomerId is not { } customerId)
+        if (outbox is null || customers is null || request.CustomerId is not { } customerId)
         {
             return;
         }
@@ -561,19 +567,21 @@ public sealed class OperatorService(
                 return;
             }
 
-            await notifier.NotifyAsync(
+            await outbox.EnqueueAsync(
                 CustomerNotifications.StatusChanged(
                     customer.Email,
                     customer.FirstName,
                     request.RmaNumber,
                     request.Status),
+                CustomerNotifications.StatusChangedKey(request.RmaNumber, request.Status),
                 cancellationToken);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            RmaMetrics.RecordNotificationFailure("outbox");
             logger.LogWarning(
                 failure,
-                "Could not send the status notification for {Rma}.",
+                "Could not store the status notification for {Rma}.",
                 request.RmaNumber);
         }
     }

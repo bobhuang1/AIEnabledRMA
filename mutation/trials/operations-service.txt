@@ -24,72 +24,72 @@
 # mutants on `LogWarning` calls (written on one line each, like the `LogInformation` calls beside
 # them), their three message mutants, and the two block removals of a one-statement block, written
 # as deleting that statement - the same program.
-134@false@true@A_reason_that_is_not_a_mismatch_code_names_no_provider_state
-230@$"Only a return awaiting shipment can be received (it is {request.Status})."@$""@Receiving_a_return_in_another_status_is_refused_and_names_the_status
-230@false@true@Receiving_a_return_in_another_status_is_refused_and_names_the_status
-234@"Marked as received."@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-260@"Record what the inspection found before capturing."@""@Capturing_without_an_inspection_note_is_refused
-260@false@true@Capturing_without_an_inspection_note_is_refused
-265@$"Capture happens after the item is received and inspected (it is {request.Status})."@$""@Capturing_before_the_item_is_received_is_refused
-268@request.DepositAmount <= 0@request.DepositAmount < 0@Capturing_a_return_with_no_authorised_fee_is_refused
-268@string.IsNullOrEmpty(request.PaymentTransactionId) || request.DepositAmount <= 0@string.IsNullOrEmpty(request.PaymentTransactionId) && request.DepositAmount <= 0@Capturing_a_return_with_no_authorised_fee_is_refused
-270@"This return has no authorised repair fee to capture."@""@Capturing_a_return_with_no_authorised_fee_is_refused
-270@false@true@Capturing_a_return_with_no_authorised_fee_is_refused
-319@"The payment provider refused the capture."@""@A_capture_the_provider_refuses_without_a_reason_says_so
-319@captured.ErrorMessage ?? "The payment provider refused the capture."@"The payment provider refused the capture."@A_capture_the_provider_refuses_reports_the_providers_reason
-319@false@true@A_capture_the_provider_refuses_reports_the_providers_reason
-333@"Give a reason for voiding."@""@Voiding_without_a_reason_is_refused
-333@false@true@Voiding_without_a_reason_is_refused
-336@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired@RmaRequestStatus.InRepair and RmaRequestStatus.Repaired@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
-336@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired or RmaRequestStatus.ShippedToCustomer@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired and RmaRequestStatus.ShippedToCustomer@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
-337@or RmaRequestStatus.Closed@and RmaRequestStatus.Closed@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
-339@$"A return in {request.Status} cannot be voided."@$""@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
-339@false@true@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
-347@"The payment provider refused the void."@""@A_void_the_provider_refuses_without_a_reason_says_so
-347@false@true@A_void_the_provider_refuses_reports_the_providers_reason
-347@voided.ErrorMessage ?? "The payment provider refused the void."@"The payment provider refused the void."@A_void_the_provider_refuses_reports_the_providers_reason
-352@"Voided by an operator: "@""@Voiding_a_return_with_no_authorisation_skips_the_provider_and_cancels_it
-353@"Authorisation voided and return cancelled."@""@Voiding_releases_the_authorisation_and_records_the_reason
-362@"Review item not found."@""@Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited
-362@false@true@Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited
-366@"Record how the item was resolved."@""@Resolving_without_a_resolution_is_refused
-366@false@true@Resolving_without_a_resolution_is_refused
-370@"This item is already resolved."@""@Resolving_an_item_that_is_not_open_is_refused
-370@false@true@Resolving_an_item_that_is_not_open_is_refused
-378@"Resolved."@""@Resolving_an_open_item_records_who_resolved_it_and_when
-399@"Operator {Operator} resolve-review {Item}: refused, the item changed since it was read"@""@Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal
-399@logger.LogWarning("Operator {Operator} resolve-review {Item}: refused, the item changed since it was read", operatorName, itemId);@;@Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal
-416@ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);@;@A_blank_operator_name_is_refused_before_anything_is_read
-421@false@true@A_missing_return_is_refused_and_the_attempt_is_audited
-421@operations.AddAction(Action(operatorName, action, rmaId.ToString(), detail, false));@;@A_missing_return_is_refused_and_the_attempt_is_audited
-422@await unitOfWork.SaveChangesAsync(cancellationToken);@;@A_missing_return_is_refused_and_the_attempt_is_audited
-423@"Return not found."@""@A_missing_return_is_refused_and_the_attempt_is_audited
-423@false@true@A_missing_return_is_refused_and_the_attempt_is_audited
-433@result.Succeeded@!(result.Succeeded)@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-436@request.UpdatedAtUtc = clock.UtcNow;@@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-452@false@true@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-455@await unitOfWork.SaveChangesAsync(cancellationToken);@;@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-457@"Operator {Operator} {Action} {Rma}: refused, the return changed since it was read"@""@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-457@logger.LogWarning("Operator {Operator} {Action} {Rma}: refused, the return changed since it was read", operatorName, action, request.RmaNumber);@;@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-459@false@true@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-462@"Operator {Operator} {Action} {Rma}: {Outcome}"@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-462@"ok"@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-462@"refused"@""@Receiving_a_return_in_another_status_is_refused_and_names_the_status
-462@logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, result.Succeeded ? "ok" : "refused");@;@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-462@result.Succeeded ? "ok" : "refused"@(true?"ok" :"refused")@Receiving_a_return_in_another_status_is_refused_and_names_the_status
-462@result.Succeeded ? "ok" : "refused"@(false?"ok" :"refused")@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
-500@outcome.Succeeded@!(outcome.Succeeded)@Capturing_moves_the_return_to_repair_and_names_the_amount
-502@request.UpdatedAtUtc = clock.UtcNow;@@Capturing_moves_the_return_to_repair_and_names_the_amount
-530@"Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read"@""@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
-530@logger.LogWarning("Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read", operatorName, action, request.RmaNumber);@;@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
-535@"Operator {Operator} {Action} {Rma}: {Outcome}"@""@Capturing_moves_the_return_to_repair_and_names_the_amount
-535@"ok"@""@Capturing_moves_the_return_to_repair_and_names_the_amount
-535@"refused"@""@A_capture_the_provider_refuses_reports_the_providers_reason
-535@logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, outcome!.Succeeded ? "ok" : "refused");@;@Capturing_moves_the_return_to_repair_and_names_the_amount
-535@outcome!.Succeeded ? "ok" : "refused"@(true?"ok" :"refused")@A_capture_the_provider_refuses_reports_the_providers_reason
-535@outcome!.Succeeded ? "ok" : "refused"@(false?"ok" :"refused")@Capturing_moves_the_return_to_repair_and_names_the_amount
-595@detail is null ? null : Truncate(detail, 2000)@(true?null :Truncate(detail, 2000))@Capturing_moves_the_return_to_repair_and_names_the_amount
-634@Truncate(detail + " " + ConflictDetail, 2000)@Truncate(detail + ConflictDetail, 2000)@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
-634@detail is null@detail is not null@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
-634@detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)@(false ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000))@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
-634@detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)@(true ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000))@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
+135@false@true@A_reason_that_is_not_a_mismatch_code_names_no_provider_state
+236@$"Only a return awaiting shipment can be received (it is {request.Status})."@$""@Receiving_a_return_in_another_status_is_refused_and_names_the_status
+236@false@true@Receiving_a_return_in_another_status_is_refused_and_names_the_status
+240@"Marked as received."@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+266@"Record what the inspection found before capturing."@""@Capturing_without_an_inspection_note_is_refused
+266@false@true@Capturing_without_an_inspection_note_is_refused
+271@$"Capture happens after the item is received and inspected (it is {request.Status})."@$""@Capturing_before_the_item_is_received_is_refused
+274@request.DepositAmount <= 0@request.DepositAmount < 0@Capturing_a_return_with_no_authorised_fee_is_refused
+274@string.IsNullOrEmpty(request.PaymentTransactionId) || request.DepositAmount <= 0@string.IsNullOrEmpty(request.PaymentTransactionId) && request.DepositAmount <= 0@Capturing_a_return_with_no_authorised_fee_is_refused
+276@"This return has no authorised repair fee to capture."@""@Capturing_a_return_with_no_authorised_fee_is_refused
+276@false@true@Capturing_a_return_with_no_authorised_fee_is_refused
+325@"The payment provider refused the capture."@""@A_capture_the_provider_refuses_without_a_reason_says_so
+325@captured.ErrorMessage ?? "The payment provider refused the capture."@"The payment provider refused the capture."@A_capture_the_provider_refuses_reports_the_providers_reason
+325@false@true@A_capture_the_provider_refuses_reports_the_providers_reason
+339@"Give a reason for voiding."@""@Voiding_without_a_reason_is_refused
+339@false@true@Voiding_without_a_reason_is_refused
+342@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired@RmaRequestStatus.InRepair and RmaRequestStatus.Repaired@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
+342@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired or RmaRequestStatus.ShippedToCustomer@RmaRequestStatus.InRepair or RmaRequestStatus.Repaired and RmaRequestStatus.ShippedToCustomer@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
+343@or RmaRequestStatus.Closed@and RmaRequestStatus.Closed@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
+345@$"A return in {request.Status} cannot be voided."@$""@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
+345@false@true@Voiding_a_return_that_has_moved_on_is_refused_and_names_its_status
+353@"The payment provider refused the void."@""@A_void_the_provider_refuses_without_a_reason_says_so
+353@false@true@A_void_the_provider_refuses_reports_the_providers_reason
+353@voided.ErrorMessage ?? "The payment provider refused the void."@"The payment provider refused the void."@A_void_the_provider_refuses_reports_the_providers_reason
+358@"Voided by an operator: "@""@Voiding_a_return_with_no_authorisation_skips_the_provider_and_cancels_it
+359@"Authorisation voided and return cancelled."@""@Voiding_releases_the_authorisation_and_records_the_reason
+368@"Review item not found."@""@Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited
+368@false@true@Resolving_an_unknown_item_is_refused_and_the_attempt_is_audited
+372@"Record how the item was resolved."@""@Resolving_without_a_resolution_is_refused
+372@false@true@Resolving_without_a_resolution_is_refused
+376@"This item is already resolved."@""@Resolving_an_item_that_is_not_open_is_refused
+376@false@true@Resolving_an_item_that_is_not_open_is_refused
+384@"Resolved."@""@Resolving_an_open_item_records_who_resolved_it_and_when
+405@"Operator {Operator} resolve-review {Item}: refused, the item changed since it was read"@""@Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal
+405@logger.LogWarning("Operator {Operator} resolve-review {Item}: refused, the item changed since it was read", operatorName, itemId);@;@Another_writer_changing_the_item_refuses_the_resolution_and_audits_the_refusal
+422@ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);@;@A_blank_operator_name_is_refused_before_anything_is_read
+427@false@true@A_missing_return_is_refused_and_the_attempt_is_audited
+427@operations.AddAction(Action(operatorName, action, rmaId.ToString(), detail, false));@;@A_missing_return_is_refused_and_the_attempt_is_audited
+428@await unitOfWork.SaveChangesAsync(cancellationToken);@;@A_missing_return_is_refused_and_the_attempt_is_audited
+429@"Return not found."@""@A_missing_return_is_refused_and_the_attempt_is_audited
+429@false@true@A_missing_return_is_refused_and_the_attempt_is_audited
+439@result.Succeeded@!(result.Succeeded)@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+442@request.UpdatedAtUtc = clock.UtcNow;@@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+458@false@true@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+461@await unitOfWork.SaveChangesAsync(cancellationToken);@;@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+463@"Operator {Operator} {Action} {Rma}: refused, the return changed since it was read"@""@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+463@logger.LogWarning("Operator {Operator} {Action} {Rma}: refused, the return changed since it was read", operatorName, action, request.RmaNumber);@;@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+465@false@true@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+468@"Operator {Operator} {Action} {Rma}: {Outcome}"@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+468@"ok"@""@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+468@"refused"@""@Receiving_a_return_in_another_status_is_refused_and_names_the_status
+468@logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, result.Succeeded ? "ok" : "refused");@;@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+468@result.Succeeded ? "ok" : "refused"@(true?"ok" :"refused")@Receiving_a_return_in_another_status_is_refused_and_names_the_status
+468@result.Succeeded ? "ok" : "refused"@(false?"ok" :"refused")@Receiving_a_return_awaiting_shipment_moves_it_to_received_and_audits_the_operator
+506@outcome.Succeeded@!(outcome.Succeeded)@Capturing_moves_the_return_to_repair_and_names_the_amount
+508@request.UpdatedAtUtc = clock.UtcNow;@@Capturing_moves_the_return_to_repair_and_names_the_amount
+536@"Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read"@""@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
+536@logger.LogWarning("Operator {Operator} {Action} {Rma}: refused before the payment provider was called, the return changed since it was read", operatorName, action, request.RmaNumber);@;@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
+541@"Operator {Operator} {Action} {Rma}: {Outcome}"@""@Capturing_moves_the_return_to_repair_and_names_the_amount
+541@"ok"@""@Capturing_moves_the_return_to_repair_and_names_the_amount
+541@"refused"@""@A_capture_the_provider_refuses_reports_the_providers_reason
+541@logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, outcome!.Succeeded ? "ok" : "refused");@;@Capturing_moves_the_return_to_repair_and_names_the_amount
+541@outcome!.Succeeded ? "ok" : "refused"@(true?"ok" :"refused")@A_capture_the_provider_refuses_reports_the_providers_reason
+541@outcome!.Succeeded ? "ok" : "refused"@(false?"ok" :"refused")@Capturing_moves_the_return_to_repair_and_names_the_amount
+603@detail is null ? null : Truncate(detail, 2000)@(true?null :Truncate(detail, 2000))@Capturing_moves_the_return_to_repair_and_names_the_amount
+642@Truncate(detail + " " + ConflictDetail, 2000)@Truncate(detail + ConflictDetail, 2000)@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
+642@detail is null@detail is not null@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited
+642@detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)@(false ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000))@Another_writer_changing_the_return_refuses_the_action_and_audits_the_refusal
+642@detail is null ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000)@(true ? ConflictDetail : Truncate(detail + " " + ConflictDetail, 2000))@A_money_transition_that_lost_the_lock_is_refused_before_the_provider_and_audited

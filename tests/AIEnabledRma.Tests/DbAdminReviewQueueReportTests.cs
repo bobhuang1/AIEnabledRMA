@@ -191,6 +191,11 @@ public sealed class DbAdminReviewQueueReportTests
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([]);
 
+        public Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+            int take,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<NotificationOutboxMessage>>([]);
+
         public Task<decimal> CapturedTodayAsync(
             string operatorName,
             string currencyCode,

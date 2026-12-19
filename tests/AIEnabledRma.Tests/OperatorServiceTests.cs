@@ -381,7 +381,9 @@ public sealed class OperatorServiceTests
         var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
 
         Assert.True(result.Succeeded, result.Message);
-        var sent = Assert.Single(harness.Notifier.Sent);
+        var stored = Assert.Single(harness.Outbox.Enqueued);
+        Assert.Equal(CustomerNotifications.StatusChangedKey(request.RmaNumber, RmaRequestStatus.InRepair), stored.Key);
+        var sent = stored.Notification;
         Assert.Equal("jane@example.com", sent.RecipientEmail);
         Assert.Contains(request.RmaNumber, sent.Subject, StringComparison.Ordinal);
         Assert.Contains("in repair", sent.Body, StringComparison.Ordinal);
@@ -407,7 +409,7 @@ public sealed class OperatorServiceTests
         var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
 
         Assert.True(result.Succeeded, result.Message);
-        Assert.Empty(harness.Notifier.Sent);
+        Assert.Empty(harness.Outbox.Enqueued);
     }
 
     [Fact]
@@ -424,7 +426,7 @@ public sealed class OperatorServiceTests
         var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
         request.CustomerId = customer.Id;
         var harness = new Harness { Customers = { ById = customer } };
-        harness.Notifier.Failure = new InvalidOperationException("smtp down");
+        harness.Outbox.Failure = new InvalidOperationException("outbox down");
         harness.With(request);
 
         var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
@@ -434,7 +436,7 @@ public sealed class OperatorServiceTests
         Assert.Contains(
             harness.Logger.Entries,
             entry => entry.Level == LogLevel.Warning
-                     && entry.Message.Contains("Could not send the status notification", StringComparison.Ordinal));
+                     && entry.Message.Contains("Could not store the status notification", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -861,7 +863,7 @@ public sealed class OperatorServiceTests
 
         public FakeCustomerRepository Customers { get; } = new();
 
-        public RecordingCustomerNotifier Notifier { get; } = new();
+        public RecordingNotificationOutbox Outbox { get; } = new();
 
         public OperatorMoneyOptions Money { get; } = new();
 
@@ -880,7 +882,7 @@ public sealed class OperatorServiceTests
             Logger,
             Options.Create(Money),
             Customers,
-            Notifier);
+            Outbox);
 
         public Harness With(RmaRequest request)
         {
@@ -925,6 +927,11 @@ public sealed class OperatorServiceTests
 
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([.. Actions]);
+
+        public Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+            int take,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<NotificationOutboxMessage>>([]);
 
         public Task<decimal> CapturedTodayAsync(
             string operatorName,

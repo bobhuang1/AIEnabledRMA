@@ -129,6 +129,15 @@ builder.Services.AddOptions<SmtpNotificationOptions>()
 
 builder.Services.AddSingleton<ICustomerNotifier, SmtpCustomerNotifier>();
 
+builder.Services.AddOptions<NotificationOutboxOptions>()
+    .Bind(builder.Configuration.GetSection(NotificationOutboxOptions.SectionName))
+    .Validate(
+        o => o.IsUsable(),
+        $"{NotificationOutboxOptions.SectionName} needs positive attempts, delays, lease, batch and poll values, with MaxRetryDelaySeconds at least RetryBaseDelaySeconds.")
+    .ValidateOnStart();
+builder.Services.AddScoped<NotificationOutboxProcessor>();
+builder.Services.AddHostedService<NotificationOutboxWorker>();
+
 // Abuse control for the POSTs an anonymous visitor can drive over and over: Start writes a
 // request and consumes a reference from the sequence, Triage spends a model call, and
 // ChooseCustomer runs the device lookups and can create the request. Without a limit, one script

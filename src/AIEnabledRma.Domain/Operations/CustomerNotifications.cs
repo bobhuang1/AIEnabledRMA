@@ -44,6 +44,13 @@ public static class CustomerNotifications
             """);
     }
 
+    /// <summary>The key that allows only one confirmation message for a return.</summary>
+    public static string ConfirmedKey(string rmaNumber) => $"confirmed:{rmaNumber}";
+
+    /// <summary>The key that allows only one message for each status of a return.</summary>
+    public static string StatusChangedKey(string rmaNumber, RmaRequestStatus status) =>
+        $"status:{rmaNumber}:{status}";
+
     /// <summary>The customer-facing wording for a status, so a message never shows an enum name.</summary>
     public static string FriendlyStatus(RmaRequestStatus status) => status switch
     {

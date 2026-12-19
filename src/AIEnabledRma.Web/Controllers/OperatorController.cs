@@ -88,6 +88,7 @@ public sealed class OperatorController(
             KnowledgeLoadErrors = knowledge.Current.LoadErrors,
             CaseReportJson = caseReport,
             RecentActions = await operations.RecentActionsAsync(25, cancellationToken),
+            FailedNotifications = await operations.FailedNotificationsAsync(100, cancellationToken),
             Message = TempData["OperatorMessage"] as string,
         });
     }
@@ -218,6 +219,8 @@ public sealed record OperatorDashboard
     public string? CaseReportJson { get; init; }
 
     public required IReadOnlyList<OperatorAction> RecentActions { get; init; }
+
+    public required IReadOnlyList<NotificationOutboxMessage> FailedNotifications { get; init; }
 
     public string? Message { get; init; }
 }

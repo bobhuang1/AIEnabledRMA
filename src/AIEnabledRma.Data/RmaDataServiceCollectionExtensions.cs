@@ -109,6 +109,10 @@ public static class RmaDataServiceCollectionExtensions
         // deliveries, which is where a duplicate is most likely to arrive.
         services.AddScoped<AIEnabledRma.Domain.Operations.IWebhookEventLedger, EfWebhookEventLedger>();
 
+        // Scoped, like the other request-path stores: the insert runs on the request's own context
+        // after the action has committed, and the outbox row is the durable record of the message.
+        services.AddScoped<AIEnabledRma.Domain.Operations.INotificationOutbox, EfNotificationOutbox>();
+
         return services;
     }
 

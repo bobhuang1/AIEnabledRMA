@@ -20,6 +20,34 @@
 </section>
 
 <section>
+    <h2>Failed customer messages (@Model.FailedNotifications.Count)</h2>
+    @if (Model.FailedNotifications.Count == 0)
+    {
+        <p>No customer message has failed.</p>
+    }
+    else
+    {
+        <div class="table-scroll">
+        <table aria-label="Failed customer messages">
+            <thead><tr><th>Created</th><th>Recipient</th><th>Subject</th><th>Attempts</th><th>Last error</th></tr></thead>
+            <tbody>
+            @foreach (var message in Model.FailedNotifications)
+            {
+                <tr>
+                    <td>@message.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@message.RecipientEmail</td>
+                    <td>@message.Subject</td>
+                    <td>@message.Attempts</td>
+                    <td>@message.LastError</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        </div>
+    }
+</section>
+
+<section>
     <h2>Human review (@Model.ReviewItems.Count)</h2>
     @if (Model.ReviewItems.Count == 0)
     {
