@@ -397,10 +397,6 @@ public sealed class StripePaymentGateway(
 public static class StripeWebhookSignature
 {
     /// <summary>
-    /// True when one of the header's <c>v1</c> signatures is the HMAC-SHA256 of
-    /// <c>{t}.{payload}</c> under <paramref name="secret"/>, and <c>t</c> is within the tolerance.
-    /// </summary>
-    /// <summary>
     /// True when any configured secret verifies the signature, so a rotation can accept the old
     /// secret and the new one at the same time.
     /// </summary>
@@ -417,6 +413,10 @@ public static class StripeWebhookSignature
             && IsValid(payload, header, secret, now, toleranceSeconds));
     }
 
+    /// <summary>
+    /// True when one of the header's <c>v1</c> signatures is the HMAC-SHA256 of
+    /// <c>{t}.{payload}</c> under <paramref name="secret"/>, and <c>t</c> is within the tolerance.
+    /// </summary>
     public static bool IsValid(string payload, string? header, string secret, DateTimeOffset now, int toleranceSeconds)
     {
         if (string.IsNullOrEmpty(header) || string.IsNullOrEmpty(secret))

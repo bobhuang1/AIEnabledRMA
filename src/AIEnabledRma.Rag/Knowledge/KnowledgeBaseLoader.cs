@@ -511,8 +511,7 @@ public sealed partial class KnowledgeBaseLoader
         var owner = frontMatter.GetValueOrDefault("owner")?.Trim();
         var reviewedBy = frontMatter.GetValueOrDefault("reviewed_by")?.Trim();
         var reviewedAt = ParseDate(frontMatter.GetValueOrDefault("reviewed_at"));
-        var nextReviewRaw = (frontMatter.GetValueOrDefault("next_review")
-            ?? frontMatter.GetValueOrDefault("next_review_at"))?.Trim();
+        var nextReviewRaw = frontMatter.GetValueOrDefault("next_review")?.Trim();
         var nextReviewAt = ParseDate(nextReviewRaw);
 
         if (!string.IsNullOrWhiteSpace(nextReviewRaw) && nextReviewAt is null)

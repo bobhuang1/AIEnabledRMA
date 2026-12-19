@@ -53,18 +53,11 @@ public sealed class KnowledgeReviewDueTests
     }
 
     [Fact]
-    public void An_article_is_overdue_once_its_next_review_date_has_passed()
-    {
-        Assert.True(KnowledgeReview.IsOverdue(Article("kb-0001", Now.AddDays(-400), Now), Now, 365));
-        Assert.False(KnowledgeReview.IsOverdue(Article("kb-0001", Now.AddDays(-100), Now.AddDays(1)), Now, 365));
-    }
-
-    [Fact]
     public void Grace_days_delay_the_startup_refusal_after_the_next_review_date()
     {
         var article = Article("kb-0001", Now.AddDays(-10), Now.AddDays(-10));
 
-        Assert.True(KnowledgeReview.IsOverdue(article, Now, 365));
+        Assert.True(KnowledgeReview.IsDue(article, Now, 365));
         Assert.False(KnowledgeReview.IsPastGrace(article, Now, 365, graceDays: 30));
         Assert.True(KnowledgeReview.IsPastGrace(article, Now, 365, graceDays: 10));
     }

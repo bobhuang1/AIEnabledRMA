@@ -47,18 +47,8 @@ public sealed class KnowledgeBaseStartupCheck(
 
         var now = DateTimeOffset.UtcNow;
         var intervalDays = options.ReviewIntervalDays;
-        var due = KnowledgeReview.Due(loaded.Articles, now, intervalDays);
-        var overdue = KnowledgeReview.Overdue(loaded.Articles, now, intervalDays);
+        var overdue = KnowledgeReview.Due(loaded.Articles, now, intervalDays);
         var pastGrace = KnowledgeReview.PastGrace(loaded.Articles, now, intervalDays, options.OverdueGraceDays);
-
-        if (due.Count > 0)
-        {
-            logger.LogWarning(
-                "Knowledge base review is due for {Due} of {Articles} article(s) (next review date reached): {Ids}.",
-                due.Count,
-                loaded.Articles.Count,
-                string.Join(", ", due.Take(10).Select(article => article.Id)));
-        }
 
         if (overdue.Count > 0)
         {

@@ -69,8 +69,7 @@ public sealed class OperatorController(
                 article.Title,
                 article.ReviewedAt,
                 article.Owner,
-                KnowledgeReview.NextReviewOn(article, reviewIntervalDays),
-                KnowledgeReview.IsOverdue(article, clock.UtcNow, reviewIntervalDays)))
+                KnowledgeReview.NextReviewOn(article, reviewIntervalDays)))
             .ToList();
 
         return View(new OperatorDashboard
@@ -210,8 +209,7 @@ public sealed record ReviewDueArticle(
     string Title,
     DateTimeOffset? ReviewedAt,
     string? Owner,
-    DateTimeOffset? NextReviewAt,
-    bool IsOverdue);
+    DateTimeOffset? NextReviewAt);
 
 public sealed record OperatorDashboard
 {

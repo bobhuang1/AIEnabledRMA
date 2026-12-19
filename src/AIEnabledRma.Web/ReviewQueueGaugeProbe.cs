@@ -62,7 +62,7 @@ public sealed class ReviewQueueGaugeProbe(
         try
         {
             var options = knowledgeOptions.Value;
-            var overdue = KnowledgeReview.Overdue(knowledge.Current.Articles, clock.UtcNow, options.ReviewIntervalDays);
+            var overdue = KnowledgeReview.Due(knowledge.Current.Articles, clock.UtcNow, options.ReviewIntervalDays);
             RmaMetrics.RecordKnowledgeReviewOverdue(overdue.Count);
         }
         catch (Exception failure)

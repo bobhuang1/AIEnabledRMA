@@ -429,9 +429,8 @@ switch (command)
         Console.WriteLine($"Knowledge base: {root}");
         foreach (var article in due)
         {
-            var overdue = KnowledgeReview.IsOverdue(article, DateTimeOffset.UtcNow, intervalDays);
             Console.WriteLine(
-                $"  {(overdue ? "OVERDUE" : "due")}  {article.Id}  {article.Title}  "
+                $"  overdue  {article.Id}  {article.Title}  "
                 + $"(owner: {article.Owner ?? "none"}, next review: "
                 + $"{(KnowledgeReview.NextReviewOn(article, intervalDays) is { } next ? next.ToString("yyyy-MM-dd") : "none")}, "
                 + $"reviewed: {(article.ReviewedAt is { } at ? at.ToString("yyyy-MM-dd") : "never")})");
