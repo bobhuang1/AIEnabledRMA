@@ -473,6 +473,8 @@ static async Task<IResult> HealthDetailsAsync(
             loadErrorCount = index.LoadErrors.Count,
             reviewDueCount = index.Articles.Count(article =>
                 KnowledgeReview.IsDue(article, clock.UtcNow, knowledgeOptions.Value.ReviewIntervalDays)),
+            reviewOverdueCount = index.Articles.Count(article =>
+                KnowledgeReview.IsOverdue(article, clock.UtcNow, knowledgeOptions.Value.ReviewIntervalDays)),
         },
         ai = new { provider = chatModel.ProviderName },
         reconciliation = await ReconciliationHealthAsync(operations, clock, cancellationToken),

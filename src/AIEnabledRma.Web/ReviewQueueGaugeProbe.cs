@@ -1,9 +1,13 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Rma;
+using AIEnabledRma.Rag;
+using AIEnabledRma.Rag.Knowledge;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Web;
 
@@ -13,6 +17,9 @@ namespace AIEnabledRma.Web;
 /// </summary>
 public sealed class ReviewQueueGaugeProbe(
     IServiceScopeFactory scopes,
+    KnowledgeIndexHolder knowledge,
+    IClock clock,
+    IOptions<KnowledgeBaseOptions> knowledgeOptions,
     ILogger<ReviewQueueGaugeProbe> logger) : BackgroundService
 {
     private static readonly TimeSpan FirstDelay = TimeSpan.FromSeconds(30);
@@ -52,6 +59,18 @@ public sealed class ReviewQueueGaugeProbe(
 
     private async Task PollAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            var options = knowledgeOptions.Value;
+            var overdue = KnowledgeReview.Overdue(knowledge.Current.Articles, clock.UtcNow, options.ReviewIntervalDays);
+            RmaMetrics.RecordKnowledgeReviewOverdue(overdue.Count);
+        }
+        catch (Exception failure)
+        {
+            // The gauge is one more reading; the review queue below must still be polled.
+            logger.LogDebug(failure, "Could not count overdue knowledge articles.");
+        }
+
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         budget.CancelAfter(TimeSpan.FromSeconds(15));
 

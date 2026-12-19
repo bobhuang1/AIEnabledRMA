@@ -1045,6 +1045,9 @@ Rag:
     MaxArticles: 2000
     MaxFrontMatterCharacters: 4096
     RequireReview: false     # always on in Production, whatever this says
+    ReviewIntervalDays: 365  # fallback when an article has no next_review
+    OverdueGraceDays: 30     # grace after next_review before startup refusal
+    RefuseStartupWhenOverdue: false  # refuse non-Development startup past the grace period
 ```
 
 Both hosts use the same header, `X-Rag-Admin-Key`, with different values: `RMA_OPERATIONS_KEY` on
@@ -1244,9 +1247,9 @@ prompt, so the loader treats it as untrusted input with a known shape:
 - **Refused and reported**, never silently dropped: files over `MaxFileBytes`, front matter
   over `MaxFrontMatterCharacters`, more than `MaxArticles` articles, non-UTF-8 bytes, symlinks
   and paths that resolve outside the corpus root.
-- **Provenance**: each article carries `reviewed_by`, `reviewed_at` and a SHA-256 content hash,
-  so "the article is what was reviewed" is checkable. Production refuses any article without
-  it.
+- **Provenance**: each article carries `owner`, `reviewed_by`, `reviewed_at`, `next_review` and a
+  SHA-256 content hash, so "the article is what was reviewed and who keeps it current" is
+  checkable. Production refuses any article without it.
 - **Sanitised before indexing**: HTML tags and comments, markdown and bare link targets, and
   lines that address the model (`ignore previous instructions`, role markers, prompt-reveal
   requests) are removed or neutralised. This covers the **title**, which is rendered into the

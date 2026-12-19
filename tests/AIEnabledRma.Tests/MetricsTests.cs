@@ -233,6 +233,22 @@ public sealed class MetricsTests
     }
 
     [Fact]
+    public void The_document_reports_the_overdue_knowledge_review_gauge()
+    {
+        using var snapshot = new MetricsSnapshot();
+
+        RmaMetrics.RecordKnowledgeReviewOverdue(2);
+        var text = snapshot.Render();
+
+        Assert.Contains("# TYPE rma_knowledge_review_overdue gauge", text, StringComparison.Ordinal);
+        Assert.Contains("rma_knowledge_review_overdue 2", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("rma_knowledge_review_overdue_total", text, StringComparison.Ordinal);
+
+        RmaMetrics.RecordKnowledgeReviewOverdue(0);
+        Assert.Contains("rma_knowledge_review_overdue 0", snapshot.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_document_reports_every_counter_before_the_first_request()
     {
         using var snapshot = new MetricsSnapshot();

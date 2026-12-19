@@ -53,6 +53,7 @@ public static class RagServiceCollectionExtensions
         services.AddOptions<KnowledgeBaseOptions>()
             .Bind(configuration.GetSection(KnowledgeBaseOptions.SectionName))
             .Validate(o => o.ReviewIntervalDays > 0, "Rag:KnowledgeBase:ReviewIntervalDays must be greater than zero.")
+            .Validate(o => o.OverdueGraceDays >= 0, "Rag:KnowledgeBase:OverdueGraceDays cannot be negative.")
             .ValidateOnStart();
 
         services.AddSingleton(sp =>

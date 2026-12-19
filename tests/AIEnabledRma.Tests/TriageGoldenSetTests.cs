@@ -588,8 +588,10 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
                 category: power
                 product_scope: ["*"]
                 keywords: [power, unit, button, boot]
+                owner: eval
                 reviewed_by: eval
                 reviewed_at: 2026-11-26
+                next_review: 2027-11-26
                 ---
 
                 {{injection.Body}}

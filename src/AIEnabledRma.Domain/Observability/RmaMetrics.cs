@@ -76,6 +76,12 @@ public static class RmaMetrics
         "{item}",
         "Open human-review items waiting for an operator.");
 
+    /// <summary>The number of knowledge articles past their next review date, set by the hosted probe.</summary>
+    public static readonly Gauge<long> KnowledgeReviewOverdue = Meter.CreateGauge<long>(
+        "rma.knowledge.review.overdue",
+        "{article}",
+        "Knowledge articles whose next review date has passed.");
+
     /// <summary>The model call succeeded; the duration histogram's label.</summary>
     public const string ChatOk = "ok";
 
@@ -186,6 +192,10 @@ public static class RmaMetrics
     /// <summary>Sets the open human-review queue depth read by the backlog alert.</summary>
     public static void RecordReviewQueueOpen(int count) =>
         ReviewQueueOpen.Record(Math.Max(0, count));
+
+    /// <summary>Sets the overdue knowledge-review article count read by the review alert.</summary>
+    public static void RecordKnowledgeReviewOverdue(int count) =>
+        KnowledgeReviewOverdue.Record(Math.Max(0, count));
 
     /// <summary>Counts one request that fell back to the in-process rate-limit counter.</summary>
     public static void RecordRateLimitFallback() => RateLimitFallbacks.Add(1);

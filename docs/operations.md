@@ -67,9 +67,9 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
 the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds five alert rules: a triage failure, a retrieval fallback, a failed payment, a
-model that answers slower than twenty seconds, and a human-review queue above ten items for thirty
-minutes. Each one names the section of this runbook to read next. The fourth reads the histogram
+`rules.yml` holds six alert rules: a triage failure, a retrieval fallback, a failed payment, a
+model that answers slower than twenty seconds, a human-review queue above ten items for thirty
+minutes, and an overdue knowledge review. Each one names the section of this runbook to read next. The fourth reads the histogram
 beside the counters: `rma.chat.duration` is how long the model call took, and `rma.chat.tokens` is
 what the provider said it used, so the cost and the wait of a real provider are numbers rather
 than a guess.
@@ -155,9 +155,13 @@ $COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com 
 ```
 
 Successive wizard submits are counted in the database, so all web instances share one allowance.
-A knowledge article whose `reviewed_at` is older than the configured interval produces a startup
-warning, a row on the operator dashboard, a count in the `/health` detail and a `kb-review-due`
-listing on the host checkout.
+Each knowledge article carries an `owner` and a `next_review` date. An article past its next review
+date is overdue: it produces a startup warning, a row on the operator dashboard, a gauge and alert
+(`rma_knowledge_review_overdue`), a count in the `/health` detail and a `kb-review-due` listing on
+the host checkout. Set `Rag:KnowledgeBase:RefuseStartupWhenOverdue` to `true` and a host outside
+Development also refuses to start when an article is past its next review date by more than
+`Rag:KnowledgeBase:OverdueGraceDays` (default 30). Articles without `next_review` fall back to
+`ReviewIntervalDays` after `reviewed_at`.
 
 ### Route an alert
 
@@ -254,7 +258,8 @@ needs, but `docker image prune -a` removes those tags, and the way back with the
    services read `healthy`.
 2. The checks in "Signs that the pack is healthy" pass.
 3. `$COMPOSE logs web --tail 50` has no startup refusal. In Production the corpus needs a
-   `reviewed_by` and a `reviewed_at` on every article; a new article without them stops the host
+   `owner`, `reviewed_by`, `reviewed_at` and `next_review` on every article; a new article without
+   them stops the host
    with an error that names the file.
 4. `$COMPOSE logs proxy --tail 20` has no certificate error.
 5. When `SMTP_ENABLED` is true, one confirmed return sends a confirmation email to the customer.

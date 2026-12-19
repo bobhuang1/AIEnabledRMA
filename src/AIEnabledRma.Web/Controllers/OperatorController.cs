@@ -64,7 +64,13 @@ public sealed class OperatorController(
         var lastSweep = await operations.LastSweepAsync(SweepSources.PaymentReconciliation, cancellationToken);
         var reviewIntervalDays = knowledgeOptions.Value.ReviewIntervalDays;
         var reviewDue = KnowledgeReview.Due(knowledge.Current.Articles, clock.UtcNow, reviewIntervalDays)
-            .Select(a => (a.Id, a.Title, a.ReviewedAt))
+            .Select(article => new ReviewDueArticle(
+                article.Id,
+                article.Title,
+                article.ReviewedAt,
+                article.Owner,
+                KnowledgeReview.NextReviewOn(article, reviewIntervalDays),
+                KnowledgeReview.IsOverdue(article, clock.UtcNow, reviewIntervalDays)))
             .ToList();
 
         return View(new OperatorDashboard
@@ -82,7 +88,7 @@ public sealed class OperatorController(
                 })
                 .ToList(),
             Requests = await operations.RequestsInStatusAsync(Waiting, 100, cancellationToken),
-            UnreviewedArticles = knowledge.Current.Articles.Where(a => a.ReviewedBy is null || a.ReviewedAt is null).Select(a => (a.Id, a.Title, a.ContentHash)).ToList(),
+            UnreviewedArticles = knowledge.Current.Articles.Where(a => a.Owner is null || a.ReviewedBy is null || a.ReviewedAt is null || a.NextReviewAt is null).Select(a => (a.Id, a.Title, a.ContentHash)).ToList(),
             ReviewDueArticles = reviewDue,
             ReviewIntervalDays = reviewIntervalDays,
             KnowledgeLoadErrors = knowledge.Current.LoadErrors,
@@ -199,6 +205,14 @@ public sealed class OperatorController(
 /// </remarks>
 public sealed record OperatorReviewRow(ReviewItem Item, string? RmaNumber, string? TransactionId);
 
+public sealed record ReviewDueArticle(
+    string Id,
+    string Title,
+    DateTimeOffset? ReviewedAt,
+    string? Owner,
+    DateTimeOffset? NextReviewAt,
+    bool IsOverdue);
+
 public sealed record OperatorDashboard
 {
     /// <summary>The nightly reconciliation's last run, so an empty queue has a date beside it.</summary>
@@ -210,7 +224,7 @@ public sealed record OperatorDashboard
 
     public required IReadOnlyList<(string Id, string Title, string ContentHash)> UnreviewedArticles { get; init; }
 
-    public required IReadOnlyList<(string Id, string Title, DateTimeOffset? ReviewedAt)> ReviewDueArticles { get; init; }
+    public required IReadOnlyList<ReviewDueArticle> ReviewDueArticles { get; init; }
 
     public required int ReviewIntervalDays { get; init; }
 

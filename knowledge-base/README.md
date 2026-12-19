@@ -78,6 +78,15 @@ names the family it applies to, so adding an article for a new product cannot by
 activate product-specific guidance. `product_scope` decides *which* sessions an article may
 serve; the opt-in list decides *whether that product is being answered about at all*.
 
+## Owner and review date
+
+Every article has `owner` (who keeps it current), `reviewed_by`, `reviewed_at` and `next_review`.
+Production refuses an article that lacks any of them. `next_review` is the date the article becomes
+overdue. When it is missing in Development, `Rag:KnowledgeBase:ReviewIntervalDays` after
+`reviewed_at` is used instead. Set `Rag:KnowledgeBase:RefuseStartupWhenOverdue=true` to make a host
+outside Development refuse to start when an article is past `next_review` by more than
+`Rag:KnowledgeBase:OverdueGraceDays` days.
+
 ## Adding an article
 
 1. Create the file under the sub-folder for its `category`. Folder names are for humans; the

@@ -81,6 +81,17 @@ public sealed class PrometheusAlertTests
         Assert.Contains("\"rma.review.queue.open\"", metrics, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_overdue_knowledge_review_rule_reads_the_gauge_the_host_declares()
+    {
+        var metrics = RepositoryFile(MetricsSourcePath);
+        var rules = RepositoryFile(RulesPath);
+
+        Assert.Contains("rma_knowledge_review_overdue > 0", rules, StringComparison.Ordinal);
+        Assert.Contains("Gauge<long> KnowledgeReviewOverdue", metrics, StringComparison.Ordinal);
+        Assert.Contains("\"rma.knowledge.review.overdue\"", metrics, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A selector value is a series: <c>outcome="failed"</c> matches nothing unless the host counts a
     /// failure under that exact string. The sets come from the source, so a renamed constant — the
@@ -217,10 +228,10 @@ public sealed class PrometheusAlertTests
 
         var alerts = Alerts();
 
-        // One rule per counter, one for the model's own wait and one for the review-queue gauge, so a
-        // rule that stops existing is a missing alert and not a shorter file: triage, retrieval,
-        // payment, slow provider, review backlog.
-        Assert.Equal(5, alerts.Count);
+        // One rule per counter, one for the model's own wait and one each for the review-queue and
+        // overdue knowledge-review gauges, so a rule that stops existing is a missing alert and not
+        // a shorter file: triage, retrieval, payment, slow provider, review backlog, overdue review.
+        Assert.Equal(6, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {

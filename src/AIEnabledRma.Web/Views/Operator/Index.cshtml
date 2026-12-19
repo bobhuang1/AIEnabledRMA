@@ -157,12 +157,12 @@
     <h3>Review due (@Model.ReviewDueArticles.Count)</h3>
     @if (Model.ReviewDueArticles.Count == 0)
     {
-        <p>No article is due for review (interval @Model.ReviewIntervalDays days).</p>
+        <p>No article is due for review (default interval @Model.ReviewIntervalDays days).</p>
     }
     else
     {
-        <p>Last reviewed more than @Model.ReviewIntervalDays days ago, or never reviewed:</p>
-        <ul>@foreach (var article in Model.ReviewDueArticles) { <li>@article.Id - @article.Title - @(article.ReviewedAt?.ToString("yyyy-MM-dd") ?? "never reviewed")</li> }</ul>
+        <p>Next review date reached, or never reviewed:</p>
+        <ul>@foreach (var article in Model.ReviewDueArticles) { <li>@article.Id - @article.Title - @(article.IsOverdue ? "OVERDUE" : "due") - owner: @(article.Owner ?? "none") - next review: @(article.NextReviewAt?.ToString("yyyy-MM-dd") ?? "none") - last reviewed: @(article.ReviewedAt?.ToString("yyyy-MM-dd") ?? "never reviewed")</li> }</ul>
     }
 
     @if (Model.UnreviewedArticles.Count == 0)
@@ -171,7 +171,7 @@
     }
     else
     {
-        <p>Loaded without review (Development only). Add <code>reviewed_by</code>, <code>reviewed_at</code> and this <code>content_hash</code>:</p>
+        <p>Loaded without review (Development only). Add <code>owner</code>, <code>reviewed_by</code>, <code>reviewed_at</code>, <code>next_review</code> and this <code>content_hash</code>:</p>
         <ul>@foreach (var article in Model.UnreviewedArticles) { <li>@article.Id - @article.Title - <code>@article.ContentHash</code></li> }</ul>
     }
 </section>

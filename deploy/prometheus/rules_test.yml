@@ -210,6 +210,35 @@ tests:
         alertname: RmaReviewQueueBacklog
         exp_alerts: []
 
+  # ---- rma.knowledge.review.overdue: an article is past its next review date. --------------------
+  - name: an overdue knowledge review fires
+    interval: 1m
+    input_series:
+      - series: 'rma_knowledge_review_overdue'
+        values: '0x5 1x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: RmaKnowledgeReviewOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Knowledge articles are overdue for review
+              description: >-
+                At least one knowledge article is past its next review date and has stayed overdue for
+                an hour. Read "Signs that the pack is healthy" in docs/operations.md, then open the
+                operator dashboard to see the owner and next review date of each article.
+
+  - name: a current knowledge base does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_knowledge_review_overdue'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: RmaKnowledgeReviewOverdue
+        exp_alerts: []
+
   # One attempt that failed is a sample, not a pattern: the counter moved once, and the rule waits
   # fifteen minutes before it reports, so the state is pending here and no alert has been sent.
   - name: one payment failure is not yet an alert
