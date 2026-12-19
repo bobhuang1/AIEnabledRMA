@@ -1,5 +1,5 @@
-using System.Text.RegularExpressions;
 using AIEnabledRma.Data;
+using AIEnabledRma.Domain.Operations;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIEnabledRma.Tools.DbAdmin;
@@ -15,10 +15,8 @@ namespace AIEnabledRma.Tools.DbAdmin;
 /// sentences, each with a count of one. Read as a list, that is twelve entries at the bottom; read by
 /// the words they share ("cradle", "amber", "second"), it is one gap, asked twelve times.
 ///
-/// This is an index, not a clustering: every statement that mentions a word is counted under that
-/// word, and a statement about two faults appears under both. That is deliberate. A clustering would
-/// have to decide which statements belong together, and a wrong grouping reads as twelve quiet
-/// entries; an index cannot hide a statement, only rank its words.
+/// The ranking and formatting live in <see cref="TriageGapIndex"/> so the operator dashboard reads
+/// the same report; this type keeps the command's public shape for its callers and tests.
 /// </remarks>
 public sealed record GapTopic(string Word, int Statements, int Refusals, IReadOnlyList<string> Examples);
 
@@ -32,37 +30,16 @@ public sealed record KnowledgeGapDigest(
 public static class KnowledgeGapReport
 {
     /// <summary>Words one run lists when nobody names a bound.</summary>
-    public const int DefaultTake = 15;
+    public const int DefaultTake = TriageGapIndex.DefaultTake;
 
     /// <summary>The window one run reads when nobody names one.</summary>
-    public const int DefaultDays = 90;
+    public const int DefaultDays = TriageGapIndex.DefaultDays;
 
     /// <summary>
     /// Statements one run reads before it indexes. A corpus gap is evidence, not a census, and the
     /// bound keeps a year of refusals from turning the command into a full table read.
     /// </summary>
-    public const int StatementCap = 500;
-
-    /// <summary>How many statements are printed under one word, so one word cannot fill the report.</summary>
-    private const int ExamplesPerTopic = 3;
-
-    private const int WordWidth = 18;
-
-    /// <summary>
-    /// Words that say how a sentence is built rather than what it is about. Short and explicit on
-    /// purpose: a long list would be a second copy of the tokeniser in the RAG host, and the two would
-    /// drift. A word that is not here and is not a fault's own vocabulary ranks low by itself, which
-    /// is the self-correcting half of the design.
-    /// </summary>
-    private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal)
-    {
-        "the", "and", "but", "for", "with", "when", "what", "why", "how", "does", "did", "not",
-        "this", "that", "these", "those", "there", "here", "have", "has", "had", "was", "were",
-        "are", "is", "its", "it", "you", "your", "yours", "our", "ours", "can", "could", "would",
-        "should", "will", "just", "still", "from", "into", "after", "before", "then", "than",
-        "some", "any", "all", "one", "two", "out", "off", "too", "very", "get", "got", "arm",
-        "keep", "keeps", "doing", "doesnt", "dont", "cant", "wont", "isnt", "about", "please",
-    };
+    public const int StatementCap = TriageGapIndex.StatementCap;
 
     public static async Task<KnowledgeGapDigest> ReadAsync(
         RmaDbContext db,
@@ -95,122 +72,28 @@ public static class KnowledgeGapReport
     /// </summary>
     public static IReadOnlyList<GapTopic> Index(
         IReadOnlyList<(string Statement, int Count)> statements,
-        int take)
-    {
-        ArgumentNullException.ThrowIfNull(statements);
-        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
-
-        var words = new Dictionary<string, (int Statements, int Refusals, List<(string Statement, int Count)> Examples)>(
-            StringComparer.Ordinal);
-
-        foreach (var (statement, count) in statements)
-        {
-            if (count < 1)
-            {
-                continue;
-            }
-
-            // Distinct within one statement: a sentence that says "cradle" three times is one
-            // statement about a cradle, and counting it three times would let a long sentence
-            // outrank a gap twelve people reported.
-            foreach (var word in Words(statement).Distinct(StringComparer.Ordinal))
-            {
-                if (!words.TryGetValue(word, out var entry))
-                {
-                    entry = (0, 0, new List<(string Statement, int Count)>());
-                }
-
-                entry.Examples.Add((statement, count));
-                words[word] = (entry.Statements + 1, entry.Refusals + count, entry.Examples);
-            }
-        }
-
-        return words
-            .Select(pair => new GapTopic(
-                pair.Key,
-                pair.Value.Statements,
-                pair.Value.Refusals,
-                pair.Value.Examples
-                    .OrderByDescending(example => example.Count)
-                    .ThenBy(example => example.Statement, StringComparer.Ordinal)
-                    .Take(ExamplesPerTopic)
-                    .Select(example => example.Statement)
-                    .ToList()))
-            // The most statements first, then the most refusals, then the word: the last key makes the
-            // order the same on two runs over the same rows, so a diff of two reports is the change.
-            .OrderByDescending(topic => topic.Statements)
-            .ThenByDescending(topic => topic.Refusals)
-            .ThenBy(topic => topic.Word, StringComparer.Ordinal)
-            .Take(take)
+        int take) =>
+        TriageGapIndex.Index(statements, take)
+            .Select(topic => new GapTopic(topic.Word, topic.Statements, topic.Refusals, topic.Examples))
             .ToList();
-    }
 
     /// <summary>The content words of one statement, lower-cased, with the stop words and one-character noise gone.</summary>
-    public static IEnumerable<string> Words(string statement)
-    {
-        foreach (Match match in Regex.Matches(statement ?? string.Empty, @"[\p{L}\p{N}]+"))
-        {
-            var word = match.Value.ToLowerInvariant();
+    public static IEnumerable<string> Words(string statement) => TriageGapIndex.Words(statement);
 
-            if (word.Length >= 3 && !StopWords.Contains(word) && !word.All(char.IsDigit))
-            {
-                yield return word;
-            }
-        }
-    }
+    public static IReadOnlyList<string> Format(KnowledgeGapDigest digest, bool summaryOnly = false) =>
+        TriageGapIndex.Format(ToDomain(digest), summaryOnly);
 
-    public static IReadOnlyList<string> Format(KnowledgeGapDigest digest, bool summaryOnly = false)
+    public static string Summary(KnowledgeGapDigest digest) => TriageGapIndex.Summary(ToDomain(digest));
+
+    private static TriageGapDigest ToDomain(KnowledgeGapDigest digest)
     {
         ArgumentNullException.ThrowIfNull(digest);
 
-        var lines = new List<string>
-        {
-            $"Gaps in the corpus since {digest.Since:yyyy-MM-dd} (most statements first):",
-            string.Empty,
-        };
-
-        if (digest.Topics.Count == 0)
-        {
-            lines.Add("  (none)");
-            return lines;
-        }
-
-        foreach (var topic in digest.Topics)
-        {
-            lines.Add(
-                $"  {topic.Statements,3} statement(s)  {topic.Refusals,3} refusal(s)  {Fit(topic.Word, WordWidth)}");
-
-            if (summaryOnly)
-            {
-                continue;
-            }
-
-            foreach (var example in topic.Examples)
-            {
-                lines.Add($"        {Fit(example, 96)}");
-            }
-        }
-
-        return lines;
-    }
-
-    public static string Summary(KnowledgeGapDigest digest)
-    {
-        ArgumentNullException.ThrowIfNull(digest);
-
-        if (digest.Statements == 0)
-        {
-            return $"Nothing was refused in this window, so there is no gap to read since {digest.Since:yyyy-MM-dd}.";
-        }
-
-        return $"{digest.Statements} refused statement(s) since {digest.Since:yyyy-MM-dd}, "
-            + $"read as {digest.Topics.Count} word(s). Write the article the first entry names, then the next.";
-    }
-
-    private static string Fit(string value, int width)
-    {
-        var single = value.ReplaceLineEndings(" ").Trim();
-
-        return single.Length <= width ? single : string.Concat(single.AsSpan(0, width - 1), "…");
+        return new TriageGapDigest(
+            digest.Topics
+                .Select(topic => new TriageGapTopic(topic.Word, topic.Statements, topic.Refusals, topic.Examples))
+                .ToList(),
+            digest.Statements,
+            digest.Since);
     }
 }

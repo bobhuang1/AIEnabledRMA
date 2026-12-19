@@ -32,10 +32,16 @@ using Microsoft.Extensions.Options;
 //                                anonymise a customer and remove address rows; dry run by default
 //   DbAdmin kb-review-due [--days <n>] [--path <dir>]
 //                                list knowledge articles due for review; exits 1 when any are due
+//   DbAdmin kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd]
+//                 [--next-review yyyy-MM-dd] [--path <dir>] [--apply]
+//                                update one article's reviewed_by, reviewed_at and next_review, and
+//                                its REVIEWED.sha256 line, in one step; dry run by default
 //   DbAdmin kb-ingest [--rebuild] [--path <dir>]
 //                                chunk, embed and publish the knowledge base to the pgvector store
-//   DbAdmin kb-cases --file <cases.json> [--report <path>] [--publish --reviewed-by <name>]
-//                                redact resolved CRM cases; dry run by default (report only)
+//   DbAdmin kb-cases --file <cases.json> [--report <path>] [--publish --approve <keys> --reviewed-by <name>]
+//                                redact resolved CRM cases; dry run by default (report only). Publishing
+//                                needs --approve with comma-separated opaque case keys from the dry-run
+//                                report; unapproved prepared cases are not indexed.
 //   DbAdmin reconcile-payments [--older-than <hours>] [--take <n>]
 //                                ask the provider about stale authorisations and file a review item
 //                                where its answer disagrees with the stored return
@@ -45,6 +51,10 @@ using Microsoft.Extensions.Options;
 //   DbAdmin review-queue [--take <n>]
 //                                list the open review items with the return, transaction and the two
 //                                sums a reconciliation run stored; reads, never resolves
+//   DbAdmin weekly-digest [--days <n>] [--email <address>]
+//                                print open review items and failed customer messages from the last
+//                                days (default 7); --email queues one digest per ISO week in the
+//                                notification outbox
 
 // The content root defaults to the current working directory, which would make the tool
 // fail with a bare "ConnectionStrings:Rma is not configured" when it is run as
@@ -80,6 +90,7 @@ builder.Services.AddSingleton<PgVectorKnowledgeStore>();
 builder.Services.AddScoped<AIEnabledRma.Domain.Abstractions.IRmaRepository, RmaRepository>();
 builder.Services.AddScoped<AIEnabledRma.Domain.Abstractions.IUnitOfWork, EfUnitOfWork>();
 builder.Services.AddScoped<IOperationsRepository, EfOperationsRepository>();
+builder.Services.AddScoped<INotificationOutbox, EfNotificationOutbox>();
 builder.Services.AddSingleton<IReviewQueue, EfReviewQueue>();
 builder.Services.AddSingleton<ISweepLedger, EfSweepLedger>();
 builder.Services.AddSingleton<IClock, SystemClock>();
@@ -444,6 +455,134 @@ switch (command)
         return due.Count > 0 || corpus.Errors.Count > 0 ? 1 : 0;
     }
 
+    case "kb-mark-reviewed":
+    {
+        var corpusOptions = host.Services.GetRequiredService<IOptions<KnowledgeBaseOptions>>().Value;
+        string? articleId = null;
+        string? reviewedBy = null;
+        string? pathArg = null;
+        DateOnly? reviewedAtArg = null;
+        DateOnly? nextReviewArg = null;
+        var apply = false;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--apply")
+            {
+                apply = true;
+                continue;
+            }
+
+            if (flag == "--id" && value is not null)
+            {
+                articleId = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--by" && value is not null)
+            {
+                reviewedBy = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--path" && value is not null)
+            {
+                pathArg = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--date" && value is not null)
+            {
+                if (!DateOnly.TryParseExact(
+                        value,
+                        KbMarkReviewed.DateFormat,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,
+                        out var parsedDate))
+                {
+                    Console.Error.WriteLine($"kb-mark-reviewed needs --date as yyyy-MM-dd; '{value}' is not a date.");
+                    return 1;
+                }
+
+                reviewedAtArg = parsedDate;
+                i++;
+                continue;
+            }
+
+            if (flag == "--next-review" && value is not null)
+            {
+                if (!DateOnly.TryParseExact(
+                        value,
+                        KbMarkReviewed.DateFormat,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,
+                        out var parsedNext))
+                {
+                    Console.Error.WriteLine($"kb-mark-reviewed needs --next-review as yyyy-MM-dd; '{value}' is not a date.");
+                    return 1;
+                }
+
+                nextReviewArg = parsedNext;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"kb-mark-reviewed does not understand '{args[i]}'. Use --id <article-id>, --by <name>, "
+                + "optional --date yyyy-MM-dd, --next-review yyyy-MM-dd, --path <dir> and --apply.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(articleId) || string.IsNullOrWhiteSpace(reviewedBy))
+        {
+            Console.Error.WriteLine("kb-mark-reviewed needs --id <article-id> and --by <name>.");
+            return 1;
+        }
+
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        var reviewedAt = reviewedAtArg ?? DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
+        var nextReview = nextReviewArg ?? reviewedAt.AddDays(corpusOptions.ReviewIntervalDays);
+        var root = RagServiceCollectionExtensions.ResolveKnowledgeBaseRoot(pathArg ?? "knowledge-base");
+        var plan = KbMarkReviewed.Plan(root, articleId, reviewedBy, reviewedAt, nextReview);
+
+        if (!plan.Succeeded)
+        {
+            Console.Error.WriteLine(plan.Error);
+            return 1;
+        }
+
+        var change = plan.Change!;
+        Console.WriteLine(apply
+            ? "Mark reviewed applied:"
+            : "Mark reviewed (dry run): nothing is changed until you re-run with --apply.");
+        Console.WriteLine($"  article: {change.ArticleId} ({change.RelativePath})");
+
+        foreach (var field in change.FieldChanges)
+        {
+            Console.WriteLine($"  {field}");
+        }
+
+        Console.WriteLine($"  hash: {change.OldHash} -> {change.NewHash}");
+        Console.WriteLine("  manifest: " + KnowledgeBaseLoader.ReviewedHashesFileName + " "
+            + (change.ManifestExists
+                ? (change.ManifestEntryAdded ? "adds this article's line" : "updates this article's line")
+                : "is created for this article"));
+
+        if (apply)
+        {
+            KbMarkReviewed.Apply(change);
+            Console.WriteLine("Updated the article front matter and the reviewed-hash manifest.");
+        }
+
+        return 0;
+    }
+
     case "kb-ingest":
     {
         var pathIndex = Array.FindIndex(args, a => a.Equals("--path", StringComparison.OrdinalIgnoreCase));
@@ -497,6 +636,26 @@ switch (command)
             return 1;
         }
 
+        var hasApproveFlag = args.Any(a => a.Equals("--approve", StringComparison.OrdinalIgnoreCase));
+        var approveValue = Arg("--approve");
+        var approvedKeys = (approveValue ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (hasApproveFlag && !publish)
+        {
+            Console.Error.WriteLine("--approve is used only with --publish.");
+            return 1;
+        }
+
+        if (publish && approvedKeys.Length == 0)
+        {
+            Console.Error.WriteLine(
+                "--publish needs --approve <key1,key2>: copy the opaque case keys a person approved from the dry-run report.");
+            return 1;
+        }
+
         var store = host.Services.GetRequiredService<PgVectorKnowledgeStore>();
         await store.EnsureSchemaAsync(rebuild: false, CancellationToken.None);
         var pipeline = new CaseIngestionPipeline(store, host.Services.GetRequiredService<IOptions<ChunkingOptions>>().Value);
@@ -505,7 +664,8 @@ switch (command)
             publish,
             reviewer,
             DateOnly.FromDateTime(DateTime.UtcNow),
-            CancellationToken.None);
+            CancellationToken.None,
+            publish ? approvedKeys : null);
 
         // The report holds counts and opaque case keys only, never values.
         var json = System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
@@ -514,13 +674,25 @@ switch (command)
             await File.WriteAllTextAsync(reportPath, json);
         }
 
-        Console.WriteLine($"Cases: {report.Read} read, {report.Prepared} prepared, {report.NotEligible} not eligible, {report.Quarantined} quarantined.");
+        Console.WriteLine($"Cases: {report.Read} read, {report.Prepared} prepared, {report.AwaitingApproval} awaiting approval, {report.NotEligible} not eligible, {report.Quarantined} quarantined.");
+        if (report.UnknownApprovalKeys > 0)
+        {
+            Console.WriteLine($"Approval keys that matched no prepared case (ignored): {report.UnknownApprovalKeys}.");
+        }
+
         Console.WriteLine(report.Published is null
-            ? "Dry run: nothing was indexed. Review the report, then re-run with --publish --reviewed-by <name>."
+            ? "Dry run: nothing was indexed. Review the report, approve the case keys, then re-run with --publish --approve <keys> --reviewed-by <name>."
             : report.Published.Unchanged
                 ? "Published: unchanged."
                 : $"Published generation {report.Published.Generation}: {report.Published.Documents} case(s), "
                   + (report.Published.Activated ? "activated." : "NOT activated (embedding failures; re-run)."));
+        if (report.AwaitingApproval > 0)
+        {
+            Console.WriteLine(
+                $"{report.AwaitingApproval} prepared case(s) were not approved and were not indexed; "
+                + "approve their keys and re-run to publish them.");
+        }
+
         return report.Published is { Activated: false } ? 2 : 0;
     }
 
@@ -812,8 +984,80 @@ switch (command)
         return 0;
     }
 
+    case "weekly-digest":
+    {
+        var days = WeeklyDigestReport.DefaultDays;
+        string? email = null;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--days" && value is not null
+                && int.TryParse(
+                    value,
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsed)
+                && parsed > 0)
+            {
+                days = parsed;
+                i++;
+                continue;
+            }
+
+            if (flag == "--email" && value is not null)
+            {
+                email = value.Trim();
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"weekly-digest does not understand '{args[i]}'. Use --days <count> and/or --email <address>.");
+            return 1;
+        }
+
+        if (email is not null && (email.Length == 0 || !email.Contains('@') || email.Any(char.IsWhiteSpace)))
+        {
+            Console.Error.WriteLine($"weekly-digest needs a plain email address after --email; '{email}' is not one.");
+            return 1;
+        }
+
+        var now = scope.ServiceProvider.GetRequiredService<IClock>().UtcNow;
+        var digest = await WeeklyDigestReport.ReadAsync(
+            scope.ServiceProvider.GetRequiredService<IOperationsRepository>(),
+            now,
+            days,
+            WeeklyDigestReport.DefaultTake,
+            CancellationToken.None);
+
+        foreach (var line in WeeklyDigestReport.Format(digest))
+        {
+            Console.WriteLine(line);
+        }
+
+        Console.WriteLine(WeeklyDigestReport.Summary(digest));
+
+        if (email is not null)
+        {
+            var queued = await WeeklyDigestReport.EnqueueEmailAsync(
+                scope.ServiceProvider.GetRequiredService<INotificationOutbox>(),
+                email,
+                digest,
+                CancellationToken.None);
+
+            Console.WriteLine(queued
+                ? $"Digest queued for {email} in the notification outbox."
+                : $"A digest for {email} was already queued this week; no second message was stored.");
+        }
+
+        return 0;
+    }
+
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --approve <keys> --reviewed-by <name>]>");
         return 1;
 }
 

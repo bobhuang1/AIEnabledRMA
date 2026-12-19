@@ -138,6 +138,15 @@ builder.Services.AddOptions<NotificationOutboxOptions>()
 builder.Services.AddScoped<NotificationOutboxProcessor>();
 builder.Services.AddHostedService<NotificationOutboxWorker>();
 
+builder.Services.AddOptions<KnowledgeReviewReminderOptions>()
+    .Bind(builder.Configuration.GetSection(KnowledgeReviewReminderOptions.SectionName))
+    .Validate(
+        o => !o.Enabled || o.IsUsable(),
+        $"{KnowledgeReviewReminderOptions.SectionName} needs LeadDays, PollHours and BatchLimit greater than zero when Enabled is true.")
+    .ValidateOnStart();
+builder.Services.AddScoped<KnowledgeReviewReminder>();
+builder.Services.AddHostedService<KnowledgeReviewReminderWorker>();
+
 // Abuse control for the POSTs an anonymous visitor can drive over and over: Start writes a
 // request and consumes a reference from the sequence, Triage spends a model call, and
 // ChooseCustomer runs the device lookups and can create the request. Without a limit, one script

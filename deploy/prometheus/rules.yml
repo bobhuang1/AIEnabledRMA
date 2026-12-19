@@ -97,6 +97,43 @@ groups:
             `RmaTriageFailing` when calls start to time out, and rma.chat.tokens shows what the slow
             calls are costing.
 
+      # rma.notifications.failures{stage=...}: a customer message that could not be sent. The
+      # outbox stores the row first, so a failure at `smtp` is a delivery that will be retried
+      # until the attempt limit and a failure at `outbox` is a row that could not even be stored.
+      # Both mean a customer was not told about their return, and neither is a normal state; the
+      # rule groups by stage because the stage says which half broke. Ten minutes is long enough
+      # that one transient mail-server refusal does not page anyone.
+      - alert: RmaNotificationFailing
+        expr: sum by (stage) (rate(rma_notifications_failures_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A customer notification failed ({{ $labels.stage }})
+          description: >-
+            At least one customer notification per minute on average over 15 minutes failed at
+            stage {{ $labels.stage }}. Read "Signs that the pack is healthy" in
+            docs/operations.md, check the failed customer messages on the operator dashboard, and
+            read `docker compose logs web --tail 50`.
+
+      # rma.rate_limit.fallbacks: the shared rate-limit counter could not reach the database, so
+      # the host counted requests in process instead. A request is still limited locally, but the
+      # allowance is no longer shared between instances and resets on restart, so a script can
+      # get a fresh window by landing on another instance. Ten minutes is long enough that a
+      # single failed database round trip does not page anyone.
+      - alert: RmaRateLimitFallingBack
+        expr: sum(rate(rma_rate_limit_fallbacks_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rate limiting is falling back to local counters
+          description: >-
+            The shared rate-limit store did not answer for ten minutes, so requests were counted
+            in process instead. Read "Signs that the pack is healthy" in docs/operations.md and
+            check the database is reachable with `docker compose logs web --tail 50`; abuse
+            limits are no longer shared across instances until it recovers.
+
       # rma.review.queue.open: the number of open items waiting for a person, published by the web
       # host's probe every minute. A queue that passed ten items and stayed there for half an hour
       # means nobody is working it, or the nightly sweep is filing the same problem again. ten is

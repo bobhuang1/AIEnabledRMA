@@ -87,6 +87,10 @@ overdue. When it is missing in Development, `Rag:KnowledgeBase:ReviewIntervalDay
 outside Development refuse to start when an article is past `next_review` by more than
 `Rag:KnowledgeBase:OverdueGraceDays` days.
 
+After a review, `DbAdmin kb-mark-reviewed --id <article-id> --by <name> [--apply]` updates the review
+fields and the article's line in `REVIEWED.sha256` together. Reminders to `owner` are off by
+default; enable `Rag:KnowledgeBase:Reminders` and map owners to addresses in `OwnerEmails`.
+
 ## Adding an article
 
 1. Create the file under the sub-folder for its `category`. Folder names are for humans; the

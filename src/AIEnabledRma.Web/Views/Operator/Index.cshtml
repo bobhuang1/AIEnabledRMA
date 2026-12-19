@@ -1,4 +1,6 @@
 @model AIEnabledRma.Web.Controllers.OperatorDashboard
+@using AIEnabledRma.Domain.Operations
+@using AIEnabledRma.Web.Operator
 @{
     ViewData["Title"] = "Operator";
 }
@@ -17,6 +19,35 @@
 <section>
     <h2>Scheduled sweeps</h2>
     <p>@Model.Reconciliation.Summary</p>
+</section>
+
+<section>
+    <h2>Payment reconciliation differences (@Model.PaymentDifferences.Count)</h2>
+    @if (Model.PaymentDifferences.Count == 0)
+    {
+        <p>No payment mismatch is waiting.</p>
+    }
+    else
+    {
+        <p>Open payment mismatch items, oldest first. This is a read-only report; resolve an item in the review queue.</p>
+        <div class="table-scroll">
+        <table aria-label="Payment reconciliation differences">
+            <thead><tr><th>Age</th><th>RMA</th><th>Provider says</th><th>Expected</th><th>Provider holds</th></tr></thead>
+            <tbody>
+            @foreach (var row in Model.PaymentDifferences)
+            {
+                <tr>
+                    <td>@PaymentDifferenceAge.Format(row.Age)</td>
+                    <td>@(row.RmaNumber ?? "(no return)")</td>
+                    <td>@(row.Item.ProviderStatus?.ToString() ?? row.Item.ProviderState ?? "unknown")</td>
+                    <td class="money">@(row.Item.ExpectedMoney?.ToString() ?? "unknown")</td>
+                    <td class="money">@(row.Item.ProviderMoney?.ToString() ?? "unknown")</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        </div>
+    }
 </section>
 
 <section>
@@ -49,9 +80,28 @@
 
 <section>
     <h2>Human review (@Model.ReviewItems.Count)</h2>
+
+    <h3>Search the queue</h3>
+    <form method="get" asp-action="Index">
+        @if (Model.ReviewFilter.Owner.Length > 0)
+        {
+            <input type="hidden" name="owner" value="@Model.ReviewFilter.Owner" />
+        }
+        @if (Model.ReviewFilter.Review != KnowledgeReviewFilter.All)
+        {
+            <input type="hidden" name="review" value="@Model.ReviewFilter.Review" />
+        }
+        <label>RMA number or customer email <input type="search" name="q" value="@Model.SearchQuery" maxlength="@OperatorQueueSearch.MaxQueryLength" /></label>
+        <button class="btn" type="submit">Search</button>
+    </form>
+    @if (Model.SearchQuery is not null)
+    {
+        <p role="status">Search "@Model.SearchQuery" matches @Model.ReviewItems.Count review item(s); @Model.QueueHiddenBySearch hidden.</p>
+    }
+
     @if (Model.ReviewItems.Count == 0)
     {
-        <p>Nothing waiting.</p>
+        <p>@(Model.SearchQuery is null ? "Nothing waiting." : "No review item matches this search.")</p>
     }
     else
     {
@@ -61,6 +111,12 @@
          * money line under it - into a strip a few characters wide. Stacked, each fact gets the width
          * it needs, and the sums stay on the line with the state they belong to.
          *@
+        <form id="bulk-resolve" method="post" asp-action="ResolveSelected" class="review-resolve">
+            <label>Bulk resolution <input name="resolution" maxlength="2000" /></label>
+            <button class="btn" type="submit">Resolve selected</button>
+            <p class="hint">Tick items below to resolve them together. Each item gets its own audit record.</p>
+        </form>
+
         @foreach (var row in Model.ReviewItems)
         {
             <article class="review-item">
@@ -73,10 +129,14 @@
                 @* The payment facts, on their own lines: a mismatch is judged on which return, what
                    the provider says and which transaction, and none of the three should need a psql
                    session. *@
-                @if (row.Item.ProviderStatus is not null || row.Item.ProviderState is not null || row.RmaNumber is not null)
+                @if (row.Item.ProviderStatus is not null || row.Item.ProviderState is not null || row.RmaNumber is not null || row.CustomerEmail is not null)
                 {
                     <p class="payment">
                         RMA: @row.RmaNumber · provider: @(row.Item.ProviderStatus?.ToString() ?? row.Item.ProviderState) · transaction: @row.TransactionId
+                        @if (row.CustomerEmail is not null)
+                        {
+                            <span> · customer: @row.CustomerEmail</span>
+                        }
                     </p>
 
                     @if (row.Item.ProviderId is not null)
@@ -96,6 +156,8 @@
                         </p>
                     }
                 }
+
+                <label><input type="checkbox" form="bulk-resolve" name="selectedItemIds" value="@row.Item.Id" /> Select for bulk resolve</label>
 
                 <form method="post" asp-action="Resolve" asp-route-id="@row.Item.Id" class="review-resolve">
                     <label>Resolution <input name="resolution" required maxlength="2000" /></label>
@@ -154,15 +216,66 @@
         <p>Articles refused at load:</p>
         <ul>@foreach (var error in Model.KnowledgeLoadErrors) { <li>@error</li> }</ul>
     }
-    <h3>Review overdue (@Model.ReviewDueArticles.Count)</h3>
-    @if (Model.ReviewDueArticles.Count == 0)
+
+    <h3>Review filter</h3>
+    <form method="get" asp-action="Index">
+        @if (Model.SearchQuery is not null)
+        {
+            <input type="hidden" name="q" value="@Model.SearchQuery" />
+        }
+        <label>Owner
+            <select name="owner">
+                <option value="" selected="@(Model.ReviewFilter.Owner.Length == 0)">All owners</option>
+                @foreach (var ownerCount in Model.ReviewFilter.Owners)
+                {
+                    <option value="@ownerCount.Key" selected="@(string.Equals(Model.ReviewFilter.Owner, ownerCount.Key, StringComparison.OrdinalIgnoreCase))">@ownerCount.Label (@ownerCount.Overdue overdue of @ownerCount.Total)</option>
+                }
+            </select>
+        </label>
+        <label>Review state
+            <select name="review">
+                <option value="@KnowledgeReviewFilter.All" selected="@(Model.ReviewFilter.Review == KnowledgeReviewFilter.All)">All articles</option>
+                <option value="@KnowledgeReviewFilter.Overdue" selected="@(Model.ReviewFilter.Review == KnowledgeReviewFilter.Overdue)">Overdue</option>
+                <option value="@KnowledgeReviewFilter.Current" selected="@(Model.ReviewFilter.Review == KnowledgeReviewFilter.Current)">Not yet due</option>
+            </select>
+        </label>
+        <button class="btn" type="submit">Filter</button>
+    </form>
+    <p>@Model.ReviewFilter.TotalArticles article(s) loaded, @Model.ReviewFilter.MatchingArticles match this filter (default interval @Model.ReviewIntervalDays days).</p>
+    @if (Model.ReviewFilter.Owners.Count > 0)
     {
-        <p>No article is overdue for review (default interval @Model.ReviewIntervalDays days).</p>
+        <ul>
+            @foreach (var ownerCount in Model.ReviewFilter.Owners)
+            {
+                <li>@ownerCount.Label: @ownerCount.Overdue overdue of @ownerCount.Total</li>
+            }
+        </ul>
+    }
+
+    <h3>Articles (@Model.ReviewArticles.Count)</h3>
+    @if (Model.ReviewArticles.Count == 0)
+    {
+        <p>No article matches this filter.</p>
     }
     else
     {
-        <p>Next review date reached, or never reviewed:</p>
-        <ul>@foreach (var article in Model.ReviewDueArticles) { <li>@article.Id - @article.Title - owner: @(article.Owner ?? "none") - next review: @(article.NextReviewAt?.ToString("yyyy-MM-dd") ?? "none") - last reviewed: @(article.ReviewedAt?.ToString("yyyy-MM-dd") ?? "never reviewed")</li> }</ul>
+        <div class="table-scroll">
+        <table aria-label="Knowledge article review status">
+            <thead><tr><th>Article</th><th>Owner</th><th>Next review</th><th>Last reviewed</th><th>Status</th></tr></thead>
+            <tbody>
+            @foreach (var article in Model.ReviewArticles)
+            {
+                <tr>
+                    <td>@article.Id - @article.Title</td>
+                    <td>@(article.Owner ?? "none")</td>
+                    <td>@(article.NextReviewAt?.ToString("yyyy-MM-dd") ?? "none")</td>
+                    <td>@(article.ReviewedAt?.ToString("yyyy-MM-dd") ?? "never reviewed")</td>
+                    <td>@(article.IsOverdue ? "overdue" : "current")</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        </div>
     }
 
     @if (Model.UnreviewedArticles.Count == 0)
@@ -177,6 +290,37 @@
 </section>
 
 <section>
+    <h2>Knowledge gaps (last @TriageGapIndex.DefaultDays days)</h2>
+    @if (Model.KnowledgeGaps is null)
+    {
+        <p>Knowledge gaps could not be read: the refusal log is not available.</p>
+    }
+    else
+    {
+        <p>@TriageGapIndex.Summary(Model.KnowledgeGaps)</p>
+        @if (Model.KnowledgeGaps.Topics.Count > 0)
+        {
+            <div class="table-scroll">
+            <table aria-label="Knowledge gaps from refused questions">
+                <thead><tr><th>Word</th><th>Statements</th><th>Refusals</th><th>Examples</th></tr></thead>
+                <tbody>
+                @foreach (var topic in Model.KnowledgeGaps.Topics)
+                {
+                    <tr>
+                        <td>@topic.Word</td>
+                        <td>@topic.Statements</td>
+                        <td>@topic.Refusals</td>
+                        <td>@string.Join(" | ", topic.Examples)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+            </div>
+        }
+    }
+</section>
+
+<section>
     <h2>CRM case ingestion</h2>
     @if (Model.CaseReportJson is null)
     {
@@ -186,6 +330,43 @@
     {
         <p>Last run (counts and opaque case keys only; quarantined cases were not indexed):</p>
         <pre>@Model.CaseReportJson</pre>
+    }
+</section>
+
+<section>
+    <h2>Evaluation report</h2>
+    <p>Latest recorded measurement and floors from the golden sets. These are read-only files in the deployment.</p>
+    @foreach (var set in new[] { Model.Evaluation.Retrieval, Model.Evaluation.Triage })
+    {
+        <h3>@set.Name quality</h3>
+        @if (set.Error is not null)
+        {
+            <p>@set.Error</p>
+        }
+        else
+        {
+            <p>Latest measurement: @(set.MeasuredOn ?? "unknown date") (@set.MeasurementCount recorded).</p>
+            <div class="table-scroll">
+            <table aria-label="Evaluation metrics for @set.Name">
+                <thead><tr><th>Metric</th><th>Value</th><th>Floor</th><th>Result</th></tr></thead>
+                <tbody>
+                @foreach (var metric in set.Metrics)
+                {
+                    <tr>
+                        <td>@metric.Name</td>
+                        <td class="money">@metric.Value</td>
+                        <td class="money">@(metric.Floor ?? "-")</td>
+                        <td>@(metric.MeetsFloor is { } meets ? (meets ? "meets floor" : "below floor") : "-")</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(set.Notes))
+            {
+                <p class="hint">@set.Notes</p>
+            }
+        }
     }
 </section>
 

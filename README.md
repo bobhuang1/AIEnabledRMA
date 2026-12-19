@@ -122,8 +122,12 @@ dotnet run --project tools/DbAdmin -- seed
 `seed` (only when the catalog is empty), `reset --force` (drop schema, migrate, seed, realign the
 RMA number sequence), `stats`, `refusals` (what the scope guard turned away, ranked — see below),
 `prune` (delete rows past their retention window — see below), `erase-customer` (anonymise one
-customer and remove addresses, dry run by default) and `kb-review-due` (list knowledge articles due
-for review, exits non-zero when any are due).
+customer and remove addresses, dry run by default), `kb-review-due` (list knowledge articles due
+for review, exits non-zero when any are due), `kb-mark-reviewed` (update an article's review fields
+and `REVIEWED.sha256` in one step, dry run by default), `kb-cases` (turn resolved support cases
+into knowledge, dry run by default; publishing needs the approved case keys), `weekly-digest`
+(print open review items and failed customer messages, optionally queue one weekly email), and
+`gaps` (rank refused questions by shared words).
 
 ### Retention
 
@@ -1048,6 +1052,12 @@ Rag:
     ReviewIntervalDays: 365  # fallback when an article has no next_review
     OverdueGraceDays: 30     # grace after next_review before startup refusal
     RefuseStartupWhenOverdue: false  # refuse non-Development startup past the grace period
+    Reminders:
+      Enabled: false         # send review reminders to article owners through the outbox
+      LeadDays: 14           # remind this many days before next_review
+      PollHours: 6
+      BatchLimit: 100
+      OwnerEmails: {}        # owner name -> email address, e.g. {docs-team: docs@example.com}
 ```
 
 Both hosts use the same header, `X-Rag-Admin-Key`, with different values: `RMA_OPERATIONS_KEY` on
@@ -1143,7 +1153,7 @@ In Production a hosted endpoint must be `https`; Ollama is expected on the inter
 
 ```powershell
 dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --report report.json          # dry run
-dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --reviewed-by "J. Reviewer"
+dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --approve <key1,key2> --reviewed-by "J. Reviewer"
 ```
 
 - The case model (`SupportCase`) has no customer, account, contact, owner or order field; a source drops them
@@ -1155,7 +1165,9 @@ dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --rev
 - **Fails closed:** a verification pass looks for anything identifying that survived (an `@`, a long digit run,
   a case/order reference, a recognisable identifier). Such a case is quarantined, not indexed.
 - The default is a dry run whose report holds counts per kind per case and the quarantine list, never values.
-  Publishing needs `--reviewed-by`: a person reviews a sample first.
+  Publishing needs `--reviewed-by` and `--approve <key1,key2>`: a person reviews the dry-run report and
+  names the opaque case keys they approve. Only approved prepared cases are indexed; the rest stay out
+  and the watermark waits so they are read again on the next run.
 - Cases are stored as symptom / diagnosis / resolution chunks (`kind = crm_case`), scoped to their product,
   keyed by an opaque hash, and cited as "Resolved case (product, month)", never by case number.
 - The leak test (`CaseLeakLiveTests`) ingests a synthetic corpus with planted personal data end to end and checks
@@ -1167,11 +1179,15 @@ dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --rev
 
 - **Human review queue** (`review_items`): starts the policy sent to a person (these create no return, so before
   this they were shown to the customer and lost), triage that fell back or came back below the confidence
-  threshold, and failed payment authorisations. Operators resolve each item with a note.
+  threshold, and failed payment authorisations. Operators resolve each item with a note, or select several
+  items and resolve them together; every action writes its own audit row. The queue can be searched by RMA
+  number or customer email, and a payment-difference report shows each open mismatch with its age.
 - **Returns in progress:** mark received, record the inspection and capture the authorised repair fee, or void
   the authorisation and cancel. Capture is refused before the item is received.
-- **Knowledge base review:** articles refused at load, and (Development only) unreviewed articles with the
-  content hash to stamp. **CRM ingestion:** the last `kb-cases` report (counts and opaque keys only).
+- **Knowledge base review:** articles refused at load, a filter by owner and review state with per-owner
+  overdue counts, and (Development only) unreviewed articles with the content hash to stamp. The dashboard
+  also shows the top knowledge gaps from recent refused questions and the latest retrieval and triage
+  evaluation measurements. **CRM ingestion:** the last `kb-cases` report (counts and opaque keys only).
 - Every action, refused or not, is written to `operator_actions` with the operator's name.
 
 Sign-in is OpenID Connect (`OperatorAuth:Authority`, `ClientId`, `ClientSecret` from the environment) and the

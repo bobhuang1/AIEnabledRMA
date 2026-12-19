@@ -67,9 +67,10 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
 the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds six alert rules: a triage failure, a retrieval fallback, a failed payment, a
+`rules.yml` holds eight alert rules: a triage failure, a retrieval fallback, a failed payment, a
 model that answers slower than twenty seconds, a human-review queue above ten items for thirty
-minutes, and an overdue knowledge review. Each one names the section of this runbook to read next. The fourth reads the histogram
+minutes, an overdue knowledge review, a failed customer notification, and a rate-limit fallback
+to the in-process counter. Each one names the section of this runbook to read next. The fourth reads the histogram
 beside the counters: `rma.chat.duration` is how long the model call took, and `rma.chat.tokens` is
 what the provider said it used, so the cost and the wait of a real provider are numbers rather
 than a guess.
@@ -162,6 +163,26 @@ the host checkout. Set `Rag:KnowledgeBase:RefuseStartupWhenOverdue` to `true` an
 Development also refuses to start when an article is past its next review date by more than
 `Rag:KnowledgeBase:OverdueGraceDays` (default 30). Articles without `next_review` fall back to
 `ReviewIntervalDays` after `reviewed_at`.
+
+After a review, `DbAdmin kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd]
+[--next-review yyyy-MM-dd] [--apply]` updates `reviewed_by`, `reviewed_at`, `next_review` and the
+article's line in `REVIEWED.sha256` in one step. It is a dry run unless `--apply` is given, and the
+default next review is `ReviewIntervalDays` after the review date.
+
+`DbAdmin weekly-digest [--days <n>] [--email <address>]` prints the open review items and the
+customer messages that failed in the window (default 7 days). With `--email`, it also queues one
+digest message per ISO week in the notification outbox for the web host to send.
+
+The reminder job is off by default. Set `Rag:KnowledgeBase:Reminders:Enabled` to `true` and map
+owners to addresses in `Rag:KnowledgeBase:Reminders:OwnerEmails`. It scans the loaded corpus every
+`PollHours` (default 6), reminds the owner `LeadDays` (default 14) before `next_review`, and stores
+one outbox message per article and review date. An article whose owner has no address is skipped
+with a warning; the reminder never quotes the article body.
+
+`DbAdmin kb-cases --publish` needs an explicit approval of the opaque case keys from the dry-run
+report: `--approve <key1,key2>`. Prepared cases that are not approved stay out of the knowledge
+store and wait for a later run; quarantined cases are never published. The watermark does not move
+while prepared cases wait, so they are read again on the next run.
 
 ### Route an alert
 
