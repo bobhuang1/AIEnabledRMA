@@ -53,15 +53,86 @@ public sealed class EfWebhookEventLedger(RmaDbContext db) : IWebhookEventLedger
 
             if (effect is not null)
             {
-                await LinkAsync(effect, cancellationToken);
-
-                db.ReviewItems.Add(effect.Item);
+                await FileEffectAsync(effect, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
             return true;
         });
+    }
+
+    private const string LockProvider = "SELECT pg_advisory_xact_lock(hashtext({0})::bigint)";
+
+    /// <summary>
+    /// Files the effect, or merges it into the item already filed for the same provider refund or
+    /// dispute id. The lock and the unique index hold the dedupe when two different event ids for one
+    /// provider object arrive at the same time.
+    /// </summary>
+    private async Task FileEffectAsync(WebhookEffect effect, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(effect.Item.ProviderId))
+        {
+            await LinkAsync(effect, cancellationToken);
+            db.ReviewItems.Add(effect.Item);
+            return;
+        }
+
+        var providerId = effect.Item.ProviderId;
+        await db.Database.ExecuteSqlRawAsync(LockProvider, [providerId], cancellationToken);
+
+        var existing = await db.ReviewItems.FirstOrDefaultAsync(
+            item => item.ProviderId == providerId,
+            cancellationToken);
+
+        if (existing is null)
+        {
+            await LinkAsync(effect, cancellationToken);
+            db.ReviewItems.Add(effect.Item);
+            return;
+        }
+
+        // A later delivery can carry the return link the first one lacked. Resolve it into the
+        // incoming item, then copy only the facts that changed so the original item keeps its id,
+        // creation time, resolution and any link it already has.
+        if (existing.RmaRequestId is null)
+        {
+            await LinkAsync(effect, cancellationToken);
+            if (effect.Item.RmaRequestId is not null)
+            {
+                existing.RmaRequestId = effect.Item.RmaRequestId;
+                existing.CustomerId = effect.Item.CustomerId;
+            }
+        }
+
+        Merge(existing, effect);
+    }
+
+    private static void Merge(ReviewItem existing, WebhookEffect effect)
+    {
+        var incoming = effect.Item;
+
+        if (!string.IsNullOrWhiteSpace(incoming.ProviderState))
+        {
+            existing.ProviderState = incoming.ProviderState;
+        }
+
+        if (incoming.ProviderAmount is not null && !string.IsNullOrWhiteSpace(incoming.ProviderCurrencyCode))
+        {
+            existing.ProviderAmount = incoming.ProviderAmount;
+            existing.ProviderCurrencyCode = incoming.ProviderCurrencyCode;
+        }
+
+        if (!string.IsNullOrWhiteSpace(incoming.Reason))
+        {
+            existing.Reason = incoming.Reason;
+        }
+
+        if (!string.IsNullOrWhiteSpace(incoming.Explanation)
+            && (existing.RmaRequestId is null || !string.IsNullOrWhiteSpace(effect.RmaNumber)))
+        {
+            existing.Explanation = incoming.Explanation;
+        }
     }
 
     /// <summary>

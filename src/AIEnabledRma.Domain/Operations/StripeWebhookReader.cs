@@ -92,6 +92,9 @@ public static class StripeWebhookReader
                         : null;
                 var rmaNumber = RmaNumberIn(target);
                 var refund = type == ChargeRefundedType;
+                (string? Id, string? State) refundObject = refund ? RefundOf(target) : (null, null);
+                var providerId = refund ? refundObject.Id : targetId;
+                var providerState = refund ? refundObject.State : StringProperty(target, "status");
 
                 var amountMinor = refund
                     ? TryGetMinorUnits(target, "amount_refunded")
@@ -102,8 +105,11 @@ public static class StripeWebhookReader
                         : null;
 
                 // An object with only an id describes nothing an operator can act on: there is no
-                // intent, no return and no money to show. Refuse it instead of filing an empty item.
+                // intent, no return and no money to show. A refund also needs the provider's refund id,
+                // because the charge id is the same for every refund on that charge and would collapse
+                // separate partial refunds into one item.
                 if (string.IsNullOrWhiteSpace(targetId)
+                    || string.IsNullOrWhiteSpace(providerId)
                     || (string.IsNullOrWhiteSpace(intentId)
                         && string.IsNullOrWhiteSpace(rmaNumber)
                         && amountMinor is null
@@ -133,11 +139,15 @@ public static class StripeWebhookReader
                     Source = refund ? ReviewSources.PaymentRefunded : ReviewSources.PaymentDisputed,
                     Reason = "Stripe:" + type,
                     Explanation =
-                        $"{(refund ? "Refund" : "Dispute")} {targetId} on "
+                        (refund
+                            ? $"Refund {providerId} on charge {targetId} for "
+                            : $"Dispute {targetId} on ")
                         + $"{intentId ?? "an unknown PaymentIntent"} for "
                         + $"{rmaNumber ?? "an unknown return"}{moneyText}.",
                     ProviderAmount = amount,
                     ProviderCurrencyCode = currencyCode,
+                    ProviderId = providerId,
+                    ProviderState = providerState,
                 };
 
                 effect = new WebhookEffect(item, rmaNumber);
@@ -159,6 +169,91 @@ public static class StripeWebhookReader
     private static string? TargetIdOf(JsonElement target) =>
         target.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
             ? id.GetString()
+            : null;
+
+    /// <summary>
+    /// Finds the refund object behind a <c>charge.refunded</c> event. The event's data object is the
+    /// charge, so the refund id is in its <c>refunds.data</c> list; when a charge carries several
+    /// refunds, the newest one is the refund this event is about.
+    /// </summary>
+    private static (string? Id, string? State) RefundOf(JsonElement charge)
+    {
+        if (string.Equals(StringProperty(charge, "object"), "refund", StringComparison.Ordinal))
+        {
+            return (TargetIdOf(charge), StringProperty(charge, "status"));
+        }
+
+        if (charge.TryGetProperty("refunds", out var refunds))
+        {
+            if (refunds.ValueKind == JsonValueKind.Object
+                && refunds.TryGetProperty("data", out var data)
+                && data.ValueKind == JsonValueKind.Array)
+            {
+                var found = LatestRefund(data);
+                if (found is not null)
+                {
+                    return (TargetIdOf(found.Value), StringProperty(found.Value, "status"));
+                }
+            }
+            else if (refunds.ValueKind == JsonValueKind.Array)
+            {
+                var found = LatestRefund(refunds);
+                if (found is not null)
+                {
+                    return (TargetIdOf(found.Value), StringProperty(found.Value, "status"));
+                }
+            }
+            else if (refunds.ValueKind == JsonValueKind.Object)
+            {
+                return (TargetIdOf(refunds), StringProperty(refunds, "status"));
+            }
+        }
+
+        if (charge.TryGetProperty("refund", out var single))
+        {
+            if (single.ValueKind == JsonValueKind.String)
+            {
+                return (single.GetString(), null);
+            }
+
+            if (single.ValueKind == JsonValueKind.Object)
+            {
+                return (TargetIdOf(single), StringProperty(single, "status"));
+            }
+        }
+
+        return (null, null);
+    }
+
+    private static JsonElement? LatestRefund(JsonElement refunds)
+    {
+        JsonElement? newest = null;
+        long? newestCreated = null;
+
+        foreach (var candidate in refunds.EnumerateArray())
+        {
+            if (candidate.ValueKind != JsonValueKind.Object
+                || string.IsNullOrWhiteSpace(TargetIdOf(candidate)))
+            {
+                continue;
+            }
+
+            var created = TryGetMinorUnits(candidate, "created");
+            if (newest is null
+                || (created is { } stamp && (newestCreated is null || stamp >= newestCreated))
+                || (created is null && newestCreated is null))
+            {
+                newest = candidate;
+                newestCreated = created;
+            }
+        }
+
+        return newest;
+    }
+
+    private static string? StringProperty(JsonElement target, string name) =>
+        target.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
             : null;
 
     private static string? RmaNumberIn(JsonElement target) =>

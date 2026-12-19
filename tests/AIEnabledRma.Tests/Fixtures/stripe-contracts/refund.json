@@ -13,6 +13,23 @@
       "amount_refunded": 6900,
       "currency": "usd",
       "refunded": true,
+      "refunds": {
+        "object": "list",
+        "data": [
+          {
+            "id": "re_contract_refund",
+            "object": "refund",
+            "amount": 6900,
+            "created": 1766050120,
+            "currency": "usd",
+            "status": "succeeded",
+            "charge": "ch_contract_refund"
+          }
+        ],
+        "has_more": false,
+        "total_count": 1,
+        "url": "/v1/charges/ch_contract_refund/refunds"
+      },
       "payment_intent": "pi_contract_refund",
       "metadata": {
         "rma_number": "RMA-2026-00044"

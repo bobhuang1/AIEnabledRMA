@@ -49,6 +49,8 @@ public sealed class StripeContractTests
         Assert.Equal(ReviewSources.PaymentRefunded, effect!.Item.Source);
         Assert.Equal(69m, effect.Item.ProviderAmount);
         Assert.Equal("USD", effect.Item.ProviderCurrencyCode);
+        Assert.Equal("re_contract_refund", effect.Item.ProviderId);
+        Assert.Equal("succeeded", effect.Item.ProviderState);
         Assert.Equal("RMA-2026-00044", effect.RmaNumber);
     }
 
@@ -62,6 +64,8 @@ public sealed class StripeContractTests
         Assert.Equal(ReviewSources.PaymentDisputed, effect!.Item.Source);
         Assert.Equal(69m, effect.Item.ProviderAmount);
         Assert.Equal("USD", effect.Item.ProviderCurrencyCode);
+        Assert.Equal("dp_contract_dispute", effect.Item.ProviderId);
+        Assert.Equal("needs_response", effect.Item.ProviderState);
         Assert.Contains("dp_contract_dispute", effect.Item.Explanation, StringComparison.Ordinal);
     }
 

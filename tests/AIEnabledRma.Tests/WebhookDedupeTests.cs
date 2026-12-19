@@ -69,7 +69,7 @@ public sealed class WebhookDedupeTests
     public async Task A_signed_refund_files_a_payment_refunded_item_with_its_amount()
     {
         const string refund = """
-            {"id":"evt_refund","type":"charge.refunded","data":{"object":{"id":"ch_refund","payment_intent":"pi_refund","amount_refunded":6900,"currency":"usd","metadata":{"rma_number":"RMA-2026-00007"}}}}
+            {"id":"evt_refund","type":"charge.refunded","data":{"object":{"id":"ch_refund","payment_intent":"pi_refund","amount_refunded":6900,"currency":"usd","refunds":{"object":"list","data":[{"id":"re_refund","object":"refund","status":"succeeded"}]},"metadata":{"rma_number":"RMA-2026-00007"}}}}
             """;
         var ledger = new RecordingLedger();
 
@@ -83,6 +83,8 @@ public sealed class WebhookDedupeTests
         Assert.Equal(ReviewSources.PaymentRefunded, effect.Item.Source);
         Assert.Equal(69m, effect.Item.ProviderAmount);
         Assert.Equal("USD", effect.Item.ProviderCurrencyCode);
+        Assert.Equal("re_refund", effect.Item.ProviderId);
+        Assert.Equal("succeeded", effect.Item.ProviderState);
         Assert.Equal("RMA-2026-00007", effect.RmaNumber);
     }
 

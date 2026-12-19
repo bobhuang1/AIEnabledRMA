@@ -62,6 +62,18 @@ public sealed class ReviewItem
 
     public string? ProviderCurrencyCode { get; set; }
 
+    /// <summary>
+    /// The provider's own id for the refund or dispute behind this item. A repeat delivery with a new
+    /// event id updates this item instead of filing a duplicate.
+    /// </summary>
+    public string? ProviderId { get; set; }
+
+    /// <summary>
+    /// The provider's latest state for <see cref="ProviderId"/>, such as a dispute that closed or a
+    /// refund that succeeded.
+    /// </summary>
+    public string? ProviderState { get; set; }
+
     public decimal? ExpectedAmount { get; set; }
 
     public string? ExpectedCurrencyCode { get; set; }

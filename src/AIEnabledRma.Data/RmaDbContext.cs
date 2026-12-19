@@ -375,6 +375,8 @@ public sealed class ReviewItemConfiguration : IEntityTypeConfiguration<ReviewIte
         // has no money and an item filed before these columns existed must still load.
         builder.Property(r => r.ProviderAmount).HasPrecision(18, 2);
         builder.Property(r => r.ProviderCurrencyCode).HasMaxLength(3);
+        builder.Property(r => r.ProviderId).HasMaxLength(128);
+        builder.Property(r => r.ProviderState).HasMaxLength(32);
         builder.Property(r => r.ExpectedAmount).HasPrecision(18, 2);
         builder.Property(r => r.ExpectedCurrencyCode).HasMaxLength(3);
         builder.Property(r => r.ResolvedBy).HasMaxLength(256);
@@ -386,6 +388,9 @@ public sealed class ReviewItemConfiguration : IEntityTypeConfiguration<ReviewIte
         builder.Property(r => r.RowVersion).IsRowVersion();
 
         builder.HasIndex(r => new { r.Status, r.CreatedAtUtc }).HasDatabaseName("ix_review_items_status_created");
+        // One row per provider refund or dispute: two events about the same object cannot become two
+        // review items. PostgreSQL allows any number of NULLs, so other review items are unaffected.
+        builder.HasIndex(r => r.ProviderId).IsUnique().HasDatabaseName("ux_review_items_provider_id");
     }
 }
 

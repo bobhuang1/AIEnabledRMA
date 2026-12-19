@@ -73,11 +73,16 @@
                 @* The payment facts, on their own lines: a mismatch is judged on which return, what
                    the provider says and which transaction, and none of the three should need a psql
                    session. *@
-                @if (row.Item.ProviderStatus is not null || row.RmaNumber is not null)
+                @if (row.Item.ProviderStatus is not null || row.Item.ProviderState is not null || row.RmaNumber is not null)
                 {
                     <p class="payment">
-                        RMA: @row.RmaNumber · provider: @row.Item.ProviderStatus · transaction: @row.TransactionId
+                        RMA: @row.RmaNumber · provider: @(row.Item.ProviderStatus?.ToString() ?? row.Item.ProviderState) · transaction: @row.TransactionId
                     </p>
+
+                    @if (row.Item.ProviderId is not null)
+                    {
+                        <p class="payment">provider object: @row.Item.ProviderId</p>
+                    }
 
                     @* The money, beside the state: two equal states with two different sums is the
                        mismatch only the amounts can show, and an operator should not have to read it

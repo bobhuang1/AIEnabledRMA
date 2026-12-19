@@ -718,6 +718,16 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(3)")
                         .HasColumnName("provider_currency_code");
 
+                    b.Property<string>("ProviderId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("provider_id");
+
+                    b.Property<string>("ProviderState")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("provider_state");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -767,6 +777,10 @@ namespace AIEnabledRma.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_review_items");
+
+                    b.HasIndex("ProviderId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_review_items_provider_id");
 
                     b.HasIndex("Status", "CreatedAtUtc")
                         .HasDatabaseName("ix_review_items_status_created");
