@@ -390,6 +390,10 @@ public sealed class ReleaseRecordTests
             start.Environment["DOCKER"] = Path.Combine(Bin, "docker");
             start.Environment["STUB_LOG"] = _log;
             start.Environment["STUB_STOPPED"] = _stopped;
+            // The deploy path takes a pre-migration backup through scripts/backup.sh, which needs
+            // the backup host's own key and destination. This host tests the image keep and record
+            // steps; DeployMigrationsTests holds the backup's place in the script.
+            start.Environment["SKIP_PRE_MIGRATION_BACKUP"] = "1";
             start.Environment["PATH"] = Bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
 
             using var process = Process.Start(start)
