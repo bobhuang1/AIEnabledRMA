@@ -159,6 +159,7 @@ public sealed class LocalRehearsalTests
         Assert.Contains("deploy/compose.registry.yml", registry, StringComparison.Ordinal);
         Assert.Contains("REGISTRY_PORT", registry, StringComparison.Ordinal);
         Assert.Contains(" --profile ops pull web mcp rag migrate", registry, StringComparison.Ordinal);
+        Assert.Contains("for name in web mcp rag dbadmin; do", registry, StringComparison.Ordinal);
         Assert.Contains("trap cleanup EXIT", registry, StringComparison.Ordinal);
         Assert.Contains("down -v --remove-orphans", registry, StringComparison.Ordinal);
         Assert.Contains("all local registry rehearsal checks passed", registry, StringComparison.Ordinal);

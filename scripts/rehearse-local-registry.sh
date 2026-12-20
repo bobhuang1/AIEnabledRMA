@@ -63,7 +63,7 @@ remove_image_ref() {
 }
 
 remove_rehearsal_images() {
-    for name in rma-web rma-mcp rma-rag rma-dbadmin; do
+    for name in web mcp rag dbadmin; do
         remove_image_ref "rma-$name:$REVISION"
         remove_image_ref "127.0.0.1:$REGISTRY_PORT/aienabledrma/rma-$name:$REVISION"
     done
