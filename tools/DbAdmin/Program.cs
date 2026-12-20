@@ -1,5 +1,6 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Cases;
 using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
@@ -38,8 +39,9 @@ using Microsoft.Extensions.Options;
 //                                its REVIEWED.sha256 line, in one step; dry run by default
 //   DbAdmin kb-ingest [--rebuild] [--path <dir>]
 //                                chunk, embed and publish the knowledge base to the pgvector store
-//   DbAdmin kb-cases --file <cases.json> [--report <path>] [--publish --approve <keys> --reviewed-by <name>]
-//                                redact resolved CRM cases; dry run by default (report only). Publishing
+//   DbAdmin kb-cases (--file <cases.json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]
+//                                redact resolved CRM cases; dry run by default (report only). --dataverse
+//                                reads through the Dataverse Web API with the DATAVERSE_* settings. Publishing
 //                                needs --approve with comma-separated opaque case keys from the dry-run
 //                                report; unapproved prepared cases are not indexed.
 //   DbAdmin reconcile-payments [--older-than <hours>] [--take <n>]
@@ -103,7 +105,8 @@ builder.Services.AddOptions<KnowledgeBaseOptions>().Bind(builder.Configuration.G
 
 using var host = builder.Build();
 
-var isDevelopment = host.Services.GetRequiredService<IHostEnvironment>().IsDevelopment();
+var hostEnvironment = host.Services.GetRequiredService<IHostEnvironment>();
+var isDevelopment = hostEnvironment.IsDevelopment();
 
 using var scope = host.Services.CreateScope();
 var db = scope.ServiceProvider.GetRequiredService<RmaDbContext>();
@@ -619,12 +622,19 @@ switch (command)
             return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         }
 
-        // Only the file source is wired here. The Dataverse source needs the tenant, app
-        // registration and field list from the owner (plan D1) before it can be configured.
         var file = Arg("--file");
-        if (file is null)
+        var dataverse = args.Contains("--dataverse", StringComparer.OrdinalIgnoreCase);
+        if (file is null && !dataverse)
         {
-            Console.Error.WriteLine("kb-cases needs --file <cases.json>. The Dataverse source is waiting on decision D1 (plan.md).");
+            Console.Error.WriteLine(
+                "kb-cases needs --file <cases.json> or --dataverse. The Dataverse source also needs "
+                + "DATAVERSE_BASE_URL, DATAVERSE_TENANT_ID, DATAVERSE_CLIENT_ID and DATAVERSE_CLIENT_SECRET.");
+            return 1;
+        }
+
+        if (file is not null && dataverse)
+        {
+            Console.Error.WriteLine("kb-cases takes either --file <cases.json> or --dataverse, not both.");
             return 1;
         }
 
@@ -656,11 +666,65 @@ switch (command)
             return 1;
         }
 
+        string? Setting(string key, string envName)
+        {
+            var configured = builder.Configuration[$"Dataverse:{key}"];
+            return string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable(envName) : configured;
+        }
+
+        using var dataverseHttp = dataverse
+            ? new HttpClient { Timeout = TimeSpan.FromSeconds(100) }
+            : (HttpClient?)null;
+        ICaseSource source;
+        if (dataverse)
+        {
+            var allowLocal = string.Equals(
+                Setting("AllowLocalEndpoint", "DATAVERSE_ALLOW_LOCAL"),
+                "true",
+                StringComparison.OrdinalIgnoreCase);
+            if (allowLocal && hostEnvironment.IsProduction())
+            {
+                Console.Error.WriteLine(
+                    "kb-cases --dataverse: DATAVERSE_ALLOW_LOCAL is for local drills only and is refused in Production.");
+                return 1;
+            }
+
+            var dataverseOptions = new DataverseOptions
+            {
+                BaseUrl = Setting("BaseUrl", "DATAVERSE_BASE_URL") ?? string.Empty,
+                TenantId = Setting("TenantId", "DATAVERSE_TENANT_ID") ?? string.Empty,
+                ClientId = Setting("ClientId", "DATAVERSE_CLIENT_ID") ?? string.Empty,
+                ClientSecret = Setting("ClientSecret", "DATAVERSE_CLIENT_SECRET") ?? string.Empty,
+                AuthorityBaseUrl = Setting("AuthorityBaseUrl", "DATAVERSE_AUTHORITY_BASE_URL") ?? string.Empty,
+                AllowLocalEndpoint = allowLocal,
+            };
+            var problems = dataverseOptions.Validate();
+            if (problems.Count > 0)
+            {
+                Console.Error.WriteLine("kb-cases --dataverse cannot connect:");
+                foreach (var problem in problems)
+                {
+                    Console.Error.WriteLine($"  {problem}");
+                }
+
+                return 1;
+            }
+
+            dataverseHttp!.BaseAddress = new Uri(dataverseOptions.ApiBaseUrl);
+            source = new DataverseCaseSource(
+                dataverseHttp,
+                new ClientCredentialsDataverseTokenProvider(dataverseHttp, dataverseOptions));
+        }
+        else
+        {
+            source = new FileCaseSource(file!);
+        }
+
         var store = host.Services.GetRequiredService<PgVectorKnowledgeStore>();
         await store.EnsureSchemaAsync(rebuild: false, CancellationToken.None);
         var pipeline = new CaseIngestionPipeline(store, host.Services.GetRequiredService<IOptions<ChunkingOptions>>().Value);
         var report = await pipeline.RunAsync(
-            new FileCaseSource(file),
+            source,
             publish,
             reviewer,
             DateOnly.FromDateTime(DateTime.UtcNow),
@@ -1057,7 +1121,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --approve <keys> --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]>");
         return 1;
 }
 

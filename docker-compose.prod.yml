@@ -132,6 +132,7 @@ services:
       Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
       Payments__Stripe__WebhookPreviousSecret: ${STRIPE_WEBHOOK_PREVIOUS_SECRET:-}
       Payments__Stripe__PublishableKey: ${STRIPE_PUBLISHABLE_KEY:-}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
       # Required, with no default: the bundled 'example-local' model answers from canned text and
       # every host refuses it in Production, so a deployment that forgot to choose a provider would
       # crash-loop rather than start on the demo model.
@@ -230,6 +231,19 @@ services:
     profiles: ["ops"]
     environment:
       <<: *app-env
+      # Optional Dataverse import values for `kb-cases --dataverse`; empty unless the owner imports.
+      Dataverse__BaseUrl: ${DATAVERSE_BASE_URL:-}
+      Dataverse__TenantId: ${DATAVERSE_TENANT_ID:-}
+      Dataverse__ClientId: ${DATAVERSE_CLIENT_ID:-}
+      Dataverse__ClientSecret: ${DATAVERSE_CLIENT_SECRET:-}
+      Dataverse__AuthorityBaseUrl: ${DATAVERSE_AUTHORITY_BASE_URL:-}
+      Dataverse__AllowLocalEndpoint: ${DATAVERSE_ALLOW_LOCAL:-false}
+      # DbAdmin registers the payment gateway for the whole tool at startup, so the one-shot migrate
+      # service needs the same Stripe provider values as reconcile-payments and web.
+      Payments__Provider: stripe
+      Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
+      Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
     command: ["migrate"]
     depends_on:
       postgres:
@@ -254,6 +268,7 @@ services:
       Payments__Provider: stripe
       Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
       Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
     # Flags pass through from the command line: `... run --rm reconcile-payments --older-than 24`.
     command: ["reconcile-payments"]
     depends_on:
