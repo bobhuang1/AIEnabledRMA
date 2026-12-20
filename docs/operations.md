@@ -167,7 +167,9 @@ Development also refuses to start when an article is past its next review date b
 After a review, `DbAdmin kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd]
 [--next-review yyyy-MM-dd] [--apply]` updates `reviewed_by`, `reviewed_at`, `next_review` and the
 article's line in `REVIEWED.sha256` in one step. It is a dry run unless `--apply` is given, and the
-default next review is `ReviewIntervalDays` after the review date.
+default next review is `ReviewIntervalDays` after the review date. `scripts/corpus-sign.sh` runs it
+for every article through the pack's `migrate` service, so an owner host needs Docker Compose and
+no .NET SDK.
 
 `DbAdmin weekly-digest [--days <n>] [--email <address>]` prints the open review items and the
 customer messages that failed in the window (default 7 days). With `--email`, it also queues one
@@ -212,18 +214,22 @@ per failed, timed-out or cancelled scheduled workflow, close it on recovery, and
 or stale successful runs. They use only the repository token. Host-side backup alerts also skip
 Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
-`/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, mode 600). The freshness timer checks
+`/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
 daily at 05:20 and fails when the newest encrypted destination object is older than
 `BACKUP_MAX_AGE_HOURS` (default 26).
 
-Prove the path once, with a test alert rather than a real incident:
+Prove the path once on every host before launch, with a test alert rather than a real incident:
 
 ```bash
 amtool --alertmanager.url=http://alertmanager:9093 alert add alertname=RmaRouteTest severity=warning
+set -a; . /etc/aienabledrma/alert.env; set +a
+scripts/alert-webhook.sh rma-route-test.service
 ```
 
-The receiver answers, and the message names `RmaRouteTest`. Resolve it afterwards, and read the
-Alertmanager log if nothing arrives: its configuration is the file above.
+The receiver answers, and the message names `RmaRouteTest` and `RmaUnitFailed` for the test unit.
+Resolve it afterwards, and read the Alertmanager log if nothing arrives: its configuration is the
+file above. Repeat the `alert-webhook.sh` command on each host before launch and confirm that the
+receiver shows the host name.
 
 ## 1. Deploy
 
@@ -620,43 +626,317 @@ The old key stays valid for the objects that were written with it, so keep it un
 - Choosing an embedding model, and turning the vector store on: see the "Knowledge store" section of
   `README.md`.
 
-## Trial launch: hostname, mailbox and TLS
+## Owner handover
 
-The production pack is ready for a trial deployment, but three values come from the owner and not
-from this repository: a real hostname for the Web and MCP front doors, a real mailbox for the ACME
-account and alert receiver, and a TLS certificate for the hostname. Until they are supplied, the
-example values in `deploy/prod.env.example` are refused by name at startup.
+Six checks are still open. Each one needs a value or an account that only the owner can supply.
+No real hostname, mailbox, reviewer name or credential is stored in this repository: the values in
+`deploy/prod.env.example` are published examples and the hosts refuse them by name. Replace each
+example with the owner's real value, keep `prod.env` and `/etc/aienabledrma/alert.env` out of git,
+and run the commands from `/srv/aienabledrma` on the Linux host.
 
-When the values arrive, do these checks in order:
+Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints the
+first missing value and one copyable command per check. The same requests are ready to send as
+[`owner-request.md`](owner-request.md).
 
-1. Put the real `RMA_WEB_HOST`, `RMA_MCP_HOST` and `ACME_EMAIL` in `prod.env`, point both hostnames
-   at the host, and confirm DNS answers:
-   `getent hosts "$RMA_WEB_HOST" "$RMA_MCP_HOST"`.
-2. Run `scripts/verify-compose.sh` and `scripts/prod-release.sh` as in sections 1 and 2.
-3. Prove TLS from outside the host:
-   `curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"` must print
-   `200`, and `openssl s_client -connect "$RMA_WEB_HOST:443" -servername "$RMA_WEB_HOST" </dev/null`
-   must show a certificate valid for that name.
-4. Render the alert receiver with the trial mailbox or chat webhook and send one test alert, as in
-   "Route an alert" above. The trial has no reader until this alert arrives.
+| Check | Owner | State | Needed value or account | Closing proof |
+|---|---|---|---|---|
+| 1. Trial hostname, mailbox, DNS and TLS | Owner | Open | `RMA_WEB_HOST`, `RMA_MCP_HOST`, `ACME_EMAIL`, `RMA_ALERT_WEBHOOK_URL`, DNS A/AAAA and TCP 80/443 | `scripts/trial-preflight.sh prod.env`, certificate check and one alert |
+| 2. Stripe test-mode run | Owner | Open | Test keys `sk_test_...`, `pk_test_...`, `whsec_...` and webhook endpoint registration | Paid test return, signed webhook 200, failed/cancelled queue item, `reconcile-payments --older-than 24` |
+| 3. Hosted-provider eval run | Owner | Open | OpenAI-compatible base URL `/v1`, model and `RMA_EVAL_AI_API_KEY` | `scripts/record-measurement.sh triage` appends one reviewed entry |
+| 4. Signed corpus review | Owner | Open | Named reviewer full name | Reviewed articles and `REVIEWED.sha256` in one commit; `scripts/corpus-review.sh` exits 0 |
+| 5. Dataverse CRM import | Owner | Open | Tenant URL, Entra tenant/client/secret, read access and field confirmation | Dry-run report reviewed, then approved publish |
+| 6. Registry push and rotation rehearsal | Owner | Open | Registry host/user/token and second Linux host values | `scripts/push-images.sh`, second-host rotation and refusal proofs |
 
-A trial deployment with no mailbox and no TLS is not a trial: the host refuses to start without the
-hostname, and the browser refuses the card form and operator sign-in without a trusted certificate.
+### 1. Trial hostname, mailbox, DNS and TLS
 
-## Release images from a registry and key-rotation rehearsal
+The owner supplies these values:
 
-The pack still builds the Web, MCP and RAG images on the host from the checked-out commit;
-`scripts/prod-release.sh` records the image ids so `scripts/prod-rollback.sh` can put the previous
-release back. A deployment that pulls images instead of building needs two things this repository
-cannot supply: the registry to push them to, and a second host to prove that rotating
-`POSTGRES_PASSWORD`, `RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and
-`STRIPE_WEBHOOK_SECRET` against the live pack leaves the old credentials refused. Section 5 has
-the per-secret steps and the proof for each one; run them on the second host when it exists.
+| Value | Exact form needed |
+|---|---|
+| `RMA_WEB_HOST` | Real public DNS name for the Web front door, for example `returns.<owner-domain>`. Not `returns.example.com`. Must be different from `RMA_MCP_HOST`. |
+| `RMA_MCP_HOST` | Real public DNS name for the MCP front door, for example `mcp.<owner-domain>`. Not `mcp.example.com`. |
+| `ACME_EMAIL` | Real mailbox in a real public domain, for example `ops@<owner-domain>`. Not `ops@example.com`. Caddy sends certificate notices there. |
+| `RMA_ALERT_WEBHOOK_URL` | Real https alert receiver in `/etc/aienabledrma/alert.env` (root:rma, mode 640), for example the trial chat webhook or `https://alerts.<owner-domain>/rma`. Not `https://alerts.example.com/rma`. |
+| DNS | One A or AAAA record for `RMA_WEB_HOST` and one for `RMA_MCP_HOST`, both pointing at this host's public IP. Inbound TCP 80 and 443 must reach the host from the public internet. Caddy obtains and renews the TLS certificate for both names from `ACME_EMAIL` over HTTP-01 or TLS-ALPN-01. No certificate file is needed. |
 
-## Corpus re-review sign-off
+The same `prod.env` must hold real values for the other settings `scripts/trial-preflight.sh`
+checks: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`
+(a different random value), `MCP_AUDIT_HASH_KEY` (`openssl rand -base64 32`),
+`OIDC_AUTHORITY` (https), `OIDC_OPERATOR_CLIENT_ID`, `OIDC_OPERATOR_CLIENT_SECRET`, `MCP_CLIENT_ID`,
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, optional `STRIPE_PUBLISHABLE_KEY`, `BACKUP_REMOTE`
+(an rclone destination outside the host, with `/etc/aienabledrma/rclone.conf` and
+`/etc/aienabledrma/backup.age.key`), `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` (https) and
+`AI_API_KEY` for a hosted model.
 
-`REVIEWED.sha256` proves the bytes match what a reviewer recorded; it does not prove a person read
-them. The synthetic `docs-team` provenance in the articles does not name a person. A named reviewer
-must run `scripts/corpus-review.sh`, re-read every `CHANGED` or `NEW` article, then run
-`scripts/corpus-review.sh --write` and commit the manifest with the articles in the same change.
-Until that happens, the corpus is a reviewed-by-process corpus, not a signed one.
+Run in order:
+
+```bash
+cd /srv/aienabledrma
+set -a; . prod.env; set +a
+getent hosts "$RMA_WEB_HOST" "$RMA_MCP_HOST"       # both names must print an address
+scripts/trial-preflight.sh prod.env
+scripts/verify-compose.sh
+scripts/prod-release.sh
+curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"   # 200
+for host in "$RMA_WEB_HOST" "$RMA_MCP_HOST"; do
+  echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null |
+    openssl x509 -noout -subject -issuer -enddate
+done
+```
+
+The certificate must name each host and be valid. Send one test alert to prove the receiver is
+read (render the Alertmanager configuration itself as in "Route an alert" above):
+
+```bash
+set -a; . /etc/aienabledrma/alert.env; set +a
+scripts/alert-webhook.sh rma-route-test.service
+```
+
+### 2. Stripe test-mode run and webhook
+
+The owner supplies a Stripe account in test mode and these values for `prod.env`:
+
+| Value | Exact form needed |
+|---|---|
+| `STRIPE_SECRET_KEY` | Test-mode secret key `sk_test_...`. |
+| `STRIPE_PUBLISHABLE_KEY` | Test-mode publishable key `pk_test_...`; needed to show the Stripe Elements card form. Leave it out only to use the plain `PaymentMethodToken` field with `pm_card_visa`. |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret `whsec_...` from the webhook endpoint registered in the Stripe Dashboard. |
+
+Register the endpoint in the Stripe Dashboard with URL
+`https://$RMA_WEB_HOST/payments/stripe/webhook`. This uses the hostname and TLS from check 1.
+Subscribe it to the events the host handles: `payment_intent.payment_failed`,
+`payment_intent.canceled`, `charge.refunded`, `charge.dispute.created` and
+`charge.dispute.closed` (other signed events are recorded with no action).
+
+Then put the keys in `prod.env` and run:
+
+```bash
+cd /srv/aienabledrma
+scripts/prod-up.sh up -d --no-build web
+COMPOSE="docker compose -f docker-compose.prod.yml --env-file prod.env"
+$COMPOSE run --rm reconcile-payments --older-than 24
+```
+
+On `https://$RMA_WEB_HOST/`, start a paid return, open the payment page, and pay with a Stripe
+test card (or `pm_card_visa` when no publishable key is set). Check that Stripe's test dashboard
+shows the PaymentIntent and the return moves on. In the Stripe Dashboard use "Send test event" for
+the endpoint; it must answer HTTP 200. A `payment_intent.payment_failed` or
+`payment_intent.canceled` event must file an item in the human review queue at
+`https://$RMA_WEB_HOST/Operator`, and `$COMPOSE logs web --tail 50` must name the accepted event.
+`reconcile-payments --older-than 24` must list no disagreement for the test return.
+
+For a local proof of the signature path without a Stripe account, `scripts/local-owner-drill.sh`
+starts a local receiver and sends a signed event with `scripts/fake-stripe-webhook.sh`. That proves
+the sender and HTTP path; the webhook reader and signature rules are covered by
+`StripeWebhookReaderTests` and `WebhookDedupeTests`. The real test-mode run still needs the owner
+keys above.
+
+### 3. Hosted-provider eval run
+
+The owner supplies an OpenAI-compatible chat endpoint and key:
+
+| Value | Exact form needed |
+|---|---|
+| Provider base URL | An https OpenAI-compatible endpoint ending in `/v1`, for example `https://<provider-host>/v1`. The run posts to `/v1/chat/completions`. |
+| Model name | The provider's exact model id, for example `<model-name>`. |
+| API key | The provider's bearer key. `scripts/record-measurement.sh` passes it in `RMA_EVAL_AI_API_KEY` and never puts its value in a command line. |
+
+The script also sets `RMA_EVAL_AI_PROVIDER=openai-compatible`, `RMA_EVAL_AI_BASE_URL` and
+`RMA_EVAL_AI_MODEL` from the flags. There is no hosted eval workflow in the tree; the recording
+script is the command.
+
+```bash
+cd /srv/aienabledrma
+read -rsp 'RMA_EVAL_AI_API_KEY: ' RMA_EVAL_AI_API_KEY && export RMA_EVAL_AI_API_KEY
+scripts/record-measurement.sh triage \
+  --provider openai-compatible \
+  --base-url "https://<provider-host>/v1" \
+  --model "<model-name>" \
+  --index "openai-compatible:<model-name>" \
+  --notes "hosted-provider run by <owner> on <date>"
+```
+
+The script prints the new entry, appends one entry to `eval/triage-golden.json`, and exits 0. The
+test it runs stops on purpose after the write, so the script checks for the guard message rather
+than a green test run. Read `git --no-pager diff -- eval/triage-golden.json` and commit the golden
+file with the change. The run needs Docker and network access to the provider; the script uses the
+`mcr.microsoft.com/dotnet/sdk:10.0` image and the `rma-verify-all-nuget` volume.
+
+### 4. Signed corpus review
+
+The owner supplies the full name of the named reviewer, `<reviewer-name>`, a real person and not
+`docs-team`. No hostname, mailbox or credential is needed; the reviewer reads the articles and
+signs under their own name. `REVIEWED.sha256` proves the bytes match what a reviewer recorded; it
+does not prove a person read them.
+
+```bash
+cd /srv/aienabledrma
+scripts/corpus-review.sh          # exits non-zero while any article is CHANGED or NEW
+# read every article the report marks CHANGED or NEW
+scripts/corpus-sign.sh --env-file prod.env --by "<reviewer-name>"          # dry run: lists one command per article
+scripts/corpus-sign.sh --env-file prod.env --by "<reviewer-name>" --apply  # signs every article and rewrites REVIEWED.sha256
+scripts/corpus-review.sh          # must exit 0
+git --no-pager diff -- knowledge-base/REVIEWED.sha256 knowledge-base
+git add knowledge-base
+git commit -m "docs: sign corpus review by <reviewer-name>"
+```
+
+`scripts/corpus-sign.sh` runs `DbAdmin kb-mark-reviewed` in the pack's one-shot `migrate` service
+with the checkout's `knowledge-base/` mounted at `/corpus`. It needs Docker Compose and `prod.env`
+on the host, but no .NET SDK. The compose run uses `--no-deps`; signing reads and writes files
+only, so it needs no database. On Git Bash the script converts the corpus and env-file paths for
+Docker and sets `MSYS_NO_PATHCONV=1` for the compose call. The default is a dry run that lists one
+command per article; `--apply` marks every article and runs `scripts/corpus-review.sh --write`.
+Set `DBADMIN_CMD` to use a local build instead. Run `--write` after the reading, not before: it
+records what is on disk. The manifest and the articles it signs must be in the same commit.
+
+### 5. Dataverse CRM import
+
+The owner supplies:
+
+| Value | Exact form needed |
+|---|---|
+| Dataverse organisation URL | The tenant's organisation URL, for example `https://<org>.crm.dynamics.com`. The API base is `https://<org>.crm.dynamics.com/api/data/v9.2/`. |
+| App registration | Microsoft Entra ID application with client credentials: tenant ID `<tenant-id>`, application (client) ID `<client-id>` and client secret `<client-secret>`. The Dataverse application user needs read access to incidents, resolutions, annotations and products. |
+| Field list | Confirm the logical names the source requests: incident `incidentid`, `title`, `description`, `statecode`, `statuscode`, `modifiedon`, `_productid_value`; resolution `description`, `actualend`; annotation `subject`, `notetext`. The filter is `statecode eq 1` (resolved). |
+
+`DbAdmin kb-cases` accepts one source: `--file <cases.json>` or `--dataverse`. The Dataverse path
+uses the client-credentials token provider in `DataverseClient.cs`, reads the four settings from
+`DATAVERSE_BASE_URL`, `DATAVERSE_TENANT_ID`, `DATAVERSE_CLIENT_ID` and `DATAVERSE_CLIENT_SECRET`,
+and refuses an example or placeholder host before it calls Microsoft. Put the values in `prod.env`
+(the pack passes them to the `migrate` service) and run from the host:
+
+```bash
+cd /srv/aienabledrma
+mkdir -p artifacts
+docker compose -f docker-compose.prod.yml --env-file prod.env run --rm \
+  -v "$PWD/artifacts:/artifacts" migrate kb-cases --dataverse --report /artifacts/dataverse-report.json
+# read artifacts/dataverse-report.json; it holds counts and opaque keys, never case values
+docker compose -f docker-compose.prod.yml --env-file prod.env run --rm \
+  -v "$PWD/artifacts:/artifacts" migrate kb-cases --dataverse --publish \
+  --approve <key1,key2> --reviewed-by "<reviewer-name>"
+```
+
+Only the approved prepared cases are indexed. The report lists one opaque key per prepared case;
+an unapproved prepared case stays out and the watermark does not move, so the next run reads it
+again. A quarantined case is never published. Save the dry-run report before the publish; it is
+the evidence that the approval keys came from the prepared cases.
+
+### 6. Registry push and second-host key rotation
+
+The owner supplies:
+
+- A registry host and push credentials: `<registry-host>`, a user name and an access token or password.
+- Repository names or a namespace for the images, for example `<registry-host>/<namespace>/rma-web:<commit>`, `<registry-host>/<namespace>/rma-mcp:<commit>`, `<registry-host>/<namespace>/rma-rag:<commit>` and, for the ops profile, `<registry-host>/<namespace>/rma-dbadmin:<commit>`.
+- A second Linux host for the rotation rehearsal: SSH host name or IP, SSH user and key, Docker with the compose plugin, its own checkout of the release and its own `prod.env`. Give it its own `RMA_WEB_HOST`, `RMA_MCP_HOST`, `ACME_EMAIL`, `RMA_ALERT_WEBHOOK_URL`, DNS records pointing at its public IP and inbound TCP 80 and 443, as in check 1.
+
+The pack builds the Web, MCP, RAG and DbAdmin images on the host today. Set
+`RMA_IMAGE_REGISTRY` to `<registry-host>/<namespace>` and `RMA_IMAGE_TAG` to the release commit in
+`prod.env` on a host that pulls images. Push them from the Linux checkout after logging in:
+
+```bash
+cd /srv/aienabledrma
+export REGISTRY_HOST=<registry-host> REGISTRY_USER=<registry-user>
+read -rsp 'REGISTRY_TOKEN: ' REGISTRY_TOKEN && export REGISTRY_TOKEN
+scripts/push-images.sh --dry-run     # prints the four build/tag/push commands, token redacted
+scripts/push-images.sh
+```
+
+The script builds and tags `rma-web`, `rma-mcp`, `rma-rag` and `rma-dbadmin` with the commit and
+pushes them. A host that pulls images uses the optional override file:
+
+```bash
+docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env pull
+docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env \
+  --profile ops run --rm migrate migrate
+docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env \
+  up -d --no-build --wait
+```
+
+`scripts/prod-release.sh` remains the build-on-host deploy path. On a pulling host, run the pull,
+migrate and `up` commands above instead.
+
+Before using the second host, rehearse the rotation locally with synthetic values and no owner
+account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves the old/new
+`RMA_OPERATIONS_KEY`, database password and `MCP_AUDIT_HASH_KEY` restart path.
+
+On the second host, rotate the five values from section 5 in order and keep the old values to prove
+refusal:
+
+- `POSTGRES_PASSWORD`: put a new long random password in `prod.env`, run
+  `ALTER ROLE <POSTGRES_USER> WITH PASSWORD '<new-password>';` in the `postgres` container, then
+  recreate `web` and `mcp`; `/health/ready` answers 200.
+- `RMA_OPERATIONS_KEY`: a new random value (`openssl rand -hex 32`), different from `RAG_ADMIN_KEY`;
+  recreate `web`; `/metrics` answers 200 with the new key and 404 with the old key.
+- `RAG_ADMIN_KEY`: a different random value; recreate `rag`; `rag` reads `healthy` in `$COMPOSE ps`.
+- `MCP_AUDIT_HASH_KEY`: a new `openssl rand -base64 32`; recreate `mcp`; it reads `healthy` and new
+  `mcp_tool_calls` rows carry different fingerprints for the same argument.
+- `STRIPE_WEBHOOK_SECRET`: roll the endpoint secret in the Stripe Dashboard, put the new `whsec_...`
+  in `prod.env`, and recreate `web`; "Send test event" answers HTTP 200.
+
+For example, prove the two operational keys with:
+
+```bash
+cd /srv/aienabledrma
+NEW_KEY=$(openssl rand -hex 32)
+OLD_KEY=<the value before rotation>
+scripts/prod-up.sh up -d --no-build web
+curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
+```
+
+## Local owner drills and launch checklist
+
+Run these proofs on a Linux host or any machine with Docker before the owner accounts exist:
+
+```bash
+scripts/local-owner-drill.sh
+```
+
+The drill runs `scripts/verify-proxy.sh` (the committed Caddyfile with test certificates), starts
+a local webhook receiver and sends a signed Stripe event with `scripts/fake-stripe-webhook.sh`,
+signs a temporary copy of the corpus through the Compose `migrate` service with
+`scripts/corpus-sign.sh`, runs `scripts/rehearse-key-rotation.sh`, then runs
+`scripts/release-rehearsal.sh` (full production pack deploy and rollback) and
+`scripts/with-age.sh scripts/restore-drill.sh`. Use `--skip-pack --skip-restore` for the quick set,
+or add `--skip-corpus` to leave out the signing proof. These use synthetic values only. They do
+not close an owner check, but they prove the paths around it. The local certificate test is for
+the front door path; production TLS still needs the owner DNS names in check 1.
+
+Extra local proofs run on their own and need no owner account:
+
+- `scripts/rehearse-local-registry.sh` starts a throwaway local registry on `127.0.0.1`, pushes
+the four images with `scripts/push-images.sh`, removes the local tags, and pulls them back through
+`deploy/compose.registry.yml`.
+- `scripts/rehearse-dataverse.sh` starts a fake Dataverse endpoint on a throwaway project network
+and runs `migrate kb-cases --dataverse` against it. It sets `DATAVERSE_ALLOW_LOCAL=true` and
+`DATAVERSE_AUTHORITY_BASE_URL` to the fake endpoint; DbAdmin refuses the local setting in
+Production.
+- `scripts/rehearse-stripe-api.sh` points the Stripe client at a fake PaymentIntents endpoint with
+`STRIPE_API_BASE_URL`, seeds two returns with transactions, and proves `reconcile-payments` files
+one disagreement and `audit-payments` reports one provider-only drift without changing anything.
+
+### Launch checklist
+
+Run each proof on the Linux host (or the monitoring host where noted) before launch:
+
+| Step | Proof command | Must show |
+|---|---|---|
+| Owner values | `scripts/owner-checklist.sh prod.env` | all six checks show their values set; each proof below still runs |
+| Trial preflight | `scripts/trial-preflight.sh prod.env` | `The trial env is ready` |
+| Compose resolve | `scripts/verify-compose.sh` | the pack resolves with no error |
+| Deploy and record | `scripts/prod-release.sh` | a release line in `deploy/releases.log` |
+| Front door smoke | `RMA_BASE_URL=https://$RMA_WEB_HOST RMA_OPERATIONS_KEY=$OPERATOR_KEY scripts/smoke-front-door.sh` | all checks pass |
+| TLS certificate | `curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"` | `200` and a valid certificate for both names |
+| Alert route on every host | `set -a; . /etc/aienabledrma/alert.env; set +a; scripts/alert-webhook.sh rma-route-test.service` | the receiver shows each host name |
+| Restore drill | `scripts/with-age.sh scripts/restore-drill.sh` | `all restore-drill checks passed` |
+| Rollback rehearsal | `scripts/release-rehearsal.sh` | `all release-rehearsal checks passed` |
+| Local drills | `scripts/local-owner-drill.sh` | `all requested local owner drill checks passed` |
+| Stripe test-mode run | `set -a; . prod.env; set +a; scripts/fake-stripe-webhook.sh --url "https://$RMA_WEB_HOST/payments/stripe/webhook" --secret "$STRIPE_WEBHOOK_SECRET"` | `HTTP 200`, then a dashboard test event and a paid test return |
+| Hosted eval | `scripts/record-measurement.sh triage ...` | one reviewed entry appended to `eval/triage-golden.json` |
+| Signed corpus | `scripts/corpus-review.sh` | exit 0 after `scripts/corpus-sign.sh --env-file prod.env --by "<reviewer-name>" --apply` |
+| Dataverse dry run | `kb-cases --dataverse --report ...` | report keys reviewed before `--publish --approve ...` |
+| Key rotation rehearsal | `scripts/rehearse-key-rotation.sh` | `all key-rotation rehearsal checks passed` |
+| Local registry drill | `scripts/rehearse-local-registry.sh` | `all local registry rehearsal checks passed` |
+| Fake Dataverse drill | `scripts/rehearse-dataverse.sh` | `all fake Dataverse rehearsal checks passed` |
+| Fake Stripe API drill | `scripts/rehearse-stripe-api.sh` | `all fake Stripe API rehearsal checks passed` |
