@@ -135,8 +135,9 @@ are this branch's work, re-seated on the owner's code. plan.md section 5 carries
   `Triage:ScopeGuard` now carries real vocabularies and deny phrases, and the host refuses to start with an
   empty vocabulary. `TriageEvaluationTests` computes recall@3, MRR, raw citation validity, human-review
   fallback rate, out-of-scope accuracy and prompt-injection pass rate over the 24-question golden set with the
-  production configuration; CI gates on it and keeps `eval-report.json`; `eval.yml` runs it against a real
-  model when enabled. Evidence (example-local model, lexical index): recall@3 1.000, MRR 0.955, citation
+  production configuration; CI gates on it and keeps `eval-report.json`. (Correction 2026-12-19: the
+  former `eval.yml` hosted workflow was removed; hosted runs use `scripts/record-measurement.sh`.)
+  Evidence (example-local model, lexical index): recall@3 1.000, MRR 0.955, citation
   validity 1.000 (84 citations), fallback rate 0.000, out-of-scope accuracy 1.000, injection pass rate 1.000
   (6 customer-side + 4 article-side).
 - **P10 landed.** `review_items` and `operator_actions` tables (migration `AddOperations`); the workflow files
@@ -177,8 +178,9 @@ parts wait only on the owner supplying accounts:
 | P6 real CRM import (D1, decided: Dataverse) | The tenant URL, app registration (client credentials) and the field list |
 | P9 taking real payments (D5, decided: Stripe test mode first) | The Stripe account and keys, webhook registration, Stripe Elements card form |
 
-The identity provider (D2) and the embedding model (D4) are configuration only. The real-model evaluation
-workflow (`eval.yml`) runs once `RMA_EVAL_*` secrets and `RMA_EVAL_ENABLED` are set.
+The identity provider (D2) and the embedding model (D4) are configuration only. (Correction
+2026-12-19: the old hosted eval workflow was removed; record a hosted run with
+`scripts/record-measurement.sh triage`, as the owner handover in `docs/operations.md` describes.)
 
 Everything else runs locally on synthetic data, and the merged tree is green in CI. Every push to `main`
 since the merge has run and passed all three jobs; the most recent is run `44932712009` at `6b2ee20`
@@ -5941,4 +5943,127 @@ work is committed on the local branch and not pushed.
   shard jobs completed successfully and the other shard jobs were marked not named by the dispatch.
 - **Still owner-blocked:** Stripe test-mode run/keys/webhook (item 9), real hosted-provider eval run
   (item 10), real trial hostname/mailbox/DNS/TLS (item 11), signed corpus review (item 12), real
-  Dataverse CRM import (item 13), and registry push/second-host key rotation (item 14).
+  Dataverse CRM import (item 13), and registry push/second-host key rotation (item 14). The exact
+  values and Linux commands for each are in the "Owner handover" section of `docs/operations.md`.
+
+### 2026-12-19 (owner handover)
+
+- **Owner handover notes.** `docs/operations.md` now has an "Owner handover" section for the six
+  open checks. It lists the exact hostname, mailbox, credential, field-list and DNS/TLS inputs each
+  one needs, notes that no real value is stored in the tree, and gives the Linux commands and
+  proofs to close each check: trial preflight and certificate check, Stripe test keys and webhook,
+  hosted eval through `scripts/record-measurement.sh`, Dataverse wiring and approval, signed
+  corpus review, and registry push plus second-host key rotation. The follow-up entry below wires
+  `DbAdmin kb-cases --dataverse`.
+
+### 2026-12-19 (owner handover follow-up and local drills)
+
+- **Owner checklist and request.** `scripts/owner-checklist.sh` reports the six open checks with the
+  first missing value and one copyable command each. The "Owner handover" section of
+  `docs/operations.md` now starts with a status table and links a copyable
+  [`docs/owner-request.md`](docs/owner-request.md); `README.md` links both and the launch checklist.
+  Stale `eval.yml`/`RMA_EVAL_ENABLED` wording in `progress.md` now points to
+  `scripts/record-measurement.sh`.
+- **Work moved forward.** `DbAdmin kb-cases` accepts `--dataverse` or `--file`;
+  `src/AIEnabledRma.Rag/Cases/DataverseClient.cs` adds validated options and a cached
+  client-credentials token provider, and compose passes `DATAVERSE_*` to the `migrate` service.
+  `scripts/push-images.sh` builds/tags/pushes the four images, `deploy/compose.registry.yml` is the
+  pull override, and `scripts/corpus-sign.sh` validates a named reviewer and signs the corpus.
+  Local proof helpers: `scripts/fake-stripe-webhook.sh`, `scripts/rehearse-key-rotation.sh` and
+  `scripts/local-owner-drill.sh`. The launch checklist is in `docs/operations.md`; the alert route
+  proof now says to run on every host before launch.
+- **Finding fixed.** The key-rotation drill exposed that the one-shot `migrate` service did not
+  receive the Stripe provider values even though DbAdmin registers the payment gateway at startup;
+  compose now passes `Payments__Provider` and the Stripe secret/webhook keys to `migrate`.
+- **Evidence.** Build with `-warnaserror` clean; focused tests passed (DataverseClientTests,
+  KbMarkReviewedTests, CaseIngestionTests, OperationsRunbookTests, ExampleSettingsTests,
+  TrialPreflightTests, PlanDocumentTests, ProductionPackReadinessTests: 61; OwnerHandoverTests +
+  OperationsRunbookTests: 14; final focused set after the compose fix: 20). `scripts/verify-proxy.sh`
+  passed. A local Caddy receiver answered HTTP 200 to a signed
+  `payment_intent.payment_failed` event from `scripts/fake-stripe-webhook.sh`.
+  `scripts/rehearse-key-rotation.sh` passed: synthetic pack build, migrate, initial web/mcp health,
+  rotated `RMA_OPERATIONS_KEY` new key 200 and old key 404, rotated `POSTGRES_PASSWORD` old refused
+  and new accepted, rotated `MCP_AUDIT_HASH_KEY` with mcp healthy. `scripts/with-age.sh
+  scripts/restore-drill.sh` passed all checks in 192 s on this Windows/Docker host (staging mode
+  note only, because chmod does not restrict on MINGW). `scripts/release-rehearsal.sh` passed all
+  checks in 625 s: two deploys of one commit, kept first-release images, two rollbacks, and
+  `/health/ready` 200 after rollback. It also needed `SKIP_PRE_MIGRATION_BACKUP=1` in its synthetic
+  deploy, because `prod-up.sh` now takes a pre-migration backup and the rehearsal env has no
+  backup destination; the backup path stays covered by the restore drill.
+
+### 2026-12-19 (corpus signing on Docker Compose hosts)
+
+- **Corpus signing without the .NET SDK.** `scripts/corpus-sign.sh` now runs `DbAdmin kb-mark-reviewed`
+  in the pack's one-shot `migrate` service through Docker Compose by default (`--profile ops run
+  --rm`, corpus mounted at `/corpus`, host UID/GID for write access). `--env-file` selects the pack
+  env file (default `PROD_ENV_FILE` or `prod.env`); `DBADMIN_CMD` still overrides with a local
+  build. The dry run and `--apply` behavior stay: dry run lists commands, `--apply` marks every
+  article and rewrites `REVIEWED.sha256`. `scripts/owner-checklist.sh` check 4 and the runbook
+  ("Signed corpus review", article review note, owner request) now show the helper and state that
+  the host needs Docker Compose but no .NET SDK.
+- **Evidence.** Build with `-warnaserror` clean; OwnerHandoverTests (including an `--apply` test
+  through a fake `docker` that records the compose arguments), OperationsRunbookTests and
+  KbMarkReviewedTests: 23 passed. No real compose container was started for signing.
+
+### 2026-12-19 (fresh-eyes review follow-up)
+
+- **Dataverse base URL wired.** `DataverseOptions.ApiBaseUrl` owns the organisation API base, and
+  `DbAdmin kb-cases --dataverse` sets `HttpClient.BaseAddress` from it before creating the source.
+  `DataverseClientTests` pins both the value and the wiring.
+- **Owner checklist wording and commands.** It now reports `SET` values rather than `READY` proofs,
+  says a set value is not a passed proof, requires `pk_test_` for the test-mode publishable key,
+  and its ready commands source the env file where they use its variables.
+- **Docs and script trim.** Removed the older duplicate "Trial launch", "Release images from a
+  registry" and "Corpus re-review sign-off" sections in favour of the Owner handover checks;
+  corrected the alert env mode, alert test unit and the registry/pull-host note. Removed the fake
+  `docker` wrapper from `scripts/rehearse-key-rotation.sh` and the unused `RMA_WEB_HOST` note from
+  `scripts/fake-stripe-webhook.sh`.
+- **Evidence.** Build with `-warnaserror` clean; OwnerHandoverTests, OperationsRunbookTests,
+  KbMarkReviewedTests, DataverseClientTests, CaseIngestionTests, AlertRoutingTests,
+  PrometheusAlertTests and TrialPreflightTests: 56 passed. `scripts/rehearse-key-rotation.sh`
+  passed all checks after the wrapper removal.
+
+### 2026-12-19 (full suite gate)
+
+- **Gate passed.** `scripts/verify-all.sh suite` on this branch: **1301 passed, 0 skipped, 0 failed**;
+  EF model check clean and dependency audit clean (`all requested gates passed`). It ran against the
+  throwaway PostgreSQL and browser volume in 1087 s (18 m 7 s) wall clock; the test run itself took
+  12.47 min.
+
+### 2026-12-20 (corpus signing proof through Compose)
+
+- **Real Compose proof.** `scripts/corpus-sign.sh --apply` ran against a throwaway Compose project
+  (`rma-corpus-sign-drill`) with a temporary corpus copy, a temporary env file, and the current
+  `migrate` image built from this working tree. The Compose `migrate` containers updated all 19
+  articles and rewrote `REVIEWED.sha256` with 19 lines; `scripts/corpus-review.sh` reported 19 ok,
+  0 changed, 0 new, 0 missing, 0 stale, and 0 malformed. The repository corpus and manifest stayed
+  unchanged, and the running `aienabledrma-prod` containers kept the same IDs and status. The proof
+  used `MSYS_NO_PATHCONV=1` and a Windows-style env-file path on this Git Bash host. The temporary
+  stack, image, and files were removed.
+
+### 2026-12-20 (local rehearsal drills and handover split)
+
+- **Corpus signing inside the local drill.** `scripts/local-owner-drill.sh` now signs a temporary
+  corpus copy through the Compose `migrate` service and checks it with `scripts/corpus-review.sh`;
+  `--skip-corpus` leaves it out. `scripts/corpus-sign.sh` converts paths for Git Bash and passes
+  `MSYS_NO_PATHCONV=1` and `--no-deps` to Compose. The temporary corpus project is removed before
+  key rotation so it releases the fixed network; the first quick run failed on that overlap and
+  the second passed all requested local owner drill checks (`--skip-pack --skip-restore`).
+- **Three extra local drills.** `scripts/rehearse-local-registry.sh` pushes the four images to a
+  throwaway local registry and pulls them through `deploy/compose.registry.yml`.
+  `scripts/rehearse-dataverse.sh` runs `migrate kb-cases --dataverse --report` against a fake
+  Dataverse token and incidents endpoint. `scripts/rehearse-stripe-api.sh` points
+  `reconcile-payments` and `audit-payments` at a fake Stripe PaymentIntents endpoint. All three use
+  throwaway Compose projects and clean up. `docker-compose.prod.yml` passes
+  `DATAVERSE_AUTHORITY_BASE_URL`, `DATAVERSE_ALLOW_LOCAL` and `STRIPE_API_BASE_URL`; DbAdmin
+  refuses `DATAVERSE_ALLOW_LOCAL` in Production and the fake drills run in Development.
+- **Evidence.** Real `rehearse-dataverse.sh` passed (`all fake Dataverse rehearsal checks passed`);
+  real `rehearse-stripe-api.sh` passed (`all fake Stripe API rehearsal checks passed`);
+  real `rehearse-local-registry.sh` passed (registry tags, pull through the override, revision
+  label and compose resolution); after fixing its image-cleanup loop it passed again and left no
+  registry container, images or network. Focused build with `-warnaserror` clean; focused tests
+  (LocalRehearsalTests, OwnerHandoverTests, OperationsRunbookTests, DataverseClientTests,
+  ExampleSettingsTests): 36 passed, 0 failed.
+- **Audit and branch split.** The handover work moves to its own `owner-handover` branch in
+  separate commits for owner configuration, helper scripts and drills, the registry cleanup fix,
+  and evidence.
