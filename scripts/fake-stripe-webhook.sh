@@ -6,15 +6,13 @@
 #
 # Usage:
 #   scripts/fake-stripe-webhook.sh --url http://127.0.0.1:5080/payments/stripe/webhook --dry-run
-#   scripts/fake-stripe-webhook.sh --url https://returns.example.test/payments/stripe/webhook
-#   scripts/fake-stripe-webhook.sh --url ... --event-type charge.refunded --event-id evt_local_1
+#   scripts/fake-stripe-webhook.sh --url https://returns.rma-trial.net/payments/stripe/webhook
+#   scripts/fake-stripe-webhook.sh --url ... --event-type invoice.paid --event-id evt_local_1
 #
 # Options:
 #   --url URL           webhook endpoint; or set RMA_WEBHOOK_URL. Required.
-#   --secret SECRET     signing secret; or set STRIPE_WEBHOOK_SECRET. Required. Never printed.
-#   --event-type TYPE   event type, default payment_intent.payment_failed.
-#                       The five handled types have a complete payload; another non-empty type sends
-#                       an empty data object and records the delivery with no action.
+#   --event-type TYPE   event type, default payment_intent.payment_failed. Other types send an empty
+#                       data object and record the delivery with no action.
 #   --event-id ID       event id, default evt_local_test_<epoch>.
 #   --timestamp SECONDS Unix timestamp to sign with, default now. Useful for a repeatable test.
 #   --dry-run           print the JSON payload and Stripe-Signature header; do not POST.
@@ -22,12 +20,15 @@
 #
 # Environment:
 #   RMA_WEBHOOK_URL        endpoint when --url is not given.
-#   STRIPE_WEBHOOK_SECRET  signing secret when --secret is not given.
+#   STRIPE_WEBHOOK_SECRET  signing secret. Required; never printed.
 #
 # Requirements: bash, curl for a POST, openssl for the signature.
 # Exit status is non-zero when curl fails or the host answers anything other than 200.
 
 set -euo pipefail
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 usage() {
     sed -n '2,/^$/p' "$0" >&2
@@ -46,11 +47,6 @@ while [ "$#" -gt 0 ]; do
         --url)
             [ "$#" -ge 2 ] || { echo "fake-stripe-webhook: --url needs a URL." >&2; usage 2; }
             url=$2
-            shift 2
-            ;;
-        --secret)
-            [ "$#" -ge 2 ] || { echo "fake-stripe-webhook: --secret needs a value." >&2; usage 2; }
-            secret=$2
             shift 2
             ;;
         --event-type)
@@ -88,16 +84,13 @@ url_host=${url#*://}
 url_host=${url_host%%/*}
 url_host=${url_host#*@}
 url_host=${url_host%%:*}
-lower_host=${url_host,,}
-case "$lower_host" in
-    example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*replace-me*|*replace-with-*|*placeholder*)
-        echo "fake-stripe-webhook: URL names a published example or placeholder host; refusing." >&2
-        exit 2
-        ;;
-esac
+if is_example_host "$url_host"; then
+    echo "fake-stripe-webhook: URL names a published example or placeholder host; refusing." >&2
+    exit 2
+fi
 
 if [ -z "$secret" ]; then
-    echo "fake-stripe-webhook: --secret or STRIPE_WEBHOOK_SECRET is required." >&2
+    echo "fake-stripe-webhook: STRIPE_WEBHOOK_SECRET is required." >&2
     exit 2
 fi
 
@@ -128,29 +121,13 @@ command -v openssl >/dev/null 2>&1 || { echo "fake-stripe-webhook: openssl is re
 
 rma_number="RMA-LOCAL-0001"
 intent_id="pi_local_test_$timestamp"
-charge_id="ch_local_test_$timestamp"
-refund_id="re_local_test_$timestamp"
-dispute_id="dp_local_test_$timestamp"
 
-case "$event_type" in
-    payment_intent.payment_failed|payment_intent.canceled)
-        payload=$(printf '{"id":"%s","type":"%s","data":{"object":{"id":"%s","object":"payment_intent","metadata":{"rma_number":"%s"}}}}' \
-            "$event_id" "$event_type" "$intent_id" "$rma_number")
-        ;;
-    charge.refunded)
-        payload=$(printf '{"id":"%s","type":"%s","data":{"object":{"id":"%s","object":"charge","payment_intent":"%s","amount_refunded":1000,"currency":"usd","metadata":{"rma_number":"%s"},"refunds":{"data":[{"id":"%s","object":"refund","status":"succeeded","created":%s}]}}}}' \
-            "$event_id" "$event_type" "$charge_id" "$intent_id" "$rma_number" "$refund_id" "$timestamp")
-        ;;
-    charge.dispute.created|charge.dispute.closed)
-        dispute_status="needs_response"
-        [ "$event_type" = "charge.dispute.closed" ] && dispute_status="lost"
-        payload=$(printf '{"id":"%s","type":"%s","data":{"object":{"id":"%s","object":"dispute","payment_intent":"%s","status":"%s","amount":1000,"currency":"usd","metadata":{"rma_number":"%s"}}}}' \
-            "$event_id" "$event_type" "$dispute_id" "$intent_id" "$dispute_status" "$rma_number")
-        ;;
-    *)
-        payload=$(printf '{"id":"%s","type":"%s","data":{"object":{}}}' "$event_id" "$event_type")
-        ;;
-esac
+if [ "$event_type" = "payment_intent.payment_failed" ]; then
+    payload=$(printf '{"id":"%s","type":"%s","data":{"object":{"id":"%s","object":"payment_intent","metadata":{"rma_number":"%s"}}}}' \
+        "$event_id" "$event_type" "$intent_id" "$rma_number")
+else
+    payload=$(printf '{"id":"%s","type":"%s","data":{"object":{}}}' "$event_id" "$event_type")
+fi
 
 signature=$(printf '%s.%s' "$timestamp" "$payload" | openssl dgst -sha256 -hmac "$secret" | awk '{print $NF}' | tr 'A-F' 'a-f')
 header="t=$timestamp,v1=$signature"

@@ -75,6 +75,42 @@ public sealed class DataverseClientTests
         Assert.Equal("http://fake-dataverse:8080", options.NormalizedAuthorityBaseUrl);
     }
 
+    [Theory]
+    [InlineData("https://login.contoso-tenant.net/")]
+    [InlineData("https://evil-tenant.net/")]
+    [InlineData("https://login.microsoftonline.com.evil-tenant.net/")]
+    public void Options_validation_rejects_a_non_microsoft_authority_without_an_allowlist(string authority)
+    {
+        var options = ValidOptions();
+        options.AuthorityBaseUrl = authority;
+
+        var errors = options.Validate();
+
+        Assert.Contains(errors, error => error.Contains("DATAVERSE_AUTHORITY_BASE_URL", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Contains("DATAVERSE_AUTHORITY_HOST_ALLOWLIST", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Options_validation_accepts_an_allowlisted_authority_host()
+    {
+        var options = ValidOptions();
+        options.AuthorityBaseUrl = "https://login.contoso-tenant.net/";
+        options.AuthorityHostAllowlist = "login.contoso-tenant.net";
+
+        Assert.Empty(options.Validate());
+        Assert.Equal("https://login.contoso-tenant.net", options.NormalizedAuthorityBaseUrl);
+    }
+
+    [Fact]
+    public void Options_validation_still_rejects_an_example_or_placeholder_authority_in_the_allowlist()
+    {
+        var options = ValidOptions();
+        options.AuthorityBaseUrl = "https://example.com/";
+        options.AuthorityHostAllowlist = "example.com";
+
+        Assert.NotEmpty(options.Validate());
+    }
+
     [Fact]
     public void Options_validation_rejects_a_secret_that_is_a_placeholder_without_printing_it()
     {
@@ -119,6 +155,7 @@ public sealed class DataverseClientTests
     {
         var options = ValidOptions();
         options.AuthorityBaseUrl = "https://login.contoso-tenant.net/";
+        options.AuthorityHostAllowlist = "login.contoso-tenant.net";
         var handler = new QueueHandler(TokenResponse("token-1", 3600));
         using var http = new HttpClient(handler);
         var provider = new ClientCredentialsDataverseTokenProvider(http, options);
@@ -184,7 +221,7 @@ public sealed class DataverseClientTests
     [Fact]
     public void The_admin_command_names_the_dataverse_source_and_its_settings()
     {
-        var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "tools", "DbAdmin", "Program.cs"))
+        var program = TestRepo.RepositoryText("tools", "DbAdmin", "Program.cs")
             .ReplaceLineEndings("\n");
 
         Assert.Contains("kb-cases (--file <json> | --dataverse)", program, StringComparison.Ordinal);
@@ -197,12 +234,17 @@ public sealed class DataverseClientTests
         Assert.Contains("DATAVERSE_CLIENT_SECRET", program, StringComparison.Ordinal);
         Assert.Contains("DATAVERSE_ALLOW_LOCAL", program, StringComparison.Ordinal);
         Assert.Contains("DATAVERSE_AUTHORITY_BASE_URL", program, StringComparison.Ordinal);
+        Assert.Contains("DATAVERSE_AUTHORITY_HOST_ALLOWLIST", program, StringComparison.Ordinal);
         Assert.Contains("refused in Production", program, StringComparison.Ordinal);
+        Assert.Contains("validate-dataverse", program, StringComparison.Ordinal);
+        Assert.Contains("ReadDataverseOptions()", program, StringComparison.Ordinal);
+        Assert.Contains("Dataverse settings are valid.", program, StringComparison.Ordinal);
 
-        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"))
+        var compose = TestRepo.RepositoryText("docker-compose.prod.yml")
             .ReplaceLineEndings("\n");
         Assert.Contains("Dataverse__AllowLocalEndpoint: ${DATAVERSE_ALLOW_LOCAL:-false}", compose, StringComparison.Ordinal);
         Assert.Contains("Dataverse__AuthorityBaseUrl: ${DATAVERSE_AUTHORITY_BASE_URL:-}", compose, StringComparison.Ordinal);
+        Assert.Contains("Dataverse__AuthorityHostAllowlist: ${DATAVERSE_AUTHORITY_HOST_ALLOWLIST:-}", compose, StringComparison.Ordinal);
         Assert.Contains("Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}", compose, StringComparison.Ordinal);
     }
 
@@ -220,19 +262,6 @@ public sealed class DataverseClientTests
             .ToDictionary(
                 pair => Uri.UnescapeDataString(pair[0].Replace('+', ' ')),
                 pair => Uri.UnescapeDataString(pair.Length > 1 ? pair[1].Replace('+', ' ') : string.Empty));
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory?.FullName
-            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
-    }
 
     private sealed record RecordedRequest(HttpMethod Method, string Uri, string Body, string? ContentType);
 

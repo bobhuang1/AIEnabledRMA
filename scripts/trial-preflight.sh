@@ -19,6 +19,7 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 ENV_FILE=prod.env
 ALERT_ENV=/etc/aienabledrma/alert.env
@@ -65,27 +66,6 @@ set -a
 . "$ENV_FILE"
 set +a
 
-has_placeholder() {
-    local lower=${1,,}
-    case "$lower" in
-        *replace-me*|*replace-with-*|*replace_me*|*change-me*|*changeme*|*your-key*|*your-secret*|*placeholder*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-is_public_hostname() {
-    local host=$1 lower
-    [ -n "$host" ] || return 1
-
-    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] || return 1
-
-    lower=${host,,}
-    case "$lower" in
-        localhost|*.localhost|example.com|*.example.com|*.example.org|*.example.net|*.example.test|*.test|*.invalid|*.example) return 1 ;;
-        *) return 0 ;;
-    esac
-}
-
 is_public_mailbox() {
     local mail=$1 domain lower
     [ -n "$mail" ] || return 1
@@ -96,21 +76,6 @@ is_public_mailbox() {
     case "$lower" in
         example.com|example.org|example.net|*.example.com|*.example.org|*.example.net|*.example|*.test|*.invalid) return 1 ;;
         *) return 0 ;;
-    esac
-}
-
-# A published example host (RFC 2606) or a placeholder is never a real endpoint.
-is_example_url() {
-    local url=$1 host lower
-    host=${url#*://}
-    host=${host%%/*}
-    host=${host%%:*}
-    host=${host#*@}
-    lower=${host,,}
-
-    case "$lower" in
-        localhost|*.localhost|example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*.test|*.invalid|*replace-me*|*replace-with-*|*placeholder*) return 0 ;;
-        *) return 1 ;;
     esac
 }
 

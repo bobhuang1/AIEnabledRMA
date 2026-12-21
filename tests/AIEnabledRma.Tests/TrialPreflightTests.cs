@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace AIEnabledRma.Tests;
 
 /// <summary>
@@ -43,7 +41,7 @@ public sealed class TrialPreflightTests
             var alert = Path.Combine(directory.FullName, "alert.env");
             var (exampleExit, exampleOutput, exampleError) = RunPreflight(
                 "--env-file",
-                Path.Combine(RepositoryRoot(), "deploy", "prod.env.example"),
+                TestRepo.RepositoryPath("deploy", "prod.env.example"),
                 "--alert-env",
                 alert,
                 "--skip-dns",
@@ -107,8 +105,8 @@ public sealed class TrialPreflightTests
     [Fact]
     public void The_local_https_proxy_test_runs_the_committed_caddyfile_and_ci_runs_it()
     {
-        var script = RepositoryText("scripts", "verify-proxy.sh");
-        var workflow = RepositoryText(".github", "workflows", "ci.yml");
+        var script = TestRepo.RepositoryText("scripts", "verify-proxy.sh");
+        var workflow = TestRepo.RepositoryText(".github", "workflows", "ci.yml");
 
         Assert.Contains("RMA_WEB_HOST=localhost", script, StringComparison.Ordinal);
         Assert.Contains("RMA_MCP_HOST=mcp.localhost", script, StringComparison.Ordinal);
@@ -118,6 +116,8 @@ public sealed class TrialPreflightTests
         Assert.Contains("https://localhost:${port}/health/ready", script, StringComparison.Ordinal);
         Assert.Contains("https://mcp.localhost:${port}/health", script, StringComparison.Ordinal);
         Assert.Contains("caddy:2.10-alpine@sha256:", script, StringComparison.Ordinal);
+        Assert.Contains("$(hostpath \"$root_cert\")", script, StringComparison.Ordinal);
+        Assert.Contains("last docker cp error:", script, StringComparison.Ordinal);
 
         Assert.Contains("run: ./scripts/verify-proxy.sh", workflow, StringComparison.Ordinal);
     }
@@ -148,58 +148,6 @@ public sealed class TrialPreflightTests
             """);
     }
 
-    private static (int ExitCode, string Output, string Error) RunPreflight(params string[] arguments)
-    {
-        var start = new ProcessStartInfo("bash")
-        {
-            WorkingDirectory = RepositoryRoot(),
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-
-        start.ArgumentList.Add("scripts/trial-preflight.sh");
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        start.Environment.Remove("RMA_ALERT_WEBHOOK_URL");
-
-        using var process = Process.Start(start)
-            ?? throw new InvalidOperationException("bash could not be started.");
-
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, output, error);
-    }
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory?.FullName
-            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
-    }
-
-    private static string RepositoryText(params string[] parts)
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        var root = directory?.FullName
-            ?? throw new DirectoryNotFoundException($"AIEnabledRma.slnx was not found above {AppContext.BaseDirectory}.");
-
-        return File.ReadAllText(Path.Combine([root, .. parts]));
-    }
+    private static (int ExitCode, string Output, string Error) RunPreflight(params string[] arguments) =>
+        TestRepo.RunScript("scripts/trial-preflight.sh", arguments);
 }

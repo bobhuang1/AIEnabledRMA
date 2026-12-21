@@ -7,9 +7,8 @@
 # placeholder name, and either prints the per-article commands (the default) or runs them through
 # DbAdmin and rewrites the reviewed-hash manifest.
 #
-# By default DbAdmin runs in the pack's one-shot `migrate` service through Docker Compose, with the
-# corpus directory mounted at /corpus. That works on an owner host with Docker Compose and no .NET
-# SDK. Set DBADMIN_CMD to use a local DbAdmin build instead.
+# DbAdmin runs in the pack's one-shot `migrate` service through Docker Compose, with the corpus
+# directory mounted at /corpus. That works on an owner host with Docker Compose and no .NET SDK.
 #
 # On Git Bash (MINGW/MSYS/CYGWIN) the script converts the corpus and env-file paths for Docker and
 # sets MSYS_NO_PATHCONV=1 for the compose call. The compose run uses --no-deps: kb-mark-reviewed
@@ -31,9 +30,6 @@
 #   -h, --help             show this usage.
 #
 # Environment:
-#   DBADMIN_CMD            command prefix for a local DbAdmin, for example
-#                          `dotnet run --project tools/DbAdmin --`. When unset, DbAdmin runs in the
-#                          compose `migrate` service.
 #   DOCKER                 docker binary, default docker.
 #   COMPOSE_FILE           compose file, default docker-compose.prod.yml.
 #   PROD_ENV_FILE          env file, default prod.env; --env-file overrides it.
@@ -45,6 +41,7 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 usage() {
     sed -n '2,/^$/p' "$0" >&2
@@ -96,13 +93,10 @@ if [ -z "${reviewer//[[:space:]]/}" ]; then
     exit 2
 fi
 
-lower_name=$(printf '%s' "$reviewer" | tr '[:upper:]' '[:lower:]')
-case "$lower_name" in
-    docs-team|*replace-me*|*replace-with-*|*replace_me*|*placeholder*|*example*)
-        echo "corpus-sign: '$reviewer' is not a real reviewer name." >&2
-        exit 2
-        ;;
-esac
+if is_synthetic_reviewer "$reviewer"; then
+    echo "corpus-sign: '$reviewer' is not a real reviewer name." >&2
+    exit 2
+fi
 
 for label_value in "date:$date_value" "next-review:$next_review_value"; do
     label=${label_value%%:*}
@@ -160,7 +154,6 @@ done
 
 docker_bin=${DOCKER:-docker}
 compose_file=${COMPOSE_FILE:-docker-compose.prod.yml}
-using_docker=0
 windows_shell=0
 
 case "$(uname -s 2>/dev/null || true)" in
@@ -175,31 +168,21 @@ docker_path() {
     fi
 }
 
-if [ -n "${DBADMIN_CMD:-}" ]; then
-    read -r -a dbadmin_parts <<<"$DBADMIN_CMD"
-    if [ "${#dbadmin_parts[@]}" -eq 0 ]; then
-        echo "corpus-sign: DBADMIN_CMD is empty." >&2
-        exit 2
-    fi
-    dbadmin_path=$corpus_dir
-else
-    using_docker=1
-    corpus_bind=$(docker_path "$corpus_dir")
-    env_file_arg=$env_file
-    if [ -f "$env_file" ]; then
-        env_file_arg=$(docker_path "$env_file")
-    fi
-
-    dbadmin_parts=("$docker_bin" compose -f "$compose_file" --env-file "$env_file_arg" --profile ops run --rm -T --no-deps)
-    if command -v id >/dev/null 2>&1; then
-        dbadmin_parts+=(--user "$(id -u):$(id -g)")
-    fi
-    dbadmin_parts+=(-v "$corpus_bind:/corpus" migrate)
-    dbadmin_path=/corpus
+corpus_bind=$(docker_path "$corpus_dir")
+env_file_arg=$env_file
+if [ -f "$env_file" ]; then
+    env_file_arg=$(docker_path "$env_file")
 fi
 
+dbadmin_parts=("$docker_bin" compose -f "$compose_file" --env-file "$env_file_arg" --profile ops run --rm -T --no-deps)
+if command -v id >/dev/null 2>&1; then
+    dbadmin_parts+=(--user "$(id -u):$(id -g)")
+fi
+dbadmin_parts+=(-v "$corpus_bind:/corpus" migrate)
+dbadmin_path=/corpus
+
 run_dbadmin() {
-    if [ "$using_docker" = 1 ] && [ "$windows_shell" = 1 ]; then
+    if [ "$windows_shell" = 1 ]; then
         MSYS_NO_PATHCONV=1 "${dbadmin_parts[@]}" "$@"
     else
         "${dbadmin_parts[@]}" "$@"
@@ -233,15 +216,13 @@ if [ "$apply" = 0 ]; then
     exit 0
 fi
 
-if [ "$using_docker" = 1 ]; then
-    if [ ! -f "$env_file" ]; then
-        echo "corpus-sign: env file not found: $env_file. Copy deploy/prod.env.example to prod.env or pass --env-file." >&2
-        exit 2
-    fi
-    if ! command -v "$docker_bin" >/dev/null 2>&1; then
-        echo "corpus-sign: $docker_bin is required to run DbAdmin through Docker Compose. Set DBADMIN_CMD to run it another way." >&2
-        exit 2
-    fi
+if [ ! -f "$env_file" ]; then
+    echo "corpus-sign: env file not found: $env_file. Copy deploy/prod.env.example to prod.env or pass --env-file." >&2
+    exit 2
+fi
+if ! command -v "$docker_bin" >/dev/null 2>&1; then
+    echo "corpus-sign: $docker_bin is required to run DbAdmin through Docker Compose." >&2
+    exit 2
 fi
 
 for id in "${ids[@]}"; do

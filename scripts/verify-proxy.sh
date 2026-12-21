@@ -87,29 +87,54 @@ MSYS_NO_PATHCONV=1 docker run -d --name "$PROXY" --network "$NET" \
     -v "$(hostpath "$REPO_ROOT/deploy/Caddyfile"):/etc/caddy/Caddyfile:ro" \
     "$CADDY_IMAGE" >/dev/null
 
-root_cert="$WORK/root.crt"
-
+# Wait for the proxy to publish its HTTPS port before asking for files inside it.
+port=""
 for _ in $(seq 1 60); do
     if ! docker inspect -f '{{.State.Running}}' "$PROXY" 2>/dev/null | grep -q true; then
         fail "the proxy stays running" "$(docker logs "$PROXY" 2>&1 | tail -20)"
     fi
 
-    if docker cp "$PROXY:/data/caddy/pki/authorities/local/root.crt" "$root_cert" >/dev/null 2>&1 && [ -s "$root_cert" ]; then
+    port=$(docker port "$PROXY" 443/tcp 2>/dev/null | head -n 1 | sed 's/.*://')
+    if [ -n "$port" ]; then
         break
     fi
 
     sleep 1
 done
 
-[ -s "$root_cert" ] || fail "the proxy produced its local root certificate" "$(docker logs "$PROXY" 2>&1 | tail -20)"
+if [ -z "$port" ]; then
+    fail "the proxy publishes its HTTPS port" "$(docker logs "$PROXY" 2>&1 | tail -20)"
+fi
 
-port=$(docker port "$PROXY" 443/tcp | head -n 1 | sed 's/.*://')
-[ -n "$port" ] || fail "the proxy publishes its HTTPS port"
+root_cert="$WORK/root.crt"
+copy_error=""
+certificate_ready=0
+for _ in $(seq 1 90); do
+    if ! docker inspect -f '{{.State.Running}}' "$PROXY" 2>/dev/null | grep -q true; then
+        fail "the proxy stays running" "$(docker logs "$PROXY" 2>&1 | tail -20)"
+    fi
+
+    # docker.exe reads a Windows destination path; hostpath also keeps the copy correct when
+    # MSYS2_ARG_CONV_EXCL is set in the caller's environment.
+    if copy_error=$(docker cp "$PROXY:/data/caddy/pki/authorities/local/root.crt" "$(hostpath "$root_cert")" 2>&1) \
+        && [ -s "$root_cert" ]; then
+        certificate_ready=1
+        break
+    fi
+
+    sleep 1
+done
+
+if [ "$certificate_ready" != 1 ]; then
+    fail "the proxy produced its local root certificate" \
+        "last docker cp error: ${copy_error:-none}
+$(docker logs "$PROXY" 2>&1 | tail -20)"
+fi
 
 # The certificate is trusted through the local root CA, so verification is on. Windows' Schannel curl
 # cannot learn that a private CA has no revocation list; disable only that check when the build has
 # the option. OpenSSL curl ignores no policy here.
-curl_options=(--noproxy '*' --cacert "$root_cert" --resolve "mcp.localhost:${port}:127.0.0.1")
+curl_options=(--noproxy '*' --cacert "$(hostpath "$root_cert")" --resolve "mcp.localhost:${port}:127.0.0.1")
 if curl --help all 2>/dev/null | grep -q -- '--ssl-no-revoke'; then
     curl_options+=(--ssl-no-revoke)
 fi

@@ -22,7 +22,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 
-PROJECT=rma-stripe-api-rehearsal
+PROJECT=rma-stripe-api-rehearsal-$$
 PACK="$REPO_ROOT/docker-compose.prod.yml"
 CADDY_IMAGE=${CADDY_IMAGE:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f}
@@ -31,71 +31,13 @@ FAKE="rma-fake-stripe-$$"
 WORK=$(mktemp -d)
 ENV_FILE="$WORK/prod.env"
 
-failures=0
-pass() { printf 'ok    %s\n' "$1"; }
-fail() {
-    printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2
-    failures=$((failures + 1))
-}
+. "$REPO_ROOT/scripts/rehearsal-lib.sh"
+REHEARSAL_KEEP_NOTE="fake endpoint $FAKE"
+FAKE_ALIAS=fake-stripe
+rehearsal_init rehearse-stripe-api
 
-dockerpath() {
-    if command -v cygpath >/dev/null 2>&1; then
-        cygpath -m "$1"
-    else
-        printf '%s' "$1"
-    fi
-}
-
-command -v docker >/dev/null 2>&1 || { echo "rehearse-stripe-api: docker is required" >&2; exit 2; }
-command -v curl >/dev/null 2>&1 || { echo "rehearse-stripe-api: curl is required" >&2; exit 2; }
-REAL_DOCKER=$(command -v docker)
-if command -v cygpath >/dev/null 2>&1; then
-    REAL_DOCKER=$(cygpath -u "$REAL_DOCKER")
-fi
-
-compose() {
-    MSYS_NO_PATHCONV=1 "$REAL_DOCKER" compose -p "$PROJECT" \
-        -f "$(dockerpath "$PACK")" --env-file "$(dockerpath "$ENV_FILE")" "$@"
-}
-
-cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then
-        printf '\nkept: project %s, fake endpoint %s, working directory %s\n' "$PROJECT" "$FAKE" "$WORK"
-        return
-    fi
-
-    "$REAL_DOCKER" rm -f "$FAKE" >/dev/null 2>&1 || true
-    if [ -f "$ENV_FILE" ]; then
-        compose down -v --remove-orphans >/dev/null 2>&1 || true
-    fi
-    "$REAL_DOCKER" network rm "${PROJECT}_default" >/dev/null 2>&1 || true
-    for image in $("$REAL_DOCKER" images --format '{{.Repository}}' 2>/dev/null \
-        | grep "^${PROJECT}-" | sort -u); do
-        "$REAL_DOCKER" image rm "$image" >/dev/null 2>&1 || true
-    done
-    rm -rf "$WORK" 2>/dev/null || true
-}
-trap cleanup EXIT
-
-cat >"$ENV_FILE" <<'EOF'
-POSTGRES_USER=rmauser
-POSTGRES_PASSWORD=stripe-api-rehearsal-db-password
-POSTGRES_DB=rmaprod
-RMA_WEB_HOST=returns.stripe-rehearsal.invalid
-RMA_MCP_HOST=mcp.stripe-rehearsal.invalid
-ACME_EMAIL=ops@stripe-rehearsal.invalid
-RMA_OPERATIONS_KEY=stripe-rehearsal-operator-key
-OIDC_AUTHORITY=https://idp.stripe-rehearsal.invalid/realms/rma
-OIDC_OPERATOR_CLIENT_ID=rma-operator
-OIDC_OPERATOR_CLIENT_SECRET=stripe-rehearsal-oidc-secret
-MCP_CLIENT_ID=support-agent
-STRIPE_SECRET_KEY=sk_test_rehearsal_secret
-STRIPE_WEBHOOK_SECRET=whsec_rehearsal_secret
-STRIPE_API_BASE_URL=http://fake-stripe:8080/
-RAG_ADMIN_KEY=stripe-rehearsal-rag-key
-AI_PROVIDER=openai-compatible
-AI_BASE_URL=https://llm.stripe-rehearsal.invalid/v1
-EOF
+rehearsal_write_env stripe-rehearsal
+printf 'STRIPE_API_BASE_URL=http://fake-stripe:8080/\n' >>"$ENV_FILE"
 audit_key=$(printf 'stripe-api-rehearsal-audit-hash-key-1' | base64 | tr -d '\n')
 printf 'MCP_AUDIT_HASH_KEY=%s\n' "$audit_key" >>"$ENV_FILE"
 
@@ -113,7 +55,7 @@ cat >"$WORK/Caddyfile" <<'EOF'
     @captured {
         method GET
         path /v1/payment_intents/pi_rehearsal_captured
-        header Authorization "Bearer sk_test_rehearsal_secret"
+        header Authorization "Bearer sk_test_stripe_rehearsal_key"
     }
     handle @captured {
         header Content-Type application/json
@@ -122,7 +64,7 @@ cat >"$WORK/Caddyfile" <<'EOF'
     @authorized {
         method GET
         path /v1/payment_intents/pi_rehearsal_authorized
-        header Authorization "Bearer sk_test_rehearsal_secret"
+        header Authorization "Bearer sk_test_stripe_rehearsal_key"
     }
     handle @authorized {
         header Content-Type application/json
@@ -160,39 +102,9 @@ EOF
 
 printf '\n== fake Stripe API rehearsal: reconcile-payments and audit-payments\n'
 
-if ! compose build migrate >"$WORK/build.log" 2>&1; then
-    fail "the migrate image builds" "$(tail -8 "$WORK/build.log" | tr '\n' ' ')"
-    exit 1
-fi
-pass "migrate image builds"
+rehearsal_prepare_database
 
-if ! compose up -d --wait postgres >"$WORK/postgres.log" 2>&1; then
-    fail "throwaway postgres starts" "$(tail -8 "$WORK/postgres.log" | tr '\n' ' ')"
-    exit 1
-fi
-
-if ! MSYS_NO_PATHCONV=1 "$REAL_DOCKER" run -d --name "$FAKE" \
-    --network "${PROJECT}_default" --network-alias fake-stripe \
-    -p "127.0.0.1::8080" -v "$(dockerpath "$WORK"):/etc/caddy:ro" "$CADDY_IMAGE" \
-    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null; then
-    fail "the fake Stripe API starts" "docker run for $CADDY_IMAGE failed"
-    exit 1
-fi
-
-host_port=$("$REAL_DOCKER" port "$FAKE" 8080/tcp | head -n 1 | sed 's/.*://')
-fake_ready=0
-for _ in $(seq 1 40); do
-    if curl -fsS "http://127.0.0.1:$host_port/health" >/dev/null 2>&1; then
-        fake_ready=1
-        break
-    fi
-    sleep 0.5
-done
-if [ "$fake_ready" != 1 ]; then
-    fail "the fake Stripe API answers" "http://127.0.0.1:$host_port/health did not answer"
-    exit 1
-fi
-pass "fake Stripe API answers on the throwaway network"
+rehearsal_start_fake_endpoint "fake Stripe API"
 
 if ! compose run --rm -T \
     -e ASPNETCORE_ENVIRONMENT=Development \
@@ -252,7 +164,7 @@ else
         "exit=$audit_status output=$(printf '%s\n' "$audit_out" | tr '\n' ' ') error=$(tail -8 "$WORK/audit.err" 2>/dev/null | tr '\n' ' ')"
 fi
 
-logs=$("$REAL_DOCKER" logs "$FAKE" 2>&1 || true)
+logs=$(rehearsal_fake_logs)
 if printf '%s' "$logs" | grep -Fq '/v1/payment_intents/pi_rehearsal_captured' \
     && printf '%s' "$logs" | grep -Fq '/v1/payment_intents/pi_rehearsal_authorized'; then
     pass "both PaymentIntent lookups reached the fake API with the configured test key"
@@ -260,9 +172,4 @@ else
     fail "both PaymentIntent lookups reached the fake API" "request log did not show both lookups"
 fi
 
-if [ "$failures" -ne 0 ]; then
-    printf '\n%d check(s) failed\n' "$failures"
-    exit 1
-fi
-
-printf '\nall fake Stripe API rehearsal checks passed\n'
+rehearsal_finish "all fake Stripe API rehearsal checks passed"

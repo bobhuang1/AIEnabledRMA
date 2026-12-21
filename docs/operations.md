@@ -634,9 +634,12 @@ No real hostname, mailbox, reviewer name or credential is stored in this reposit
 example with the owner's real value, keep `prod.env` and `/etc/aienabledrma/alert.env` out of git,
 and run the commands from `/srv/aienabledrma` on the Linux host.
 
-Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints the
-first missing value and one copyable command per check. The same requests are ready to send as
-[`owner-request.md`](owner-request.md).
+Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints
+every missing value for each check and one copyable command per check. Add `--only <n>` to work on
+one check: it prints that check and, for check 2, the note that check 1 comes first. The same
+requests are ready to send as [`owner-request.md`](owner-request.md), which links each check below.
+Use `scripts/handover-status.sh` for each check's real value state (set or missing) and its closed
+record, and for the latest recorded pass of each local drill.
 
 | Check | Owner | State | Needed value or account | Closing proof |
 |---|---|---|---|---|
@@ -646,6 +649,17 @@ first missing value and one copyable command per check. The same requests are re
 | 4. Signed corpus review | Owner | Open | Named reviewer full name | Reviewed articles and `REVIEWED.sha256` in one commit; `scripts/corpus-review.sh` exits 0 |
 | 5. Dataverse CRM import | Owner | Open | Tenant URL, Entra tenant/client/secret, read access and field confirmation | Dry-run report reviewed, then approved publish |
 | 6. Registry push and rotation rehearsal | Owner | Open | Registry host/user/token and second Linux host values | `scripts/push-images.sh`, second-host rotation and refusal proofs |
+
+When a check closes, add one `###` entry to `progress.md` whose body says `Owner check <n> closed`,
+with the date, the command and what it printed. `scripts/handover-status.sh` then lists the check as
+closed. For example:
+
+```markdown
+### 2026-12-21 (owner check 5 closed)
+
+- Owner check 5 closed: the dry-run report listed 12 prepared cases and the approved publish
+  indexed the 12 keys.
+```
 
 ### 1. Trial hostname, mailbox, DNS and TLS
 
@@ -787,7 +801,7 @@ on the host, but no .NET SDK. The compose run uses `--no-deps`; signing reads an
 only, so it needs no database. On Git Bash the script converts the corpus and env-file paths for
 Docker and sets `MSYS_NO_PATHCONV=1` for the compose call. The default is a dry run that lists one
 command per article; `--apply` marks every article and runs `scripts/corpus-review.sh --write`.
-Set `DBADMIN_CMD` to use a local build instead. Run `--write` after the reading, not before: it
+Run `--write` after the reading, not before: it
 records what is on disk. The manifest and the articles it signs must be in the same commit.
 
 ### 5. Dataverse CRM import
@@ -803,8 +817,12 @@ The owner supplies:
 `DbAdmin kb-cases` accepts one source: `--file <cases.json>` or `--dataverse`. The Dataverse path
 uses the client-credentials token provider in `DataverseClient.cs`, reads the four settings from
 `DATAVERSE_BASE_URL`, `DATAVERSE_TENANT_ID`, `DATAVERSE_CLIENT_ID` and `DATAVERSE_CLIENT_SECRET`,
-and refuses an example or placeholder host before it calls Microsoft. Put the values in `prod.env`
-(the pack passes them to the `migrate` service) and run from the host:
+and refuses an example or placeholder host before it calls Microsoft. In Production,
+`DATAVERSE_AUTHORITY_BASE_URL` must use `https://login.microsoftonline.com` unless its host is in
+`DATAVERSE_AUTHORITY_HOST_ALLOWLIST` (comma-separated hosts). `scripts/owner-checklist.sh` runs
+`DbAdmin validate-dataverse` in the `migrate` service for the same validation, so its check reports
+the real rules; that command needs the built `migrate` image and makes no network request. Put the
+values in `prod.env` (the pack passes them to the `migrate` service) and run from the host:
 
 ```bash
 cd /srv/aienabledrma
@@ -859,6 +877,8 @@ migrate and `up` commands above instead.
 Before using the second host, rehearse the rotation locally with synthetic values and no owner
 account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves the old/new
 `RMA_OPERATIONS_KEY`, database password and `MCP_AUDIT_HASH_KEY` restart path.
+`scripts/rehearse-local-registry.sh` starts a second pack from the pulled registry images and
+proves the old/new `RMA_OPERATIONS_KEY` there.
 
 On the second host, rotate the five values from section 5 in order and keep the old values to prove
 refusal:
@@ -896,21 +916,23 @@ scripts/local-owner-drill.sh
 The drill runs `scripts/verify-proxy.sh` (the committed Caddyfile with test certificates), starts
 a local webhook receiver and sends a signed Stripe event with `scripts/fake-stripe-webhook.sh`,
 signs a temporary copy of the corpus through the Compose `migrate` service with
-`scripts/corpus-sign.sh`, runs `scripts/rehearse-key-rotation.sh`, then runs
-`scripts/release-rehearsal.sh` (full production pack deploy and rollback) and
-`scripts/with-age.sh scripts/restore-drill.sh`. Use `--skip-pack --skip-restore` for the quick set,
-or add `--skip-corpus` to leave out the signing proof. These use synthetic values only. They do
+`scripts/corpus-sign.sh`, runs `scripts/rehearse-key-rotation.sh`, the local registry, fake
+Dataverse and fake Stripe API rehearsals, then runs `scripts/release-rehearsal.sh` (full production
+pack deploy and rollback) and `scripts/with-age.sh scripts/restore-drill.sh`. Use
+`--skip-pack --skip-restore` for the quick set, `--skip-corpus` to leave out the signing proof, or
+`--skip-extra` to leave out the three extra rehearsals. These use synthetic values only. They do
 not close an owner check, but they prove the paths around it. The local certificate test is for
 the front door path; production TLS still needs the owner DNS names in check 1.
 
 Extra local proofs run on their own and need no owner account:
 
 - `scripts/rehearse-local-registry.sh` starts a throwaway local registry on `127.0.0.1`, pushes
-the four images with `scripts/push-images.sh`, removes the local tags, and pulls them back through
-`deploy/compose.registry.yml`.
+the four images with `scripts/push-images.sh`, removes the local tags, pulls them back through
+`deploy/compose.registry.yml`, starts a second pack from the pulled images and rotates
+`RMA_OPERATIONS_KEY` there.
 - `scripts/rehearse-dataverse.sh` starts a fake Dataverse endpoint on a throwaway project network
-and runs `migrate kb-cases --dataverse` against it. It sets `DATAVERSE_ALLOW_LOCAL=true` and
-`DATAVERSE_AUTHORITY_BASE_URL` to the fake endpoint; DbAdmin refuses the local setting in
+and runs `migrate kb-cases --dataverse` against it. It sets `DATAVERSE_ALLOW_LOCAL=true`, which lets
+`DATAVERSE_AUTHORITY_BASE_URL` name the fake endpoint; DbAdmin refuses the local setting in
 Production.
 - `scripts/rehearse-stripe-api.sh` points the Stripe client at a fake PaymentIntents endpoint with
 `STRIPE_API_BASE_URL`, seeds two returns with transactions, and proves `reconcile-payments` files
@@ -923,6 +945,7 @@ Run each proof on the Linux host (or the monitoring host where noted) before lau
 | Step | Proof command | Must show |
 |---|---|---|
 | Owner values | `scripts/owner-checklist.sh prod.env` | all six checks show their values set; each proof below still runs |
+| Handover status | `scripts/handover-status.sh` | open checks show their value state; each local drill has a recorded pass |
 | Trial preflight | `scripts/trial-preflight.sh prod.env` | `The trial env is ready` |
 | Compose resolve | `scripts/verify-compose.sh` | the pack resolves with no error |
 | Deploy and record | `scripts/prod-release.sh` | a release line in `deploy/releases.log` |
@@ -932,7 +955,7 @@ Run each proof on the Linux host (or the monitoring host where noted) before lau
 | Restore drill | `scripts/with-age.sh scripts/restore-drill.sh` | `all restore-drill checks passed` |
 | Rollback rehearsal | `scripts/release-rehearsal.sh` | `all release-rehearsal checks passed` |
 | Local drills | `scripts/local-owner-drill.sh` | `all requested local owner drill checks passed` |
-| Stripe test-mode run | `set -a; . prod.env; set +a; scripts/fake-stripe-webhook.sh --url "https://$RMA_WEB_HOST/payments/stripe/webhook" --secret "$STRIPE_WEBHOOK_SECRET"` | `HTTP 200`, then a dashboard test event and a paid test return |
+| Stripe test-mode run | `set -a; . prod.env; set +a; scripts/fake-stripe-webhook.sh --url "https://$RMA_WEB_HOST/payments/stripe/webhook"` | `HTTP 200`, then a dashboard test event and a paid test return |
 | Hosted eval | `scripts/record-measurement.sh triage ...` | one reviewed entry appended to `eval/triage-golden.json` |
 | Signed corpus | `scripts/corpus-review.sh` | exit 0 after `scripts/corpus-sign.sh --env-file prod.env --by "<reviewer-name>" --apply` |
 | Dataverse dry run | `kb-cases --dataverse --report ...` | report keys reviewed before `--publish --approve ...` |

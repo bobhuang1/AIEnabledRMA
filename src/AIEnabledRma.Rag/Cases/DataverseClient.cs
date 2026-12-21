@@ -26,6 +26,12 @@ public sealed class DataverseOptions
     public string AuthorityBaseUrl { get; set; } = "https://login.microsoftonline.com";
 
     /// <summary>
+    /// Extra authority host names allowed beside https://login.microsoftonline.com, separated by
+    /// commas. Local drills use <see cref="AllowLocalEndpoint"/> instead.
+    /// </summary>
+    public string AuthorityHostAllowlist { get; set; } = string.Empty;
+
+    /// <summary>
     /// Local drill only: accept a loopback or Compose-network http endpoint and a custom authority.
     /// DbAdmin refuses this flag in Production.
     /// </summary>
@@ -71,22 +77,30 @@ public sealed class DataverseOptions
         }
 
         var authorityBaseUrl = AuthorityBaseUrl.Trim();
-        if (!string.IsNullOrWhiteSpace(authorityBaseUrl)
-            && (!Uri.TryCreate(authorityBaseUrl, UriKind.Absolute, out var authorityUri)
+        if (!string.IsNullOrWhiteSpace(authorityBaseUrl))
+        {
+            if (!Uri.TryCreate(authorityBaseUrl, UriKind.Absolute, out var authorityUri)
                 || !(string.Equals(authorityUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
                      || (AllowLocalEndpoint && string.Equals(authorityUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-                || string.IsNullOrWhiteSpace(authorityUri.Host)))
-        {
-            errors.Add(AllowLocalEndpoint
-                ? "DATAVERSE_AUTHORITY_BASE_URL must be an absolute http or https URL in a local drill."
-                : "DATAVERSE_AUTHORITY_BASE_URL must be an absolute https URL, for example https://login.microsoftonline.com.");
-        }
-        else if (!string.IsNullOrWhiteSpace(authorityBaseUrl)
-                 && !AllowLocalEndpoint
-                 && Uri.TryCreate(authorityBaseUrl, UriKind.Absolute, out var authorityHost)
-                 && (IsPlaceholder(authorityBaseUrl) || IsExampleHost(authorityHost.Host)))
-        {
-            errors.Add("DATAVERSE_AUTHORITY_BASE_URL must name the real Microsoft identity authority, not an example or placeholder host.");
+                || string.IsNullOrWhiteSpace(authorityUri.Host)
+                || !string.IsNullOrEmpty(authorityUri.UserInfo))
+            {
+                errors.Add(AllowLocalEndpoint
+                    ? "DATAVERSE_AUTHORITY_BASE_URL must be an absolute http or https URL in a local drill."
+                    : "DATAVERSE_AUTHORITY_BASE_URL must be an absolute https URL, for example https://login.microsoftonline.com.");
+            }
+            else if (!AllowLocalEndpoint)
+            {
+                var host = NormalizeHost(authorityUri.Host);
+                if (IsPlaceholder(authorityBaseUrl) || IsExampleHost(host))
+                {
+                    errors.Add("DATAVERSE_AUTHORITY_BASE_URL must name the real Microsoft identity authority, not an example or placeholder host.");
+                }
+                else if (!IsAllowedAuthorityHost(authorityUri, host))
+                {
+                    errors.Add("DATAVERSE_AUTHORITY_BASE_URL must use https://login.microsoftonline.com unless another host is listed in DATAVERSE_AUTHORITY_HOST_ALLOWLIST.");
+                }
+            }
         }
 
         if (string.IsNullOrWhiteSpace(TenantId))
@@ -118,6 +132,35 @@ public sealed class DataverseOptions
 
         return errors;
     }
+
+    private const string MicrosoftAuthorityHost = "login.microsoftonline.com";
+
+    private bool IsAllowedAuthorityHost(Uri authority, string host)
+    {
+        if (!authority.IsDefaultPort || authority.AbsolutePath.Trim('/').Length > 0)
+        {
+            return false;
+        }
+
+        if (string.Equals(host, MicrosoftAuthorityHost, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var entry in AuthorityHostAllowlist.Split(
+                     ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!IsPlaceholder(entry)
+                && string.Equals(NormalizeHost(entry), host, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string NormalizeHost(string host) => host.Trim().TrimEnd('.').ToLowerInvariant();
 
     private static bool IsPlaceholder(string value)
     {

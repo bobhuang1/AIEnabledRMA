@@ -21,7 +21,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 
-PROJECT=rma-dataverse-rehearsal
+PROJECT=rma-dataverse-rehearsal-$$
 PACK="$REPO_ROOT/docker-compose.prod.yml"
 CADDY_IMAGE=${CADDY_IMAGE:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f}
@@ -32,69 +32,13 @@ ENV_FILE="$WORK/prod.env"
 ARTIFACTS="$WORK/artifacts"
 REPORT="$ARTIFACTS/dataverse-report.json"
 
-failures=0
-pass() { printf 'ok    %s\n' "$1"; }
-fail() {
-    printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2
-    failures=$((failures + 1))
-}
+. "$REPO_ROOT/scripts/rehearsal-lib.sh"
+REHEARSAL_KEEP_NOTE="fake endpoint $FAKE"
+FAKE_ALIAS=fake-dataverse
+rehearsal_init rehearse-dataverse
 
-dockerpath() {
-    if command -v cygpath >/dev/null 2>&1; then
-        cygpath -m "$1"
-    else
-        printf '%s' "$1"
-    fi
-}
-
-command -v docker >/dev/null 2>&1 || { echo "rehearse-dataverse: docker is required" >&2; exit 2; }
-command -v curl >/dev/null 2>&1 || { echo "rehearse-dataverse: curl is required" >&2; exit 2; }
-REAL_DOCKER=$(command -v docker)
-if command -v cygpath >/dev/null 2>&1; then
-    REAL_DOCKER=$(cygpath -u "$REAL_DOCKER")
-fi
-
-compose() {
-    MSYS_NO_PATHCONV=1 "$REAL_DOCKER" compose -p "$PROJECT" \
-        -f "$(dockerpath "$PACK")" --env-file "$(dockerpath "$ENV_FILE")" "$@"
-}
-
-cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then
-        printf '\nkept: project %s, fake endpoint %s, working directory %s\n' "$PROJECT" "$FAKE" "$WORK"
-        return
-    fi
-
-    "$REAL_DOCKER" rm -f "$FAKE" >/dev/null 2>&1 || true
-    if [ -f "$ENV_FILE" ]; then
-        compose down -v --remove-orphans >/dev/null 2>&1 || true
-    fi
-    "$REAL_DOCKER" network rm "${PROJECT}_default" >/dev/null 2>&1 || true
-    for image in $("$REAL_DOCKER" images --format '{{.Repository}}' 2>/dev/null \
-        | grep "^${PROJECT}-" | sort -u); do
-        "$REAL_DOCKER" image rm "$image" >/dev/null 2>&1 || true
-    done
-    rm -rf "$WORK" 2>/dev/null || true
-}
-trap cleanup EXIT
-
-cat >"$ENV_FILE" <<'EOF'
-POSTGRES_USER=rmauser
-POSTGRES_PASSWORD=dataverse-rehearsal-db-password
-POSTGRES_DB=rmaprod
-RMA_WEB_HOST=returns.dataverse-rehearsal.invalid
-RMA_MCP_HOST=mcp.dataverse-rehearsal.invalid
-ACME_EMAIL=ops@dataverse-rehearsal.invalid
-RMA_OPERATIONS_KEY=dataverse-rehearsal-operator-key
-OIDC_AUTHORITY=https://idp.dataverse-rehearsal.invalid/realms/rma
-OIDC_OPERATOR_CLIENT_ID=rma-operator
-OIDC_OPERATOR_CLIENT_SECRET=dataverse-rehearsal-oidc-secret
-MCP_CLIENT_ID=support-agent
-STRIPE_SECRET_KEY=sk_test_dataverse_rehearsal_key
-STRIPE_WEBHOOK_SECRET=whsec_dataverse_rehearsal_key
-RAG_ADMIN_KEY=dataverse-rehearsal-rag-key
-AI_PROVIDER=openai-compatible
-AI_BASE_URL=https://llm.dataverse-rehearsal.invalid/v1
+rehearsal_write_env dataverse-rehearsal
+cat >>"$ENV_FILE" <<'EOF'
 DATAVERSE_BASE_URL=http://fake-dataverse:8080
 DATAVERSE_TENANT_ID=11111111-2222-3333-4444-555555555555
 DATAVERSE_CLIENT_ID=66666666-7777-8888-9999-000000000000
@@ -141,39 +85,9 @@ EOF
 
 printf '\n== fake Dataverse rehearsal: token endpoint, incidents request and redacted dry run\n'
 
-if ! compose build migrate >"$WORK/build.log" 2>&1; then
-    fail "the migrate image builds" "$(tail -8 "$WORK/build.log" | tr '\n' ' ')"
-    exit 1
-fi
-pass "migrate image builds"
+rehearsal_prepare_database
 
-if ! compose up -d --wait postgres >"$WORK/postgres.log" 2>&1; then
-    fail "throwaway postgres starts" "$(tail -8 "$WORK/postgres.log" | tr '\n' ' ')"
-    exit 1
-fi
-
-if ! MSYS_NO_PATHCONV=1 "$REAL_DOCKER" run -d --name "$FAKE" \
-    --network "${PROJECT}_default" --network-alias fake-dataverse \
-    -p "127.0.0.1::8080" -v "$(dockerpath "$WORK"):/etc/caddy:ro" "$CADDY_IMAGE" \
-    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null; then
-    fail "the fake Dataverse endpoint starts" "docker run for $CADDY_IMAGE failed"
-    exit 1
-fi
-
-host_port=$("$REAL_DOCKER" port "$FAKE" 8080/tcp | head -n 1 | sed 's/.*://')
-fake_ready=0
-for _ in $(seq 1 40); do
-    if curl -fsS "http://127.0.0.1:$host_port/health" >/dev/null 2>&1; then
-        fake_ready=1
-        break
-    fi
-    sleep 0.5
-done
-if [ "$fake_ready" != 1 ]; then
-    fail "the fake Dataverse endpoint answers" "http://127.0.0.1:$host_port/health did not answer"
-    exit 1
-fi
-pass "fake Dataverse endpoint answers on the throwaway network"
+rehearsal_start_fake_endpoint "fake Dataverse endpoint"
 
 mkdir -p "$ARTIFACTS"
 if ! compose run --rm -T \
@@ -200,7 +114,7 @@ else
     fi
 fi
 
-logs=$("$REAL_DOCKER" logs "$FAKE" 2>&1 || true)
+logs=$(rehearsal_fake_logs)
 if printf '%s' "$logs" | grep -Fq '/11111111-2222-3333-4444-555555555555/oauth2/v2.0/token' \
     && printf '%s' "$logs" | grep -Fq '"method":"POST"'; then
     pass "the token request reached the fake authority"
@@ -213,9 +127,4 @@ else
     fail "the incidents request reached the fake Web API" "request log did not show the incidents GET"
 fi
 
-if [ "$failures" -ne 0 ]; then
-    printf '\n%d check(s) failed\n' "$failures"
-    exit 1
-fi
-
-printf '\nall fake Dataverse rehearsal checks passed\n'
+rehearsal_finish "all fake Dataverse rehearsal checks passed"

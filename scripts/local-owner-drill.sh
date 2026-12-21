@@ -7,12 +7,15 @@
 #     (scripts/fake-stripe-webhook.sh);
 #   - corpus signing on a temporary copy through the Compose migrate service (scripts/corpus-sign.sh);
 #   - the key-rotation rehearsal on a throwaway local pack (scripts/rehearse-key-rotation.sh);
+#   - the local registry rehearsal with a key rotation on the pulled-image pack
+#     (scripts/rehearse-local-registry.sh), the fake Dataverse rehearsal (scripts/rehearse-dataverse.sh)
+#     and the fake Stripe API rehearsal (scripts/rehearse-stripe-api.sh);
 #   - optionally the full production pack release/rollback rehearsal and the restore drill.
 #
 # Usage:
 #   scripts/local-owner-drill.sh
 #   scripts/local-owner-drill.sh --skip-pack --skip-restore
-#   scripts/local-owner-drill.sh --skip-pack --skip-restore --skip-corpus
+#   scripts/local-owner-drill.sh --skip-pack --skip-restore --skip-corpus --skip-extra
 #
 # Requirements: docker with the compose plugin, curl, bash. No owner domain, account or credential.
 
@@ -24,26 +27,20 @@ cd "$REPO_ROOT"
 RUN_PACK=1
 RUN_RESTORE=1
 RUN_CORPUS=1
+RUN_EXTRA=1
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --skip-pack) RUN_PACK=0; shift ;;
         --skip-restore) RUN_RESTORE=0; shift ;;
         --skip-corpus) RUN_CORPUS=0; shift ;;
+        --skip-extra) RUN_EXTRA=0; shift ;;
         -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
         *) echo "local-owner-drill: unknown option $1" >&2; exit 2 ;;
     esac
 done
 
-command -v docker >/dev/null 2>&1 || { echo "local-owner-drill: docker is required" >&2; exit 2; }
-command -v bash >/dev/null 2>&1 || { echo "local-owner-drill: bash is required" >&2; exit 2; }
-
-hostpath() {
-    if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
-}
-
-dockerpath() {
-    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
-}
+. "$REPO_ROOT/scripts/rehearsal-lib.sh"
+rehearsal_check_tools local-owner-drill
 
 CADDY_IMAGE=${CADDY_IMAGE:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
 RECEIVER="rma-local-webhook-$$"
@@ -54,17 +51,17 @@ WORK=$(mktemp -d)
 
 cleanup_corpus() {
     if [ -n "$CORPUS_ENV" ] && [ -f "$CORPUS_ENV" ]; then
-        MSYS_NO_PATHCONV=1 docker compose -p "$CORPUS_PROJECT" \
+        MSYS_NO_PATHCONV=1 "$REAL_DOCKER" compose -p "$CORPUS_PROJECT" \
             -f "$(dockerpath "$REPO_ROOT/docker-compose.prod.yml")" \
             --env-file "$(dockerpath "$CORPUS_ENV")" \
             down -v --remove-orphans >/dev/null 2>&1 || true
     fi
-    docker image rm "${CORPUS_PROJECT}-migrate:latest" >/dev/null 2>&1 || true
+    "$REAL_DOCKER" image rm "${CORPUS_PROJECT}-migrate:latest" >/dev/null 2>&1 || true
     CORPUS_ENV=""
 }
 
 cleanup() {
-    docker rm -f "$RECEIVER" >/dev/null 2>&1 || true
+    "$REAL_DOCKER" rm -f "$RECEIVER" >/dev/null 2>&1 || true
     cleanup_corpus
     rm -rf "$WORK" 2>/dev/null || true
 }
@@ -84,57 +81,31 @@ cat >"$WORK/Caddyfile" <<'EOF'
 }
 EOF
 
-MSYS_NO_PATHCONV=1 docker run -d --name "$RECEIVER" -p "127.0.0.1:$PORT:8080" \
+MSYS_NO_PATHCONV=1 "$REAL_DOCKER" run -d --name "$RECEIVER" -p "127.0.0.1:$PORT:8080" \
     -v "$(hostpath "$WORK"):/etc/caddy:ro" "$CADDY_IMAGE" \
     caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 
-receiver_ready=0
-for _ in $(seq 1 20); do
-    if curl -fsS "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
-        receiver_ready=1
-        break
-    fi
-    sleep 0.5
-done
-if [ "$receiver_ready" != 1 ]; then
+if ! rehearsal_wait_for_http "http://127.0.0.1:$PORT/" 20; then
     echo "local-owner-drill: the local receiver did not start" >&2
-    docker logs "$RECEIVER" 2>&1 | tail -12 >&2 || true
+    "$REAL_DOCKER" logs "$RECEIVER" 2>&1 | tail -12 >&2 || true
     exit 1
 fi
-printf 'ok    local webhook receiver answers on 127.0.0.1:%s\n' "$PORT"
+pass "local webhook receiver answers on 127.0.0.1:$PORT"
 
-./scripts/fake-stripe-webhook.sh \
+STRIPE_WEBHOOK_SECRET="whsec_local_drill_secret" ./scripts/fake-stripe-webhook.sh \
     --url "http://127.0.0.1:$PORT/payments/stripe/webhook" \
-    --secret "whsec_local_drill_secret" \
     --event-id "evt_local_drill_$$"
-printf 'ok    locally signed Stripe event reached the local receiver\n'
+pass "locally signed Stripe event reached the local receiver"
 
 if [ "$RUN_CORPUS" = 1 ]; then
     printf '\n== local owner drill: corpus signing through Compose\n'
     CORPUS_ENV="$WORK/corpus-prod.env"
-    cat >"$CORPUS_ENV" <<'EOF'
-POSTGRES_USER=rmauser
-POSTGRES_PASSWORD=local-drill-db-password
-POSTGRES_DB=rmaprod
-RMA_WEB_HOST=returns.local-drill.invalid
-RMA_MCP_HOST=mcp.local-drill.invalid
-ACME_EMAIL=ops@local-drill.invalid
-RMA_OPERATIONS_KEY=local-drill-operator-key
-OIDC_AUTHORITY=https://idp.local-drill.invalid/realms/rma
-OIDC_OPERATOR_CLIENT_ID=rma-operator
-OIDC_OPERATOR_CLIENT_SECRET=local-drill-oidc-secret
-MCP_CLIENT_ID=support-agent
-STRIPE_SECRET_KEY=sk_test_local_drill_key
-STRIPE_WEBHOOK_SECRET=whsec_local_drill_key
-RAG_ADMIN_KEY=local-drill-rag-key
-AI_PROVIDER=openai-compatible
-AI_BASE_URL=https://llm.local-drill.invalid/v1
-EOF
+    rehearsal_write_env local-drill "$CORPUS_ENV"
     audit_key=$(printf 'local-drill-audit-hash-key-012345' | base64 | tr -d '\n')
     printf 'MCP_AUDIT_HASH_KEY=%s\n' "$audit_key" >>"$CORPUS_ENV"
 
     cp -R "$REPO_ROOT/knowledge-base" "$WORK/knowledge-base"
-    if ! MSYS_NO_PATHCONV=1 docker compose -p "$CORPUS_PROJECT" \
+    if ! MSYS_NO_PATHCONV=1 "$REAL_DOCKER" compose -p "$CORPUS_PROJECT" \
         -f "$(dockerpath "$REPO_ROOT/docker-compose.prod.yml")" \
         --env-file "$(dockerpath "$CORPUS_ENV")" \
         --profile ops build migrate >"$WORK/corpus-build.log" 2>&1; then
@@ -165,12 +136,21 @@ EOF
         tail -12 "$WORK/corpus-sign.log" >&2 || true
         exit 1
     fi
-    printf 'ok    corpus signing through Compose signed 19 article(s) in a temporary copy\n'
+    pass "corpus signing through Compose signed 19 article(s) in a temporary copy"
     cleanup_corpus
 fi
 
 printf '\n== local owner drill: key rotation rehearsal\n'
 ./scripts/rehearse-key-rotation.sh
+
+if [ "$RUN_EXTRA" = 1 ]; then
+    printf '\n== local owner drill: local registry rehearsal\n'
+    ./scripts/rehearse-local-registry.sh
+    printf '\n== local owner drill: fake Dataverse rehearsal\n'
+    ./scripts/rehearse-dataverse.sh
+    printf '\n== local owner drill: fake Stripe API rehearsal\n'
+    ./scripts/rehearse-stripe-api.sh
+fi
 
 if [ "$RUN_PACK" = 1 ]; then
     printf '\n== local owner drill: full production pack release rehearsal\n'

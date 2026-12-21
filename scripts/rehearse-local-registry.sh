@@ -3,7 +3,8 @@
 # Rehearse the registry image path on a throwaway local registry, with no owner account or second
 # host. It starts registry:2 on 127.0.0.1, pushes the four production images with
 # scripts/push-images.sh, removes the local tags, and pulls the same images back through
-# deploy/compose.registry.yml.
+# deploy/compose.registry.yml. It then starts a second throwaway pack from the pulled images and
+# rotates RMA_OPERATIONS_KEY there: the new key answers 200 on /metrics and the old key 404.
 #
 # Usage:
 #   scripts/rehearse-local-registry.sh
@@ -19,7 +20,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 
-PROJECT=rma-local-registry-rehearsal
+PROJECT=rma-local-registry-rehearsal-$$
 REGISTRY_NAME="rma-local-registry-$$"
 REGISTRY_PORT=${REGISTRY_PORT:-15000}
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373}
@@ -30,33 +31,9 @@ REVISION="local-registry-$$"
 WORK=$(mktemp -d)
 ENV_FILE="$WORK/prod.env"
 
-failures=0
-pass() { printf 'ok    %s\n' "$1"; }
-fail() {
-    printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2
-    failures=$((failures + 1))
-}
-
-dockerpath() {
-    if command -v cygpath >/dev/null 2>&1; then
-        cygpath -m "$1"
-    else
-        printf '%s' "$1"
-    fi
-}
-
-command -v docker >/dev/null 2>&1 || { echo "rehearse-local-registry: docker is required" >&2; exit 2; }
-command -v curl >/dev/null 2>&1 || { echo "rehearse-local-registry: curl is required" >&2; exit 2; }
-REAL_DOCKER=$(command -v docker)
-if command -v cygpath >/dev/null 2>&1; then
-    REAL_DOCKER=$(cygpath -u "$REAL_DOCKER")
-fi
-
-compose() {
-    MSYS_NO_PATHCONV=1 "$REAL_DOCKER" compose -p "$PROJECT" \
-        -f "$(dockerpath "$PACK")" -f "$(dockerpath "$OVERRIDE")" \
-        --env-file "$(dockerpath "$ENV_FILE")" "$@"
-}
+. "$REPO_ROOT/scripts/rehearsal-lib.sh"
+REHEARSAL_KEEP_NOTE="registry container $REGISTRY_NAME on 127.0.0.1:$REGISTRY_PORT"
+rehearsal_init rehearse-local-registry
 
 remove_image_ref() {
     "$REAL_DOCKER" image rm "$1" >/dev/null 2>&1 || true
@@ -69,40 +46,14 @@ remove_rehearsal_images() {
     done
 }
 
-cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then
-        printf '\nkept: registry container %s on 127.0.0.1:%s, project %s, working directory %s\n' \
-            "$REGISTRY_NAME" "$REGISTRY_PORT" "$PROJECT" "$WORK"
-        return
-    fi
-
+rehearsal_extra_cleanup() {
     "$REAL_DOCKER" logout "127.0.0.1:$REGISTRY_PORT" >/dev/null 2>&1 || true
     "$REAL_DOCKER" rm -f "$REGISTRY_NAME" >/dev/null 2>&1 || true
-    if [ -f "$ENV_FILE" ]; then
-        compose down -v --remove-orphans >/dev/null 2>&1 || true
-    fi
     remove_rehearsal_images
-    rm -rf "$WORK" 2>/dev/null || true
 }
-trap cleanup EXIT
 
-cat >"$ENV_FILE" <<EOF
-POSTGRES_USER=rmauser
-POSTGRES_PASSWORD=registry-rehearsal-db-password
-POSTGRES_DB=rmaprod
-RMA_WEB_HOST=returns.registry-rehearsal.invalid
-RMA_MCP_HOST=mcp.registry-rehearsal.invalid
-ACME_EMAIL=ops@registry-rehearsal.invalid
-RMA_OPERATIONS_KEY=registry-rehearsal-operator-key
-OIDC_AUTHORITY=https://idp.registry-rehearsal.invalid/realms/rma
-OIDC_OPERATOR_CLIENT_ID=rma-operator
-OIDC_OPERATOR_CLIENT_SECRET=registry-rehearsal-oidc-secret
-MCP_CLIENT_ID=support-agent
-STRIPE_SECRET_KEY=sk_test_registry_rehearsal_key
-STRIPE_WEBHOOK_SECRET=whsec_registry_rehearsal_key
-RAG_ADMIN_KEY=registry-rehearsal-rag-key
-AI_PROVIDER=openai-compatible
-AI_BASE_URL=https://llm.registry-rehearsal.invalid/v1
+rehearsal_write_env registry-rehearsal
+cat >>"$ENV_FILE" <<EOF
 RMA_IMAGE_REGISTRY=127.0.0.1:$REGISTRY_PORT/aienabledrma
 RMA_IMAGE_TAG=$REVISION
 EOF
@@ -197,9 +148,32 @@ else
     fi
 fi
 
-if [ "$failures" -ne 0 ]; then
-    printf '\n%d check(s) failed\n' "$failures"
-    exit 1
+# A pulling host builds nothing: start the pack from the pulled images and rotate its key there.
+if ! compose up -d --wait postgres >"$WORK/postgres.log" 2>&1; then
+    fail "the pulled-image pack starts postgres" "$(tail -6 "$WORK/postgres.log" | tr '\n' ' ')"
+elif ! compose run --rm migrate migrate >"$WORK/migrate.log" 2>&1; then
+    fail "the pulled-image pack applies migrations" "$(tail -8 "$WORK/migrate.log" | tr '\n' ' ')"
+elif ! compose up -d --wait --no-build web mcp >"$WORK/up.log" 2>&1; then
+    fail "the pulled-image pack starts web and mcp" "$(tail -8 "$WORK/up.log" | tr '\n' ' ')"
+elif ! rehearsal_wait_web_ready; then
+    fail "the pulled-image pack answers /health/ready" "$(compose logs web --tail 12 2>&1 | tr '\n' ' ')"
+else
+    pass "a second pack starts from the pulled registry images"
+
+    old_operator=registry-rehearsal-operator-key
+    new_operator=registry-rehearsal-new-operator-key
+    sed "s|^RMA_OPERATIONS_KEY=.*|RMA_OPERATIONS_KEY=${new_operator}|" "$ENV_FILE" >"$ENV_FILE.next"
+    mv "$ENV_FILE.next" "$ENV_FILE"
+    if ! compose up -d --wait --no-build --force-recreate web >"$WORK/rotate.log" 2>&1; then
+        fail "web recreates from the pulled image with the new operator key" "$(tail -8 "$WORK/rotate.log" | tr '\n' ' ')"
+    elif rehearsal_wait_web_ready \
+        && [ "$(rehearsal_http_status web /metrics "$new_operator")" = 200 ] \
+        && [ "$(rehearsal_http_status web /metrics "$old_operator")" = 404 ]; then
+        pass "rotated RMA_OPERATIONS_KEY on the pulled-image pack: new key 200, old key 404"
+    else
+        fail "rotated RMA_OPERATIONS_KEY is enforced on the pulled-image pack" \
+            "new=$(rehearsal_http_status web /metrics "$new_operator") old=$(rehearsal_http_status web /metrics "$old_operator")"
+    fi
 fi
 
-printf '\nall local registry rehearsal checks passed\n'
+rehearsal_finish "all local registry rehearsal checks passed"

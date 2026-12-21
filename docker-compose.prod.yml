@@ -237,6 +237,7 @@ services:
       Dataverse__ClientId: ${DATAVERSE_CLIENT_ID:-}
       Dataverse__ClientSecret: ${DATAVERSE_CLIENT_SECRET:-}
       Dataverse__AuthorityBaseUrl: ${DATAVERSE_AUTHORITY_BASE_URL:-}
+      Dataverse__AuthorityHostAllowlist: ${DATAVERSE_AUTHORITY_HOST_ALLOWLIST:-}
       Dataverse__AllowLocalEndpoint: ${DATAVERSE_ALLOW_LOCAL:-false}
       # DbAdmin registers the payment gateway for the whole tool at startup, so the one-shot migrate
       # service needs the same Stripe provider values as reconcile-payments and web.

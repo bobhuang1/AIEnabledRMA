@@ -1423,9 +1423,11 @@ certificate renewal and key rotation, with the command and the check for each. T
 wait on owner accounts or values are listed in [Owner handover](docs/operations.md#owner-handover),
 with a copyable [owner request](docs/owner-request.md) and a [launch checklist](docs/operations.md#launch-checklist)
 that links every proof to its command.
-`scripts/owner-checklist.sh` reports what is missing first and one command per check. Local proofs
-that need no owner account are in the runbook, including the corpus-signing, local-registry, fake
-Dataverse and fake Stripe API drills.
+`scripts/owner-checklist.sh` reports every missing value and one command per check, and its
+`--only <n>` option reports one check at a time. `scripts/handover-status.sh` summarizes each
+check's value state and closed record and the latest recorded local drill pass. Local proofs that
+need no owner account are in the runbook, and `scripts/local-owner-drill.sh` runs them together:
+the corpus-signing, local-registry, fake Dataverse and fake Stripe API drills.
 
 - Every image names the commit it was built from, in its label and in the web, mcp and rag hosts' startup log lines.
   Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's

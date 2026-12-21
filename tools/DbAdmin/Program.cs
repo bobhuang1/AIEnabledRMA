@@ -44,6 +44,7 @@ using Microsoft.Extensions.Options;
 //                                reads through the Dataverse Web API with the DATAVERSE_* settings. Publishing
 //                                needs --approve with comma-separated opaque case keys from the dry-run
 //                                report; unapproved prepared cases are not indexed.
+//   DbAdmin validate-dataverse  check the DATAVERSE_* settings offline; no network request
 //   DbAdmin reconcile-payments [--older-than <hours>] [--take <n>]
 //                                ask the provider about stale authorisations and file a review item
 //                                where its answer disagrees with the stored return
@@ -111,6 +112,29 @@ var isDevelopment = hostEnvironment.IsDevelopment();
 using var scope = host.Services.CreateScope();
 var db = scope.ServiceProvider.GetRequiredService<RmaDbContext>();
 var command = args.FirstOrDefault()?.ToLowerInvariant() ?? "help";
+
+DataverseOptions ReadDataverseOptions()
+{
+    string? Setting(string key, string envName)
+    {
+        var configured = builder.Configuration[$"Dataverse:{key}"];
+        return string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable(envName) : configured;
+    }
+
+    return new DataverseOptions
+    {
+        BaseUrl = Setting("BaseUrl", "DATAVERSE_BASE_URL") ?? string.Empty,
+        TenantId = Setting("TenantId", "DATAVERSE_TENANT_ID") ?? string.Empty,
+        ClientId = Setting("ClientId", "DATAVERSE_CLIENT_ID") ?? string.Empty,
+        ClientSecret = Setting("ClientSecret", "DATAVERSE_CLIENT_SECRET") ?? string.Empty,
+        AuthorityBaseUrl = Setting("AuthorityBaseUrl", "DATAVERSE_AUTHORITY_BASE_URL") ?? string.Empty,
+        AuthorityHostAllowlist = Setting("AuthorityHostAllowlist", "DATAVERSE_AUTHORITY_HOST_ALLOWLIST") ?? string.Empty,
+        AllowLocalEndpoint = string.Equals(
+            Setting("AllowLocalEndpoint", "DATAVERSE_ALLOW_LOCAL"),
+            "true",
+            StringComparison.OrdinalIgnoreCase),
+    };
+}
 
 switch (command)
 {
@@ -614,6 +638,32 @@ switch (command)
         return report.Activated ? 0 : 2;
     }
 
+    case "validate-dataverse":
+    {
+        var dataverseOptions = ReadDataverseOptions();
+        if (dataverseOptions.AllowLocalEndpoint && hostEnvironment.IsProduction())
+        {
+            Console.Error.WriteLine(
+                "validate-dataverse: DATAVERSE_ALLOW_LOCAL is for local drills only and is refused in Production.");
+            return 1;
+        }
+
+        var problems = dataverseOptions.Validate();
+        if (problems.Count > 0)
+        {
+            Console.Error.WriteLine("Dataverse settings are not valid:");
+            foreach (var problem in problems)
+            {
+                Console.Error.WriteLine($"  {problem}");
+            }
+
+            return 1;
+        }
+
+        Console.WriteLine("Dataverse settings are valid.");
+        return 0;
+    }
+
     case "kb-cases":
     {
         string? Arg(string name)
@@ -666,38 +716,20 @@ switch (command)
             return 1;
         }
 
-        string? Setting(string key, string envName)
-        {
-            var configured = builder.Configuration[$"Dataverse:{key}"];
-            return string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable(envName) : configured;
-        }
-
         using var dataverseHttp = dataverse
             ? new HttpClient { Timeout = TimeSpan.FromSeconds(100) }
             : (HttpClient?)null;
         ICaseSource source;
         if (dataverse)
         {
-            var allowLocal = string.Equals(
-                Setting("AllowLocalEndpoint", "DATAVERSE_ALLOW_LOCAL"),
-                "true",
-                StringComparison.OrdinalIgnoreCase);
-            if (allowLocal && hostEnvironment.IsProduction())
+            var dataverseOptions = ReadDataverseOptions();
+            if (dataverseOptions.AllowLocalEndpoint && hostEnvironment.IsProduction())
             {
                 Console.Error.WriteLine(
                     "kb-cases --dataverse: DATAVERSE_ALLOW_LOCAL is for local drills only and is refused in Production.");
                 return 1;
             }
 
-            var dataverseOptions = new DataverseOptions
-            {
-                BaseUrl = Setting("BaseUrl", "DATAVERSE_BASE_URL") ?? string.Empty,
-                TenantId = Setting("TenantId", "DATAVERSE_TENANT_ID") ?? string.Empty,
-                ClientId = Setting("ClientId", "DATAVERSE_CLIENT_ID") ?? string.Empty,
-                ClientSecret = Setting("ClientSecret", "DATAVERSE_CLIENT_SECRET") ?? string.Empty,
-                AuthorityBaseUrl = Setting("AuthorityBaseUrl", "DATAVERSE_AUTHORITY_BASE_URL") ?? string.Empty,
-                AllowLocalEndpoint = allowLocal,
-            };
             var problems = dataverseOptions.Validate();
             if (problems.Count > 0)
             {
@@ -1121,7 +1153,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
         return 1;
 }
 

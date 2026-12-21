@@ -5996,8 +5996,7 @@ work is committed on the local branch and not pushed.
 - **Corpus signing without the .NET SDK.** `scripts/corpus-sign.sh` now runs `DbAdmin kb-mark-reviewed`
   in the pack's one-shot `migrate` service through Docker Compose by default (`--profile ops run
   --rm`, corpus mounted at `/corpus`, host UID/GID for write access). `--env-file` selects the pack
-  env file (default `PROD_ENV_FILE` or `prod.env`); `DBADMIN_CMD` still overrides with a local
-  build. The dry run and `--apply` behavior stay: dry run lists commands, `--apply` marks every
+  env file (default `PROD_ENV_FILE` or `prod.env`). The dry run and `--apply` behavior stay: dry run lists commands, `--apply` marks every
   article and rewrites `REVIEWED.sha256`. `scripts/owner-checklist.sh` check 4 and the runbook
   ("Signed corpus review", article review note, owner request) now show the helper and state that
   the host needs Docker Compose but no .NET SDK.
@@ -6067,3 +6066,134 @@ work is committed on the local branch and not pushed.
 - **Audit and branch split.** The handover work moves to its own `owner-handover` branch in
   separate commits for owner configuration, helper scripts and drills, the registry cleanup fix,
   and evidence.
+
+### 2026-12-20 (Dataverse authority allowlist and full suite gate)
+
+- **Production authority rule.** Production now accepts only `https://login.microsoftonline.com`
+  for `DATAVERSE_AUTHORITY_BASE_URL`, unless the host is in the new
+  `DATAVERSE_AUTHORITY_HOST_ALLOWLIST`. `DATAVERSE_ALLOW_LOCAL=true` still lets the local drill
+  use the fake endpoint. DbAdmin, Compose and `deploy/prod.env.example` pass the allowlist.
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after the change:
+  1311 passed, 0 skipped, 0 failed, 1153 s. Before the gate, focused tests passed (41 passed,
+  0 failed) and `scripts/rehearse-dataverse.sh` passed.
+
+### 2026-12-20 (fresh-eyes review of owner handover)
+
+- **Cut unused paths.** Removed the `DBADMIN_CMD` branch from `scripts/corpus-sign.sh` (Compose
+  is the only path), removed `--secret` from `scripts/fake-stripe-webhook.sh` (the secret comes
+  from `STRIPE_WEBHOOK_SECRET` only), trimmed the fake webhook to the payment-failed payload and
+  the record-only branch, and fixed `scripts/owner-checklist.sh --help` to exit 0.
+- **Shared rehearsal setup.** `scripts/rehearsal-lib.sh` now writes the synthetic env file and
+  builds/starts the throwaway database for the three extra drills. Their project names include
+  the shell PID, so concurrent runs cannot remove each other's resources. Fixed the duplicated
+  Dataverse sentence in `docs/operations.md`.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (LocalRehearsalTests,
+  OwnerHandoverTests, OperationsRunbookTests, DataverseClientTests, ExampleSettingsTests):
+  41 passed, 0 failed. `rehearse-dataverse.sh`, `rehearse-stripe-api.sh` and
+  `rehearse-local-registry.sh` passed. `local-owner-drill.sh --skip-pack --skip-restore` passed.
+  The local owner drill must run without `MSYS2_ARG_CONV_EXCL='*'` exported, because
+  `verify-proxy.sh` needs Git Bash path conversion for `docker cp`.
+
+### 2026-12-20 (full suite gate after rehearsal refactor)
+
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after the rehearsal
+  refactor and review cuts: 1311 passed, 0 skipped, 0 failed, 1058 s.
+
+### 2026-12-20 (full suite gate after validation helper sharing)
+
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after sharing the
+  validation rules in `scripts/validation-lib.sh`: 1311 passed, 0 skipped, 0 failed, 990 s. A second
+  gate run after the record-only `progress.md` update passed the same way: 1311 passed, 0 skipped,
+  0 failed, 1009 s.
+
+### 2026-12-20 (owner handover brainstorm pass)
+
+- **Shared drill helpers.** `scripts/rehearsal-lib.sh` now owns `hostpath`, `rehearsal_check_tools`,
+  `rehearsal_wait_for_http` and an optional env-file target for `rehearsal_write_env`, and it runs a
+  script's extra cleanup after `compose down`. `scripts/local-owner-drill.sh` sources the library
+  and no longer defines its own path helpers; `scripts/rehearse-key-rotation.sh` uses the shared
+  init, env writer, cleanup, compose and finish helpers and has a PID-suffixed project name.
+- **Shared test helpers.** New `tests/AIEnabledRma.Tests/TestRepo.cs` owns `RepositoryRoot`,
+  `RepositoryText`, `Script`, `CopyDirectory`, `CountOccurrences`, `MakeExecutable` and `RunScript`.
+  `OwnerHandoverTests`, `LocalRehearsalTests`, `TrialPreflightTests` and `DataverseClientTests` use
+  it instead of local copies.
+- **Real Dataverse validation in the checklist.** `DbAdmin validate-dataverse` checks the
+  `DATAVERSE_*` settings offline through `DataverseOptions.Validate()` and shares the setting
+  reader with `kb-cases`. `scripts/owner-checklist.sh` check 5 calls it in the built `migrate`
+  image, lists every missing value for each check in order, and no longer prints `first missing`.
+- **Reliable proxy wait.** `scripts/verify-proxy.sh` waits for the published HTTPS port before
+  copying the root certificate, retries the copy with the last `docker cp` error in the failure
+  message, and converts the certificate path for Docker and curl. It passed normally and with
+  `MSYS2_ARG_CONV_EXCL='*'` set.
+- **Owner request and status view.** `docs/owner-request.md` now links each check to its section
+  in `docs/operations.md` instead of repeating values. New `scripts/handover-status.sh` lists the
+  six open owner checks and the latest recorded pass for each local drill in `progress.md`.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests,
+  TrialPreflightTests, LocalRehearsalTests, OperationsRunbookTests, ExampleSettingsTests,
+  HostedProviderEvalTests, DataverseClientTests): 50 passed, 0 failed. `scripts/rehearse-key-rotation.sh`
+  passed and cleaned up; `scripts/local-owner-drill.sh --skip-pack --skip-restore` passed with
+  `scripts/verify-proxy.sh`, `scripts/corpus-sign.sh` signing 19 articles in a temporary copy, and
+  the key rotation rehearsal, then cleaned up; `scripts/rehearse-local-registry.sh` passed and
+  cleaned up. Direct `DbAdmin validate-dataverse` runs exited 0 for valid Production settings and
+  1 for an http `DATAVERSE_BASE_URL`.
+- **Fresh-eyes review.** Cut the dead trial-preflight fallback in `scripts/owner-checklist.sh`, the
+  unused bash check in `scripts/local-owner-drill.sh`, the repeated authority parse and duplicate
+  user-info check in `DataverseOptions.Validate()`, and the `proof`/`ok` alternatives in
+  `scripts/handover-status.sh` (every drill entry says `passed`). Fixed the stale
+  `scripts/fake-stripe-webhook.sh` examples and the handover status row in the launch checklist.
+  Focused tests: 50 passed, 0 failed; `scripts/local-owner-drill.sh --skip-pack --skip-restore`
+  passed and cleaned up.
+- **Gate:** `suite` 1314 passed, 0 skipped, 0 failed, all gates passed, 2004 s (xUnit 23.77 min);
+  the dependency audit is clean. The first run was stalled by a runner restart and ended with 1312
+  passed and 2 `WebWizardTests` timed out on canceled requests; the rerun passed both in 5 s and
+  1 s, so the failures came from the stall, not from the code. A second run on the same tree
+  passed cleanly: `suite` 1314 passed, 0 skipped, 0 failed, all gates passed, 1206 s (xUnit
+  11.98 min); the dependency audit is clean.
+
+### 2026-12-20 (handover status, checklist and second-host pass)
+
+- **Status shows the real state.** `scripts/owner-checklist.sh --state` prints one line per check,
+  `<number> SET|OPEN`, and `scripts/handover-status.sh` reads it for the env file (`--env-file`,
+  default `prod.env`). Each owner check now shows `(values set)`, `(values missing)` or `closed`
+  with the heading that recorded it. A check closes when a `progress.md` entry says
+  `Owner check <n> closed`, and the runbook gives the entry format.
+- **One check at a time.** `scripts/owner-checklist.sh --only <n>` runs and prints only check n;
+  for check 2 it prints the note that check 1 comes first. A bad number exits 2.
+- **Generic runbook links test.** `OwnerHandoverTests` reads every `operations.md#...` link in
+  `docs/*.md` and `README.md` and fails when no heading produces that anchor. The owner-request
+  test now takes the six section anchors from the runbook headings instead of a hardcoded list.
+- **One command for all local drills.** `scripts/local-owner-drill.sh` now runs
+  `scripts/rehearse-local-registry.sh`, `scripts/rehearse-dataverse.sh` and
+  `scripts/rehearse-stripe-api.sh` after the key-rotation rehearsal; `--skip-extra` leaves them
+  out.
+- **Second-host rotation proof.** `scripts/rehearse-local-registry.sh` starts a second pack from
+  the pulled registry images, applies migrations and proves a rotated `RMA_OPERATIONS_KEY`: the new
+  key answers 200 on `/metrics` and the old key 404. The shared `rehearsal_http_status` and
+  `rehearsal_wait_web_ready` helpers now live in `scripts/rehearsal-lib.sh` and serve both drills.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests,
+  TrialPreflightTests, LocalRehearsalTests, OperationsRunbookTests, ExampleSettingsTests,
+  HostedProviderEvalTests, DataverseClientTests): 54 passed, 0 failed. `scripts/rehearse-local-registry.sh`
+  passed and cleaned up; `scripts/local-owner-drill.sh --skip-pack --skip-restore`   passed with
+  `scripts/verify-proxy.sh`, `scripts/rehearse-key-rotation.sh`, the local registry, fake Dataverse
+  and fake Stripe API rehearsals, then cleaned up.
+
+### 2026-12-21 (fresh-eyes review of handover changes)
+
+- `scripts/handover-status.sh` now ends a `###` entry body at the next level 1 to 3 heading, so a
+  later `##` section cannot close a check or credit a drill by leak. It counts values set only for
+  open checks. The runbook says the closed record needs a `###` entry.
+- `scripts/owner-checklist.sh` builds the selected check list once, instead of repeating the
+  `--only` guard in three loops.
+- Tests: the status test asserts the `(values missing)` suffix in one loop, and its progress fixture
+  has a later `##` section to guard the heading boundary. Removed a stale `first missing` check.
+- Evidence: `bash -n` on the changed shell scripts is clean; focused build with `-warnaserror`
+  clean; focused tests (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests): 25
+  passed, 0 failed. `scripts/handover-status.sh --env-file deploy/prod.env.example` prints six open
+  checks and 9 of 9 local drills with a recorded pass.
+
+### 2026-12-21 (owner-handover suite gate after status and drill changes)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current owner-handover working tree:
+  1318 passed, 0 skipped, 0 failed, all requested gates passed. xUnit time 15.87 min (952 s); wall
+  time 1960 s (32 min 40 s); solution build 6 min 19 s; the dependency audit is clean. No failure
+  needed a fix. Log: `/tmp/rma-suite-final.log`.
