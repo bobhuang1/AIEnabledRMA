@@ -17,5 +17,5 @@ The repository holds no real hostname, mailbox, reviewer name or credential for 
 
 ## Reply checklist
 
-- [ ] All six sections in the runbook are answered, or the owner replies with the open items.
+- [ ] The owner answers every check that `scripts/handover-status.sh` lists as open.
 - [ ] The owner confirms where each secret is stored and which values are plain replies.

@@ -6375,3 +6375,12 @@ work is committed on the local branch and not pushed.
   (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
   NightlyAlertWorkflowTests): 61 passed, 0 failed, 0 skipped. The full suite gate was not rerun
   for this pass.
+
+### 2026-12-22 (owner request wording follows real state)
+
+- **Owner request.** `docs/owner-request.md` no longer says "open items": the reply checklist now
+  asks the owner to answer every check that `scripts/handover-status.sh` lists as open. The test
+  rejects "open items" and requires that wording. All six checks are currently open and no check
+  is closed in `progress.md`.
+- **Evidence.** Focused build with `-warnaserror` clean; `OwnerHandoverTests`: 26 passed, 0 failed,
+  0 skipped. The full suite gate was not rerun for this pass.

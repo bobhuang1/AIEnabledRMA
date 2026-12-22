@@ -494,6 +494,8 @@ public sealed class OwnerHandoverTests
         Assert.Contains("## Reply checklist", request, StringComparison.Ordinal);
         Assert.Contains("scripts/handover-status.sh", request, StringComparison.Ordinal);
         Assert.DoesNotContain("six open checks", request, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("open items", request, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("lists as open", request, StringComparison.Ordinal);
         Assert.DoesNotContain("sk_test_", request, StringComparison.Ordinal);
         Assert.DoesNotContain("DATAVERSE_BASE_URL", request, StringComparison.Ordinal);
         Assert.DoesNotContain("REGISTRY_HOST", request, StringComparison.Ordinal);
