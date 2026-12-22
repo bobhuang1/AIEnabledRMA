@@ -6382,5 +6382,11 @@ work is committed on the local branch and not pushed.
   asks the owner to answer every check that `scripts/handover-status.sh` lists as open. The test
   rejects "open items" and requires that wording. All six checks are currently open and no check
   is closed in `progress.md`.
-- **Evidence.** Focused build with `-warnaserror` clean; `OwnerHandoverTests`: 26 passed, 0 failed,
+- **Evidence.** Focused build with `-warnaserror` clean;   `OwnerHandoverTests`: 26 passed, 0 failed,
   0 skipped. The full suite gate was not rerun for this pass.
+
+### 2026-12-22 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current tree (`9c82b2a`): **1333 tests
+  passed, 0 failed, 0 skipped**; the dependency audit is clean. Wall time 931 s (15 min 31 s).
+  Log: `artifacts/verify-all-20261222T042721Z-816326.log`.
