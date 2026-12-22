@@ -140,6 +140,39 @@ public sealed class LocalRehearsalTests
     }
 
     [Fact]
+    public void The_extra_local_rehearsals_use_throwaway_projects_and_fake_endpoints()
+    {
+        var localDrill = TestRepo.Script("local-owner-drill.sh");
+        Assert.True(
+            localDrill.IndexOf("cleanup_corpus\nfi", StringComparison.Ordinal)
+                < localDrill.IndexOf("== local owner drill: key rotation rehearsal", StringComparison.Ordinal),
+            "the temporary corpus project must release its fixed network before key rotation starts");
+
+        var keyRotation = TestRepo.Script("rehearse-key-rotation.sh");
+        Assert.Contains("PROJECT=rma-key-rotation-rehearsal-$$", keyRotation, StringComparison.Ordinal);
+        Assert.Contains("rehearsal_http_status web /metrics", keyRotation, StringComparison.Ordinal);
+        Assert.Contains("all key-rotation rehearsal checks passed", keyRotation, StringComparison.Ordinal);
+
+        var registry = TestRepo.Script("rehearse-local-registry.sh");
+        Assert.Contains("registry@sha256:", registry, StringComparison.Ordinal);
+        Assert.Contains("--profile ops pull web mcp rag migrate", registry, StringComparison.Ordinal);
+
+        var dataverse = TestRepo.Script("rehearse-dataverse.sh");
+        Assert.Contains("DATAVERSE_ALLOW_LOCAL=true", dataverse, StringComparison.Ordinal);
+        Assert.Contains("DATAVERSE_AUTHORITY_BASE_URL=http://fake-dataverse:8080", dataverse, StringComparison.Ordinal);
+
+        var stripe = TestRepo.Script("rehearse-stripe-api.sh");
+        Assert.Contains("PROJECT=rma-stripe-api-rehearsal-$$", stripe, StringComparison.Ordinal);
+        Assert.Contains("STRIPE_API_BASE_URL=http://fake-stripe:8080/", stripe, StringComparison.Ordinal);
+
+        var compose = TestRepo.RepositoryText("docker-compose.prod.yml").ReplaceLineEndings("\n");
+        var stripeBaseUrl = "Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}";
+        Assert.True(
+            compose.Split(stripeBaseUrl).Length - 1 >= 3,
+            "web, migrate and reconcile-payments must all pass the Stripe base URL override");
+    }
+
+    [Fact]
     public void The_extra_rehearsal_scripts_parse_and_share_the_rehearsal_library()
     {
         foreach (var script in new[]

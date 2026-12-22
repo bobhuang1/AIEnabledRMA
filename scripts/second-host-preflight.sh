@@ -72,7 +72,7 @@ if [ "$source_status" != 0 ]; then
 fi
 
 registry_is_valid() {
-    local value=$1 host path part
+    local value=$1 host path
     case "$value" in
         */*) ;;
         *) return 1 ;;
@@ -83,14 +83,7 @@ registry_is_valid() {
         "."|"..") return 1 ;;
     esac
     [[ "$host" =~ ^[A-Za-z0-9._-]+(:[0-9]+)?$ ]] || return 1
-    [[ "$path" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)*$ ]] || return 1
-    local IFS=/
-    for part in $path; do
-        case "$part" in
-            "."|"..") return 1 ;;
-        esac
-    done
-    return 0
+    [[ "$path" =~ ^[a-z0-9_-]+(\.[a-z0-9_-]+)*(/[a-z0-9_-]+(\.[a-z0-9_-]+)*)*$ ]]
 }
 
 registry=${RMA_IMAGE_REGISTRY:-}

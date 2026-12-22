@@ -45,7 +45,7 @@ handover_latest_pass_heading() {
                 s = sentences[i]
                 if (index(s, tolower(name)) > 0 &&
                     s ~ /(^|[^a-z])passed([^a-z]|$)/ &&
-                    s !~ /(^|[^a-z])(fail|failed|stopped|exceeded|timeout|timed out|aborted|cancelled|not[ ]+(rerun|run|passed)|never[ ]+passed)([^a-z]|$)/) {
+                    s !~ /(^|[^a-z])(fail|failed|stopped|exceeded|timeout|timed out|aborted|cancelled|not[ ]+(rerun|run|pass|passed)|never[ ]+passed)([^a-z]|$)/) {
                     last = head
                     return
                 }

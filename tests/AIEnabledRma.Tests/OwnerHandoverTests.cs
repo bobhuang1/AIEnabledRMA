@@ -690,7 +690,9 @@ public sealed class OwnerHandoverTests
                 + "### 2099-01-01 (future)\n\n"
                 + "- `scripts/rehearse-key-rotation.sh` passed.\n\n"
                 + $"### {today} (partial run)\n\n"
-                + "- `scripts/rehearse-dataverse.sh` passed the first checks, then exceeded the timeout and was stopped.\n");
+                + "- `scripts/rehearse-dataverse.sh` passed the first checks, then exceeded the timeout and was stopped.\n\n"
+                + $"### {today} (another partial run)\n\n"
+                + "- `scripts/corpus-sign.sh` passed the first step but did not pass the last.\n");
 
             var (exit, output, error) = TestRepo.RunScript(
                 "scripts/handover-status.sh",
@@ -704,6 +706,7 @@ public sealed class OwnerHandoverTests
             Assert.DoesNotContain("passed     scripts/local-owner-drill.sh", output, StringComparison.Ordinal);
             Assert.Contains("no record  scripts/local-owner-drill.sh", output, StringComparison.Ordinal);
             Assert.Contains("no record  scripts/rehearse-dataverse.sh", output, StringComparison.Ordinal);
+            Assert.Contains("no record  scripts/corpus-sign.sh", output, StringComparison.Ordinal);
             Assert.Contains(
                 "stale      scripts/verify-proxy.sh  (local owner drill passed; undated or invalid heading date)",
                 output,
@@ -1032,7 +1035,8 @@ public sealed class OwnerHandoverTests
                 lines.Append($"- Owner check {number} closed: proof {number}.\n\n");
             }
 
-            foreach (var drill in HandoverDrills())
+            var drills = HandoverDrills();
+            foreach (var drill in drills)
             {
                 lines.Append($"### {today} (local owner drill passed)\n\n");
                 lines.Append($"- `{drill}` passed: local drill.\n\n");
@@ -1051,7 +1055,10 @@ public sealed class OwnerHandoverTests
             Assert.Equal(0, readyExit);
             Assert.Equal(string.Empty, readyError);
             Assert.Contains("0 owner check(s) open", readyOutput, StringComparison.Ordinal);
-            Assert.Contains("9 of 9 local drills have a recorded pass.", readyOutput, StringComparison.Ordinal);
+            Assert.Contains(
+                $"{drills.Length} of {drills.Length} local drills have a recorded pass.",
+                readyOutput,
+                StringComparison.Ordinal);
         }
         finally
         {

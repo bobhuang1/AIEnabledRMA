@@ -6335,6 +6335,7 @@ work is committed on the local branch and not pushed.
   `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests,
   OperationsRunbookTests, GateScriptTests, NightlyAlertWorkflowTests): 58 passed, 0 failed,
   0 skipped. The full suite gate was not rerun for this pass.
+
 ### 2026-12-22 (handover brainstorm: safe close, fast status, weekly record)
 
 - **Safe close.** `scripts/close-owner-check.sh` refuses a proof that looks like a key, token or
@@ -6358,3 +6359,19 @@ work is committed on the local branch and not pushed.
   NightlyAlertWorkflowTests): 60 passed, 0 failed, 0 skipped. `scripts/verify-all.sh suite` exited
   0 on the current tree: 1332 passed, 0 skipped, 0 failed, audit clean, wall time 975 s (16 min
   15 s). Log: `artifacts/verify-all-20261222T032659Z-814870.log`.
+
+### 2026-12-22 (fresh-eyes review of the handover follow-up commits)
+
+- **Cuts.** `scripts/second-host-preflight.sh` checks the registry path with one regular
+  expression that rejects empty, `.`, `..` and uppercase parts, instead of a regex plus an IFS
+  loop. The stale `registry_is_valid` special cases for the host stay.
+- **Pass rule.** `scripts/handover-lib.sh` treats `not pass` like `not passed`, so a sentence such
+  as "passed the first step but did not pass the last" does not count as a drill pass.
+- **Tests.** `LocalRehearsalTests` again checks that the extra rehearsals use throwaway projects
+  and fake endpoints, and that the temporary corpus project releases its fixed network before
+  key rotation starts. The stale/strict test reads the drill count instead of hard-coding 9.
+  `progress.md` has the missing blank line between two entries.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
+  NightlyAlertWorkflowTests): 61 passed, 0 failed, 0 skipped. The full suite gate was not rerun
+  for this pass.
