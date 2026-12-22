@@ -164,6 +164,8 @@ watchdog_mode() {
     # The GitHub API addresses a workflow by its file name, so the suffix is part of the name.
     local checks=(
         "restore-drill-scheduled.yml:26"
+        # Weekly on Wednesday 05:17 UTC: 168 hours plus 24 hours of slack gives the 192-hour limit.
+        "local-rehearsals-scheduled.yml:192"
         "mutation.yml:26"
         "mutation-trials-scheduled.yml:26"
         "hybrid-scale-scheduled.yml:26"

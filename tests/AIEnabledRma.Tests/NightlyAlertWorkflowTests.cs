@@ -20,6 +20,7 @@ public sealed class NightlyAlertWorkflowTests
         "dependency-audit-scheduled",
         "hybrid-scale-scheduled",
         "restore-drill-scheduled",
+        "local-rehearsals-scheduled",
     ];
 
     [Fact]

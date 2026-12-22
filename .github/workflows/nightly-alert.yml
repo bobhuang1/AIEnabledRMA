@@ -17,7 +17,8 @@ on:
       - dependency-audit-scheduled
       - hybrid-scale-scheduled
       - restore-drill-scheduled
-    types: [completed]
+      - local-rehearsals-scheduled
+      types: [completed]
   schedule:
     # 07:17 UTC, after the nightly jobs and the Monday audit have had time to finish.
     - cron: "17 7 * * *"
