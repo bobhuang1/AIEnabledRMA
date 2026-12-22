@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace AIEnabledRma.Tests;
 
 /// <summary>
@@ -134,6 +136,116 @@ public sealed class GateScriptTests
             "\"local-rehearsals-scheduled.yml:192\"",
             Script("nightly-alert.sh"),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The weekly workflow writes a run-page summary with shell inside the YAML. This test takes the
+    /// summary step out of the workflow file, runs it with the job result filled in, and checks the
+    /// ready progress entry in the summary for both outcomes.
+    /// </summary>
+    [Fact]
+    public void The_local_rehearsal_workflow_summary_runs_and_extracts_the_ready_entry()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"))
+            .ReplaceLineEndings("\n");
+        var name = workflow.IndexOf("- name: Record the outcome on the run page", StringComparison.Ordinal);
+        Assert.True(name >= 0, "the workflow no longer has the summary step");
+        var run = workflow.IndexOf("run: |", name, StringComparison.Ordinal);
+        Assert.True(run >= 0, "the summary step no longer has a shell block");
+
+        var content = new List<string>();
+        var indent = -1;
+        foreach (var line in workflow[(run + "run: |".Length)..].Split('\n'))
+        {
+            if (line.Length == 0)
+            {
+                if (indent >= 0)
+                {
+                    content.Add(string.Empty);
+                }
+
+                continue;
+            }
+
+            var spaces = line.TakeWhile(c => c == ' ').Count();
+            if (indent < 0)
+            {
+                indent = spaces;
+            }
+
+            if (spaces < indent)
+            {
+                break;
+            }
+
+            content.Add(line[indent..]);
+        }
+
+        var shell = string.Join("\n", content).TrimEnd();
+        Assert.Contains("GITHUB_STEP_SUMMARY", shell, StringComparison.Ordinal);
+
+        var directory = Directory.CreateTempSubdirectory("rma-workflow-summary-");
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "drill.log"),
+                "all requested local owner drill checks passed\n\n"
+                + "Record this pass in progress.md:\n\n"
+                + "### 2026-12-22 (local owner drill passed)\n\n"
+                + "- `scripts/local-owner-drill.sh` passed: all requested local owner drill checks passed.\n"
+                + "- `scripts/verify-proxy.sh` passed in the local owner drill.\n");
+
+            var successScript = Path.Combine(directory.FullName, "summary-success.sh");
+            File.WriteAllText(
+                successScript,
+                shell.Replace("${{ job.status }}", "success", StringComparison.Ordinal) + "\n");
+            var summaryFile = Path.Combine(directory.FullName, "summary-success.md");
+            var (exit, _, error) = RunShell(successScript, directory.FullName, summaryFile);
+            Assert.True(exit == 0, error);
+            var summary = File.ReadAllText(summaryFile);
+            Assert.Contains("## Local owner drills passed", summary, StringComparison.Ordinal);
+            Assert.Contains("### 2026-12-22 (local owner drill passed)", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/local-owner-drill.sh` passed:", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/verify-proxy.sh` passed", summary, StringComparison.Ordinal);
+
+            var failureScript = Path.Combine(directory.FullName, "summary-failure.sh");
+            File.WriteAllText(
+                failureScript,
+                shell.Replace("${{ job.status }}", "failure", StringComparison.Ordinal) + "\n");
+            var failedSummaryFile = Path.Combine(directory.FullName, "summary-failure.md");
+            var (failureExit, _, failureError) = RunShell(failureScript, directory.FullName, failedSummaryFile);
+            Assert.True(failureExit == 0, failureError);
+            var failedSummary = File.ReadAllText(failedSummaryFile);
+            Assert.Contains("## Local owner drills failed", failedSummary, StringComparison.Ordinal);
+            Assert.DoesNotContain("local owner drill passed)", failedSummary, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static (int ExitCode, string Output, string Error) RunShell(
+        string scriptPath,
+        string workingDirectory,
+        string summaryPath)
+    {
+        var start = new ProcessStartInfo("bash")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add(scriptPath.Replace('\\', '/'));
+        start.Environment["GITHUB_STEP_SUMMARY"] = summaryPath.Replace('\\', '/');
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("bash could not be started.");
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output, error);
     }
 
     /// <summary>

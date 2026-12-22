@@ -14,6 +14,8 @@
 #   GITHUB_API_URL      optional; defaults to https://api.github.com (the tests point it at a stub)
 #   WORKFLOW_NAME, RUN_URL, RUN_ID, RUN_HEAD  required for `run`
 #   NOW_EPOCH           optional; the watchdog's clock, in seconds since the epoch
+#   HANDOVER_PROGRESS   optional; progress log for the watchdog's drill pass check, default
+#                       progress.md at the repository root
 #
 # The issue is looked up by title, so one scheduled workflow has one open failure issue no matter
 # how many runs fail before somebody reads it. A failed, timed-out or cancelled run opens or updates
@@ -48,6 +50,10 @@ esac
 
 command -v curl >/dev/null 2>&1 || { echo "nightly-alert: curl is required" >&2; exit 2; }
 command -v perl >/dev/null 2>&1 || { echo "nightly-alert: perl is required" >&2; exit 2; }
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/handover-lib.sh
+. "$REPO_ROOT/scripts/handover-lib.sh"
 
 API_BASE=${GITHUB_API_URL:-https://api.github.com}
 API="${API_BASE%/}/repos/${GITHUB_REPOSITORY}"
@@ -121,6 +127,71 @@ close_if_open() {
     api_post "${API}/issues/${existing}/comments" "$(json_from_pairs body "$body")"
     api_patch "${API}/issues/${existing}" "$(json_from_pairs state closed state_reason completed)"
     echo "closed issue #${existing}: ${title}"
+}
+
+check_local_drill_passes() {
+    local now=$1
+    local progress=${HANDOVER_PROGRESS:-$REPO_ROOT/progress.md}
+    local title="Local drill pass stale: progress.md"
+    local today today_epoch drill heading label heading_date epoch age reason body
+    local stale_count=0 stale_lines="" drill_count=${#HANDOVER_DRILLS[@]}
+    today=$(date -u -d "@${now}" +%F 2>/dev/null || date -u +%F)
+    today_epoch=$(date -u -d "$today" +%s)
+
+    if [ ! -f "$progress" ]; then
+        open_or_comment "$title" "$(printf '%s\n' \
+            "The local drill pass record '${progress}' is missing." \
+            "" \
+            "Run scripts/local-owner-drill.sh and paste the ready entry into progress.md.")"
+        return
+    fi
+
+    for drill in "${HANDOVER_DRILLS[@]}"; do
+        heading=$(handover_latest_pass_heading "$progress" "$drill")
+        if [ -z "$heading" ]; then
+            stale_count=$((stale_count + 1))
+            stale_lines="${stale_lines}- ${drill}: no recorded pass
+"
+            continue
+        fi
+        label=${heading#\#\#\# }
+        heading_date=${label%% *}
+        reason=""
+        if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+            && epoch=$(date -u -d "$heading_date" +%s 2>/dev/null); then
+            age=$(( (today_epoch - epoch) / 86400 ))
+            if [ "$age" -gt 30 ]; then
+                reason="${age} day(s) old, limit 30"
+            elif [ "$age" -lt 0 ]; then
+                reason="future heading date"
+            fi
+        else
+            reason="undated or invalid heading date"
+        fi
+        if [ -n "$reason" ]; then
+            stale_count=$((stale_count + 1))
+            stale_lines="${stale_lines}- ${drill}: ${reason} (${label})
+"
+        fi
+    done
+
+    if [ "$stale_count" -gt 0 ]; then
+        body=$(printf '%s\n' \
+            "The local drill pass record in '${progress}' is missing or stale." \
+            "" \
+            "${stale_lines}" \
+            "Run scripts/local-owner-drill.sh and paste the ready entry into progress.md so" \
+            "scripts/handover-status.sh records a fresh pass within 30 days.")
+        open_or_comment "$title" "$body"
+        return
+    fi
+
+    close_if_open "$title" "$(printf '%s\n' \
+        "Every local drill in '${progress}' has a fresh recorded pass and the stale-pass alert is cleared." \
+        "" \
+        "- Drills: ${drill_count}" \
+        "- Checked: ${today}")"
+    printf 'ok    handover local drills: fresh pass recorded for all %d drill(s).\n' "$drill_count"
 }
 
 run_mode() {
@@ -242,6 +313,8 @@ watchdog_mode() {
         close_if_open "$title" "$body"
         printf 'ok    %s: %s\n' "$name" "$detail"
     done
+
+    check_local_drill_passes "$now"
 
     if [ "$failures" -ne 0 ]; then
         exit 1

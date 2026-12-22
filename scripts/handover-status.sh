@@ -14,6 +14,7 @@
 #   scripts/handover-status.sh --env-file deploy/prod.env.example --progress progress.md
 #   scripts/handover-status.sh --fast              # value shapes only, no corpus review or Dataverse validator
 #   scripts/handover-status.sh --closed-only       # only each check's closed or open record
+#   scripts/handover-status.sh --closed-only --strict   # exit 1 while any check is open
 #   scripts/handover-status.sh --strict            # exit 1 while handover is not ready
 #
 # Options:
@@ -21,7 +22,8 @@
 #   --progress <file>   progress log to read, default progress.md
 #   --fast              check value shapes only: skip the corpus review and the Dataverse validator
 #   --closed-only       print only each check's closed or open record; skip values and drills
-#   --strict            exit 1 while a check is open, a drill has no record or a pass is stale
+#   --strict            exit 1 while a check is open, a drill has no record or a pass is stale;
+#                       with --closed-only, exit 1 while any check is open
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
 # 1 with --strict when handover is not ready; 2 for a missing progress file or a bad option.
@@ -63,8 +65,8 @@ owner_check_titles() {
     ' docs/operations.md
 }
 
-if [ "$CLOSED_ONLY" = 1 ]; then
-    printf 'Owner checks (docs/operations.md#owner-handover):\n'
+print_owner_checks() {
+    local with_values=$1 title number closed value_state
     while IFS= read -r title; do
         title=${title%$'\r'}
         [ -n "$title" ] || continue
@@ -72,10 +74,33 @@ if [ "$CLOSED_ONLY" = 1 ]; then
         closed=$(handover_latest_closed_heading "$PROGRESS" "$number")
         if [ -n "$closed" ]; then
             printf '  closed %s  (%s)\n' "$title" "${closed#\#\#\# }"
-        else
+            continue
+        fi
+        open_checks=$((open_checks + 1))
+        if [ "$with_values" = 0 ]; then
             printf '  open   %s\n' "$title"
+            continue
+        fi
+        value_state=$(printf '%s\n' "$value_states" | awk -v n="$number" '$1 == n { print $2 }')
+        if [ "$value_state" = SET ]; then
+            printf '  open   %s  (values set)\n' "$title"
+            set_values=$((set_values + 1))
+        else
+            printf '  open   %s  (values missing)\n' "$title"
         fi
     done < <(owner_check_titles)
+}
+
+printf 'Owner checks (docs/operations.md#owner-handover):\n'
+open_checks=0
+set_values=0
+value_states=""
+if [ "$CLOSED_ONLY" = 1 ]; then
+    print_owner_checks 0
+    if [ "$STRICT" = 1 ] && [ "$open_checks" -gt 0 ]; then
+        printf 'handover-status: not ready: %d owner check(s) open.\n' "$open_checks" >&2
+        exit 1
+    fi
     exit 0
 fi
 
@@ -85,26 +110,7 @@ if [ "$FAST" = 1 ]; then
 fi
 value_states=$(bash scripts/owner-checklist.sh "${state_args[@]}")
 
-printf 'Owner checks (docs/operations.md#owner-handover):\n'
-open_checks=0
-set_values=0
-while IFS= read -r title; do
-    title=${title%$'\r'}
-    [ -n "$title" ] || continue
-    number=${title%%.*}
-    closed=$(handover_latest_closed_heading "$PROGRESS" "$number")
-    value_state=$(printf '%s\n' "$value_states" | awk -v n="$number" '$1 == n { print $2 }')
-    if [ -n "$closed" ]; then
-        printf '  closed %s  (%s)\n' "$title" "${closed#\#\#\# }"
-    elif [ "$value_state" = SET ]; then
-        printf '  open   %s  (values set)\n' "$title"
-        set_values=$((set_values + 1))
-        open_checks=$((open_checks + 1))
-    else
-        printf '  open   %s  (values missing)\n' "$title"
-        open_checks=$((open_checks + 1))
-    fi
-done < <(owner_check_titles)
+print_owner_checks 1
 
 printf '\nLocal drills (latest recorded pass in %s):\n' "$PROGRESS"
 recorded=0

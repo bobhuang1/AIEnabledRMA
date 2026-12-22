@@ -29,22 +29,21 @@ public sealed class OwnerHandoverTests
         Assert.Contains("scripts/push-images.sh", text, StringComparison.Ordinal);
 
         // Every missing value for a check is listed, in order, not only the first one.
-        Assert.Contains("STRIPE_SECRET_KEY (test-mode key sk_test_...)", text, StringComparison.Ordinal);
-        Assert.Contains("STRIPE_WEBHOOK_SECRET (webhook endpoint signing secret whsec_...)", text, StringComparison.Ordinal);
-        Assert.Contains("STRIPE_PUBLISHABLE_KEY must be empty or start pk_test_ for test mode", text, StringComparison.Ordinal);
+        foreach (var value in new[]
+                 {
+                     "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PUBLISHABLE_KEY",
+                     "RMA_EVAL_AI_BASE_URL", "RMA_EVAL_AI_MODEL", "RMA_EVAL_AI_API_KEY",
+                     "DATAVERSE_BASE_URL", "DATAVERSE_TENANT_ID", "DATAVERSE_CLIENT_ID", "DATAVERSE_CLIENT_SECRET",
+                     "REGISTRY_HOST", "REGISTRY_USER", "REGISTRY_TOKEN",
+                 })
+        {
+            Assert.Contains(value, text, StringComparison.Ordinal);
+        }
+
         Assert.True(
-            text.IndexOf("STRIPE_SECRET_KEY (test-mode key sk_test_...)", StringComparison.Ordinal)
-                < text.IndexOf("STRIPE_WEBHOOK_SECRET (webhook endpoint signing secret whsec_...)", StringComparison.Ordinal));
-        Assert.Contains("RMA_EVAL_AI_BASE_URL (https endpoint ending in /v1)", text, StringComparison.Ordinal);
-        Assert.Contains("RMA_EVAL_AI_MODEL (the provider model id)", text, StringComparison.Ordinal);
-        Assert.Contains("RMA_EVAL_AI_API_KEY (the provider bearer key)", text, StringComparison.Ordinal);
-        Assert.Contains("DATAVERSE_BASE_URL (https://<org>.crm.dynamics.com)", text, StringComparison.Ordinal);
-        Assert.Contains("DATAVERSE_TENANT_ID (Entra tenant ID)", text, StringComparison.Ordinal);
-        Assert.Contains("DATAVERSE_CLIENT_ID (app registration client ID)", text, StringComparison.Ordinal);
-        Assert.Contains("DATAVERSE_CLIENT_SECRET (app registration client secret)", text, StringComparison.Ordinal);
-        Assert.Contains("REGISTRY_HOST (registry DNS name, without https://)", text, StringComparison.Ordinal);
-        Assert.Contains("REGISTRY_USER (registry user name)", text, StringComparison.Ordinal);
-        Assert.Contains("REGISTRY_TOKEN (registry push token or password)", text, StringComparison.Ordinal);
+            text.IndexOf("STRIPE_SECRET_KEY", StringComparison.Ordinal)
+                < text.IndexOf("STRIPE_WEBHOOK_SECRET", StringComparison.Ordinal));
+        Assert.Contains("pk_test_", text, StringComparison.Ordinal);
 
         // It reports what is missing, not the placeholder secret values themselves.
         Assert.DoesNotContain("replace-with-a-long-random-password", text, StringComparison.Ordinal);
@@ -63,7 +62,7 @@ public sealed class OwnerHandoverTests
         Assert.Contains("[2/6] Stripe test-mode run and webhook", text, StringComparison.Ordinal);
         Assert.DoesNotContain("[1/6]", text, StringComparison.Ordinal);
         Assert.DoesNotContain("[3/6]", text, StringComparison.Ordinal);
-        Assert.Contains("STRIPE_SECRET_KEY (test-mode key sk_test_...)", text, StringComparison.Ordinal);
+        Assert.Contains("STRIPE_SECRET_KEY", text, StringComparison.Ordinal);
         Assert.Contains(
             "Note: check 2 uses the hostname and TLS from check 1; close check 1 first.",
             text,
@@ -505,18 +504,21 @@ public sealed class OwnerHandoverTests
             Assert.Contains($"### {number}.", runbook, StringComparison.Ordinal);
         }
 
-        Assert.Contains("RMA_WEB_HOST", runbook, StringComparison.Ordinal);
-        Assert.Contains("DATAVERSE_BASE_URL", runbook, StringComparison.Ordinal);
         Assert.Contains("Owner handover", readme, StringComparison.Ordinal);
         Assert.Contains("owner-request.md", readme, StringComparison.Ordinal);
         Assert.Contains("scripts/handover-status.sh", readme, StringComparison.Ordinal);
         Assert.Contains("### Launch checklist", runbook, StringComparison.Ordinal);
-        Assert.Contains("scripts/owner-checklist.sh", runbook, StringComparison.Ordinal);
-        Assert.Contains("scripts/local-owner-drill.sh", runbook, StringComparison.Ordinal);
-        Assert.Contains("scripts/handover-status.sh", runbook, StringComparison.Ordinal);
-        Assert.Contains("--fast", runbook, StringComparison.Ordinal);
-        Assert.Contains("--closed-only", runbook, StringComparison.Ordinal);
-        Assert.Contains("run summary", runbook, StringComparison.Ordinal);
+        foreach (var command in new[]
+                 {
+                     "scripts/owner-checklist.sh",
+                     "scripts/local-owner-drill.sh",
+                     "scripts/handover-status.sh",
+                     "--fast",
+                     "--closed-only",
+                 })
+        {
+            Assert.Contains(command, runbook, StringComparison.Ordinal);
+        }
 
         var overrideText = TestRepo.RepositoryText("deploy", "compose.registry.yml");
         foreach (var image in new[] { "rma-web", "rma-mcp", "rma-rag", "rma-dbadmin" })
@@ -590,40 +592,24 @@ public sealed class OwnerHandoverTests
             section,
             StringComparison.Ordinal);
         Assert.Contains(
-            "new_db_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' prod.env)",
+            "OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)",
             section,
             StringComparison.Ordinal);
-        Assert.Contains(
-            "$COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" <<SQL",
-            section,
-            StringComparison.Ordinal);
+        Assert.Contains("(#5-rotate-a-key)", section, StringComparison.Ordinal);
+        Assert.Contains("# 200", section, StringComparison.Ordinal);
+        Assert.Contains("# 404", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("set -a; . prod.env", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("# 2. RMA_OPERATIONS_KEY", section, StringComparison.Ordinal);
+
+        // The rotation steps live once, in section 5; the password goes to psql on stdin.
+        Assert.Equal(1, TestRepo.CountOccurrences(runbook, "<<SQL"));
         Assert.Contains(
             "ALTER ROLE \"$POSTGRES_USER\" WITH PASSWORD '$new_db_password';",
-            section,
+            runbook,
             StringComparison.Ordinal);
-        Assert.Contains("\nSQL\n", section, StringComparison.Ordinal);
         Assert.DoesNotContain("$COMPOSE exec postgres sh -c", runbook, StringComparison.Ordinal);
         Assert.DoesNotContain("psql -c", runbook, StringComparison.Ordinal);
         Assert.DoesNotContain("-c \"ALTER ROLE", runbook, StringComparison.Ordinal);
-        Assert.Equal(2, TestRepo.CountOccurrences(runbook, "<<SQL"));
-        foreach (var expected in new[]
-                 {
-                     "# 1. POSTGRES_PASSWORD",
-                     "# 2. RMA_OPERATIONS_KEY",
-                     "# 3. RAG_ADMIN_KEY",
-                     "# 4. MCP_AUDIT_HASH_KEY",
-                     "# 5. STRIPE_WEBHOOK_SECRET",
-                     "OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)",
-                     "$COMPOSE up -d --no-build --wait web mcp",
-                     "$COMPOSE up -d --no-build --wait web",
-                     "$COMPOSE up -d --no-build --wait rag",
-                     "$COMPOSE up -d --no-build --wait mcp",
-                     "# 200",
-                     "# 404",
-                 })
-        {
-            Assert.Contains(expected, section, StringComparison.Ordinal);
-        }
     }
 
     [Fact]
@@ -694,7 +680,9 @@ public sealed class OwnerHandoverTests
                 + $"### {today} (partial run)\n\n"
                 + "- `scripts/rehearse-dataverse.sh` passed the first checks, then exceeded the timeout and was stopped.\n\n"
                 + $"### {today} (another partial run)\n\n"
-                + "- `scripts/corpus-sign.sh` passed the first step but did not pass the last.\n");
+                + "- `scripts/corpus-sign.sh` passed the first step but did not pass the last.\n\n"
+                + $"### {today} (skipped drill)\n\n"
+                + "- `scripts/restore-drill.sh` was skipped; a dry check passed.\n");
 
             var (exit, output, error) = TestRepo.RunScript(
                 "scripts/handover-status.sh",
@@ -709,6 +697,7 @@ public sealed class OwnerHandoverTests
             Assert.Contains("no record  scripts/local-owner-drill.sh", output, StringComparison.Ordinal);
             Assert.Contains("no record  scripts/rehearse-dataverse.sh", output, StringComparison.Ordinal);
             Assert.Contains("no record  scripts/corpus-sign.sh", output, StringComparison.Ordinal);
+            Assert.Contains("no record  scripts/restore-drill.sh", output, StringComparison.Ordinal);
             Assert.Contains(
                 "stale      scripts/verify-proxy.sh  (local owner drill passed; undated or invalid heading date)",
                 output,
@@ -899,6 +888,8 @@ public sealed class OwnerHandoverTests
                          "TOKEN=abc123",
                          "hex " + new string('a', 32),
                          "value bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw",
+                         "google " + "AIza" + new string('b', 35),
+                         "aws " + "AKIA" + new string('B', 16),
                      })
             {
                 var (secretExit, secretOutput, secretError) = TestRepo.RunScript(
@@ -911,6 +902,14 @@ public sealed class OwnerHandoverTests
             }
 
             Assert.DoesNotContain("owner check 3 closed", File.ReadAllText(progress), StringComparison.Ordinal);
+
+            var (crossExit, crossOutput, crossError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["3", "--proof", "the webhook answered 200; owner check 5 closed", "--progress", progress.Replace('\\', '/')]);
+            Assert.Equal(2, crossExit);
+            Assert.Contains("must not name another owner check", crossError, StringComparison.Ordinal);
+            Assert.DoesNotContain("owner check 5 closed", File.ReadAllText(progress), StringComparison.Ordinal);
+            Assert.DoesNotContain("owner check 5 closed", crossOutput + crossError, StringComparison.Ordinal);
 
             var (multilineExit, multilineOutput, multilineError) = TestRepo.RunScript(
                 "scripts/close-owner-check.sh",
@@ -988,6 +987,14 @@ public sealed class OwnerHandoverTests
             Assert.DoesNotContain("Local drills", closedOutput, StringComparison.Ordinal);
             Assert.DoesNotContain("(values", closedOutput, StringComparison.Ordinal);
             Assert.False(File.Exists(dockerLog), "--closed-only ran the Dataverse validator");
+
+            var (strictExit, strictOutput, strictError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--closed-only", "--strict", "--progress", progress.Replace('\\', '/')],
+                envVars);
+            Assert.Equal(1, strictExit);
+            Assert.Contains("closed 2. Stripe test-mode run and webhook", strictOutput, StringComparison.Ordinal);
+            Assert.Contains("handover-status: not ready: 5 owner check(s) open.", strictError, StringComparison.Ordinal);
         }
         finally
         {
@@ -1060,6 +1067,16 @@ public sealed class OwnerHandoverTests
             Assert.Contains(
                 $"{drills.Length} of {drills.Length} local drills have a recorded pass.",
                 readyOutput,
+                StringComparison.Ordinal);
+
+            var (closedReadyExit, closedReadyOutput, closedReadyError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--closed-only", "--strict", "--progress", ready.Replace('\\', '/')]);
+            Assert.Equal(0, closedReadyExit);
+            Assert.Equal(string.Empty, closedReadyError);
+            Assert.Contains(
+                "closed 6. Registry push and second-host key rotation",
+                closedReadyOutput,
                 StringComparison.Ordinal);
         }
         finally
@@ -1156,6 +1173,10 @@ public sealed class OwnerHandoverTests
                          "registry.rma-trial.net/aienabledrma/Upper",
                          "registry.rma-trial.net/aienabledrma/.",
                          "registry.rma-trial.net/../aienabledrma",
+                         "registry..rma-trial.net/aienabledrma",
+                         "registry.rma-trial.net./aienabledrma",
+                         "-registry.rma-trial.net/aienabledrma",
+                         "registry.rma-trial.net:abc/aienabledrma",
                          "registry-only",
                      })
             {

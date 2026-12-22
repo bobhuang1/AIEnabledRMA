@@ -653,7 +653,8 @@ only: it skips the corpus review and the Dataverse validator. `--closed-only` pr
 or open record of each check and runs no value check. A drill counts as a pass only when its script
 name and `passed` are in the same sentence of the entry. A pass older than 30 days, with no valid
 heading date or with a future heading date is marked stale, and `--strict` exits 1 while a check is
-open, a local drill has no recorded pass or a pass is stale.
+open, a local drill has no recorded pass or a pass is stale. With `--closed-only`, `--strict` exits
+1 while any check is open.
 
 | Check | Owner | Needed value or account | Closing proof |
 |---|---|---|---|
@@ -911,45 +912,27 @@ The script checks `RMA_IMAGE_REGISTRY` and `RMA_IMAGE_TAG`, runs `scripts/trial-
 for the values, hostnames, mailbox, alert receiver and DNS, and resolves the pack with the registry
 override.
 
-Then set the shell for the rotation steps:
+Then set the shell for the rotation steps without sourcing `prod.env`, which would export every
+secret to each child process:
 
 ```bash
 cd /srv/aienabledrma
-set -a; . prod.env; set +a
 OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)   # keep the old key to prove refusal
+RMA_WEB_HOST=$(sed -n 's/^RMA_WEB_HOST=//p' prod.env)
 COMPOSE="docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env"
 ```
 
-Rotate the five values from section 5 in order. Put each new value in `prod.env`, then recreate the
-service it belongs to and run its proof:
+Rotate the five values in the order of [section 5](#5-rotate-a-key): `POSTGRES_PASSWORD`,
+`RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and `STRIPE_WEBHOOK_SECRET`. Put each
+new value in `prod.env`, run the section 5 commands with `$COMPOSE` in place of the plain compose
+command, recreate the service and run its proof. The `POSTGRES_PASSWORD` step still sends the
+`ALTER ROLE` SQL through `psql` on stdin, never in a command line. Then prove the old operator key
+is refused and the new key works:
 
 ```bash
-# 1. POSTGRES_PASSWORD: put the new value in prod.env, then set it on the server and recreate the clients
-new_db_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' prod.env)
-# the SQL goes to psql on stdin, so the password is not in a command line
-$COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<SQL
-ALTER ROLE "$POSTGRES_USER" WITH PASSWORD '$new_db_password';
-SQL
-$COMPOSE up -d --no-build --wait web mcp
-curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"   # 200
-
-# 2. RMA_OPERATIONS_KEY: put the new openssl rand -hex 32 value in prod.env
-$COMPOSE up -d --no-build --wait web
 NEW_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)
 curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
 curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
-
-# 3. RAG_ADMIN_KEY: put a different random value in prod.env
-$COMPOSE up -d --no-build --wait rag
-$COMPOSE ps rag                                   # healthy
-
-# 4. MCP_AUDIT_HASH_KEY: put an openssl rand -base64 32 value in prod.env
-$COMPOSE up -d --no-build --wait mcp
-$COMPOSE ps mcp                                   # healthy
-
-# 5. STRIPE_WEBHOOK_SECRET: roll the endpoint secret in the Stripe Dashboard first
-$COMPOSE up -d --no-build --wait web
-# then use "Send test event" in the Stripe Dashboard: HTTP 200
 ```
 
 ## Local owner drills and launch checklist
@@ -978,7 +961,9 @@ ran; paste it into `progress.md` so `scripts/handover-status.sh` shows the pass.
 the ready entry into the run summary. A person must paste that entry into `progress.md`; the
 workflow has read-only permission and never changes the repository. `progress.md` keeps older
 drill records as history. A pass turns stale 30 days after its heading date, so run the drill
-again and paste the new entry to refresh it.
+again and paste the new entry to refresh it. The daily `nightly-alert` watchdog opens an issue when
+a drill pass in `progress.md` is missing or older than 30 days, and closes it when a fresh pass is
+recorded.
 
 Extra local proofs run on their own and need no owner account:
 

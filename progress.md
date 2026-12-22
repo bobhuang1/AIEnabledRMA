@@ -6390,3 +6390,28 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite` exited 0 on the current tree (`9c82b2a`): **1333 tests
   passed, 0 failed, 0 skipped**; the dependency audit is clean. Wall time 931 s (15 min 31 s).
   Log: `artifacts/verify-all-20261222T042721Z-816326.log`.
+
+### 2026-12-22 (handover follow-up batch: review holes, docs, alert, workflow test)
+
+- **Review holes.** `scripts/handover-lib.sh` rejects a drill sentence that says skip or skipped
+  (option names like `--skip-pack` still count as a pass). `scripts/close-owner-check.sh` refuses a
+  proof that names another closed owner check and rejects AIza, AKIA, GitHub, Slack and JWT key
+  shapes. `scripts/handover-status.sh` honours `--strict` with `--closed-only` and shares one
+  owner-check print loop. `scripts/second-host-preflight.sh` rejects empty, leading or trailing
+  hyphen or dot host labels and non-numeric ports.
+- **Docs check 6.** `docs/operations.md` check 6 now points at the section 5 rotation steps and no
+  longer sources `prod.env` or repeats the five rotation commands; the old and new operator key
+  proof stays.
+- **Stale drill alert.** `scripts/nightly-alert.sh watchdog` opens an issue when `progress.md` has
+  no fresh pass for any local drill (missing, older than 30 days, undated or future) and closes it
+  when a fresh pass is recorded.
+- **Workflow test.** `GateScriptTests` runs the weekly workflow's summary shell from the YAML with
+  success and failure outcomes and checks the extracted ready entry.
+- **Trimmed tests.** `OwnerHandoverTests` checks field names and commands instead of repeating long
+  prose snippets.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests): 63 passed, 0 failed, 0 skipped. The full suite gate was started, but the
+  runner restarted mid-run; the surviving container then recorded BrowserChatTests timeouts and
+  the gate did not finish. The Docker daemon became unresponsive afterwards, so the gate was not
+  rerun.

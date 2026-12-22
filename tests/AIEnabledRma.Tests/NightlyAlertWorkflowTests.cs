@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -144,41 +145,92 @@ public sealed class NightlyAlertWorkflowTests
     public async Task The_watchdog_alerts_on_a_stale_success_and_clears_it_when_fresh()
     {
         await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-watchdog-");
 
-        // 2026-12-16T07:17:00Z.
-        const long now = 1797405420;
-        const string fresh = "2026-12-16T03:30:00Z";
-        const string stale = "2026-12-14T03:30:00Z";
-
-        foreach (var name in ScheduledWorkflows)
+        try
         {
-            github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            const string stale = "2026-12-14T03:30:00Z";
+            var env = WatchdogEnvironment(directory.FullName, now);
+
+            foreach (var name in ScheduledWorkflows)
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
+
+            github.Runs["mutation.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
+
+            var first = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, first.ExitCode);
+            var issue = Assert.Single(github.Issues);
+            Assert.Equal("Scheduled run missing: mutation.yml", issue.Title);
+            Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("Limit: every 26 hour(s)", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("https://github.com/owner/repo/actions/runs/old", issue.Body, StringComparison.Ordinal);
+
+            github.Runs["mutation.yml"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
+
+            var second = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, second.ExitCode);
+            Assert.Equal("closed", issue.State);
+            Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
         }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
-        github.Runs["mutation.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
+    [Fact]
+    public async Task The_watchdog_alerts_on_a_stale_local_drill_pass_and_clears_it_when_fresh()
+    {
+        await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-drills-");
 
-        var first = await RunScriptAsync(
-            github,
-            ["watchdog"],
-            new Dictionary<string, string> { ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        try
+        {
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            foreach (var name in ScheduledWorkflows)
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
 
-        Assert.Equal(0, first.ExitCode);
-        var issue = Assert.Single(github.Issues);
-        Assert.Equal("Scheduled run missing: mutation.yml", issue.Title);
-        Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
-        Assert.Contains("Limit: every 26 hour(s)", issue.Body, StringComparison.Ordinal);
-        Assert.Contains("https://github.com/owner/repo/actions/runs/old", issue.Body, StringComparison.Ordinal);
+            var progress = WriteProgress(directory.FullName, "2026-11-01");
+            var env = new Dictionary<string, string>
+            {
+                ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
+            };
 
-        github.Runs["mutation.yml"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
+            var first = await RunScriptAsync(github, ["watchdog"], env);
 
-        var second = await RunScriptAsync(
-            github,
-            ["watchdog"],
-            new Dictionary<string, string> { ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            Assert.Equal(0, first.ExitCode);
+            var issue = Assert.Single(github.Issues);
+            Assert.Equal("Local drill pass stale: progress.md", issue.Title);
+            Assert.Equal("open", issue.State);
+            Assert.Contains("missing or stale", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("scripts/local-owner-drill.sh", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("day(s) old, limit 30", issue.Body, StringComparison.Ordinal);
 
-        Assert.Equal(0, second.ExitCode);
-        Assert.Equal("closed", issue.State);
-        Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
+            WriteProgress(directory.FullName, "2026-12-15");
+
+            var second = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, second.ExitCode);
+            Assert.Equal("closed", issue.State);
+            Assert.Contains("stale-pass alert is cleared", issue.Comments.Single(), StringComparison.Ordinal);
+            Assert.Contains("fresh pass recorded", second.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -226,6 +278,40 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Equal(0, success.ExitCode);
         Assert.Equal("closed", issue.State);
         Assert.Equal(2, issue.Comments.Count);
+    }
+
+    private static Dictionary<string, string> WatchdogEnvironment(string directory, long now)
+    {
+        var progress = WriteProgress(directory, "2026-12-15");
+        return new Dictionary<string, string>
+        {
+            ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
+        };
+    }
+
+    private static string WriteProgress(string directory, string date)
+    {
+        var progress = Path.Combine(directory, "progress.md");
+        var lines = new StringBuilder();
+        lines.Append($"### {date} (local owner drill passed)\n\n");
+        foreach (var drill in HandoverDrills())
+        {
+            lines.Append($"- `{drill}` passed in the local owner drill.\n");
+        }
+
+        File.WriteAllText(progress, lines.ToString());
+        return progress;
+    }
+
+    private static string[] HandoverDrills()
+    {
+        var library = RepositoryText("scripts", "handover-lib.sh");
+        var match = Regex.Match(library, @"HANDOVER_DRILLS=\(\s*(?<list>(?:scripts/[a-z0-9-]+\.sh\s+)+)\)");
+        Assert.True(match.Success, "scripts/handover-lib.sh no longer defines HANDOVER_DRILLS.");
+        return Regex.Matches(match.Groups["list"].Value, @"scripts/[a-z0-9-]+\.sh")
+            .Select(found => found.Value)
+            .ToArray();
     }
 
     private static async Task<(int ExitCode, string Output, string Error)> RunScriptAsync(
