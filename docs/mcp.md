@@ -31,6 +31,9 @@ runner and without a token for its logs:
 ./scripts/verify-all.sh auth       # one of them, by name
 ```
 
+Each run prints its wall time and the path of its log at the end. Set `VERIFY_ALL_LOG` to keep the
+log at a path of your choice; the default is a new dated file under `artifacts/` (ignored by git).
+
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
 password for the run and hands it to compose, so the gate never logs in with the `admin`/`admin` the

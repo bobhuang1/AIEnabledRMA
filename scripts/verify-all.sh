@@ -19,6 +19,8 @@
 # every change is a claim about the last time somebody remembered to.
 #
 # Environment:
+#   VERIFY_ALL_LOG  file that receives a copy of the output (default a new dated file under
+#                   artifacts/, which is ignored by git)
 #   SDK_IMAGE  container the suite runs in (default mcr.microsoft.com/dotnet/sdk:10.0). There is no
 #              host dotnet on the machines this was written on, and a pinned SDK container is also a
 #              statement about which SDK the gate is about. CI installs whatever "10.0.x" resolves
@@ -38,6 +40,12 @@ PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
 SUITE_DIR=""
+
+START_SECONDS=$SECONDS
+LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-$(date -u +%Y%m%dT%H%M%SZ)-$$.log}
+mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null || true
+exec > >(tee "$LOG_PATH") 2>&1
+LOG_TEE_PID=$!
 
 step() { printf '\n== %s\n' "$1"; }
 
@@ -68,6 +76,9 @@ cleanup() {
         fi
     fi
 
+    printf '\nwall time: %s s; log: %s\n' "$((SECONDS - START_SECONDS))" "$LOG_PATH"
+    exec 1>&- 2>&-
+    wait "$LOG_TEE_PID" 2>/dev/null || true
     exit "$status"
 }
 

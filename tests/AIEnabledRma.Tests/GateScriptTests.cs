@@ -91,6 +91,51 @@ public sealed class GateScriptTests
         Assert.Contains("./scripts/verify-all.sh", runbook, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_local_gate_reports_its_wall_time_and_keeps_a_log()
+    {
+        var script = Script("verify-all.sh");
+
+        Assert.Contains("VERIFY_ALL_LOG", script, StringComparison.Ordinal);
+        Assert.Contains("LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-", script, StringComparison.Ordinal);
+        Assert.Contains("tee \"$LOG_PATH\"", script, StringComparison.Ordinal);
+        Assert.Contains("wall time: %s s; log: %s", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The extra local rehearsals ran only by hand, so a path that broke from outside the repository
+    /// had no schedule to notice it. This weekly job runs the same command the runbook gives, with
+    /// the heavy pack and restore drills left to the gates that already run them, and nightly-alert
+    /// watches it with the other scheduled workflows.
+    /// </summary>
+    [Fact]
+    public void A_schedule_runs_the_extra_local_rehearsals_without_owner_accounts()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"));
+
+        Assert.Contains("cron: \"17 5 * * 3\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/local-owner-drill.sh --skip-pack --skip-restore", workflow, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
+        Assert.Contains("timeout-minutes:", workflow, StringComparison.Ordinal);
+        Assert.Contains("GITHUB_STEP_SUMMARY", workflow, StringComparison.Ordinal);
+        Assert.Contains("tee drill.log", workflow, StringComparison.Ordinal);
+        Assert.Contains("Paste this entry into", workflow, StringComparison.Ordinal);
+        Assert.Contains("(local owner drill passed)", workflow, StringComparison.Ordinal);
+        Assert.Contains("read permission", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull_request:", workflow, StringComparison.Ordinal);
+
+        var alert = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "nightly-alert.yml"));
+        Assert.Contains("      - local-rehearsals-scheduled", alert, StringComparison.Ordinal);
+
+        Assert.Contains(
+            "\"local-rehearsals-scheduled.yml:192\"",
+            Script("nightly-alert.sh"),
+            StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The "no tests ran" guard has to match the line the runner actually prints.
     /// </summary>
