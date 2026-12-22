@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -249,24 +250,14 @@ public sealed class OwnerHandoverTests
             Assert.Contains($"open   {title}  (values missing)", output, StringComparison.Ordinal);
         }
 
-        foreach (var drill in new[]
-                 {
-                     "scripts/verify-proxy.sh",
-                     "scripts/local-owner-drill.sh",
-                     "scripts/rehearse-key-rotation.sh",
-                     "scripts/rehearse-local-registry.sh",
-                     "scripts/rehearse-dataverse.sh",
-                     "scripts/rehearse-stripe-api.sh",
-                     "scripts/release-rehearsal.sh",
-                     "scripts/restore-drill.sh",
-                     "scripts/corpus-sign.sh",
-                 })
+        var drills = HandoverDrills();
+        foreach (var drill in drills)
         {
             Assert.Contains($"passed     {drill}", output, StringComparison.Ordinal);
         }
 
         Assert.Contains(
-            "6 owner check(s) open (0 with values set); 9 of 9 local drills have a recorded pass.",
+            $"6 owner check(s) open (0 with values set); {drills.Length} of {drills.Length} local drills have a recorded pass.",
             output,
             StringComparison.Ordinal);
     }
@@ -501,6 +492,8 @@ public sealed class OwnerHandoverTests
         }
 
         Assert.Contains("## Reply checklist", request, StringComparison.Ordinal);
+        Assert.Contains("scripts/handover-status.sh", request, StringComparison.Ordinal);
+        Assert.DoesNotContain("six open checks", request, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("sk_test_", request, StringComparison.Ordinal);
         Assert.DoesNotContain("DATAVERSE_BASE_URL", request, StringComparison.Ordinal);
         Assert.DoesNotContain("REGISTRY_HOST", request, StringComparison.Ordinal);
@@ -519,6 +512,9 @@ public sealed class OwnerHandoverTests
         Assert.Contains("scripts/owner-checklist.sh", runbook, StringComparison.Ordinal);
         Assert.Contains("scripts/local-owner-drill.sh", runbook, StringComparison.Ordinal);
         Assert.Contains("scripts/handover-status.sh", runbook, StringComparison.Ordinal);
+        Assert.Contains("--fast", runbook, StringComparison.Ordinal);
+        Assert.Contains("--closed-only", runbook, StringComparison.Ordinal);
+        Assert.Contains("run summary", runbook, StringComparison.Ordinal);
 
         var overrideText = TestRepo.RepositoryText("deploy", "compose.registry.yml");
         foreach (var image in new[] { "rma-web", "rma-mcp", "rma-rag", "rma-dbadmin" })
@@ -528,23 +524,664 @@ public sealed class OwnerHandoverTests
     }
 
     [Fact]
-    public void Every_operations_md_anchor_link_in_the_docs_points_at_a_heading()
+    public void The_checklist_only_option_prints_a_ready_progress_entry_when_values_are_set()
     {
-        var anchors = HeadingAnchors(TestRepo.RepositoryText("docs", "operations.md"));
+        var directory = Directory.CreateTempSubdirectory("rma-owner-progress-entry-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            File.WriteAllText(
+                env,
+                "STRIPE_SECRET_KEY=sk_test_handover_entry\nSTRIPE_WEBHOOK_SECRET=whsec_handover_entry\n");
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/owner-checklist.sh",
+                ["--only", "2", "--env-file", env]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            Assert.Contains($"### {today} (owner check 2 closed)", output, StringComparison.Ordinal);
+            Assert.Contains("- Owner check 2 closed: <what the proof printed>.", output, StringComparison.Ordinal);
+            Assert.Contains("closing proof:", output, StringComparison.Ordinal);
+            Assert.Contains("look for:", output, StringComparison.Ordinal);
+            Assert.Contains("scripts/fake-stripe-webhook.sh --url", output, StringComparison.Ordinal);
+            Assert.Contains("add this entry to progress.md", output, StringComparison.Ordinal);
+            Assert.Contains("scripts/close-owner-check.sh 2 --proof", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_checklist_only_check_four_lists_the_articles_that_still_name_docs_team()
+    {
+        var (exit, output, error) = TestRepo.RunScript(
+            "scripts/owner-checklist.sh",
+            ["--only", "4", "deploy/prod.env.example"]);
+
+        Assert.NotEqual(0, exit);
+        var text = output + error;
+        Assert.Contains("articles still naming docs-team:", text, StringComparison.Ordinal);
+        Assert.Contains("knowledge-base/power/kb-0001-charge-indicator.md", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_second_host_check_has_a_preflight_and_copyable_rotation_steps()
+    {
+        var runbook = TestRepo.RepositoryText("docs", "operations.md").ReplaceLineEndings("\n");
+        var start = runbook.IndexOf("### 6. Registry push and second-host key rotation", StringComparison.Ordinal);
+        Assert.True(start >= 0, "the runbook no longer has the second-host check section");
+        var end = runbook.IndexOf("\n## ", start + 5, StringComparison.Ordinal);
+        var section = end >= 0 ? runbook[start..end] : runbook[start..];
+
+        Assert.Contains("Second-host preflight", section, StringComparison.Ordinal);
+        Assert.Contains("scripts/second-host-preflight.sh prod.env", section, StringComparison.Ordinal);
+        Assert.Contains("RMA_IMAGE_REGISTRY", section, StringComparison.Ordinal);
+        Assert.Contains("RMA_IMAGE_TAG", section, StringComparison.Ordinal);
+        Assert.Contains("scripts/trial-preflight.sh prod.env", section, StringComparison.Ordinal);
+        Assert.Contains(
+            "docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env",
+            section,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "new_db_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' prod.env)",
+            section,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "$COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" <<SQL",
+            section,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "ALTER ROLE \"$POSTGRES_USER\" WITH PASSWORD '$new_db_password';",
+            section,
+            StringComparison.Ordinal);
+        Assert.Contains("\nSQL\n", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("$COMPOSE exec postgres sh -c", runbook, StringComparison.Ordinal);
+        Assert.DoesNotContain("psql -c", runbook, StringComparison.Ordinal);
+        Assert.DoesNotContain("-c \"ALTER ROLE", runbook, StringComparison.Ordinal);
+        Assert.Equal(2, TestRepo.CountOccurrences(runbook, "<<SQL"));
+        foreach (var expected in new[]
+                 {
+                     "# 1. POSTGRES_PASSWORD",
+                     "# 2. RMA_OPERATIONS_KEY",
+                     "# 3. RAG_ADMIN_KEY",
+                     "# 4. MCP_AUDIT_HASH_KEY",
+                     "# 5. STRIPE_WEBHOOK_SECRET",
+                     "OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)",
+                     "$COMPOSE up -d --no-build --wait web mcp",
+                     "$COMPOSE up -d --no-build --wait web",
+                     "$COMPOSE up -d --no-build --wait rag",
+                     "$COMPOSE up -d --no-build --wait mcp",
+                     "# 200",
+                     "# 404",
+                 })
+        {
+            Assert.Contains(expected, section, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_owner_handover_section_does_not_hardcode_check_state()
+    {
+        var runbook = TestRepo.RepositoryText("docs", "operations.md").ReplaceLineEndings("\n");
+        var start = runbook.IndexOf("## Owner handover", StringComparison.Ordinal);
+        Assert.True(start >= 0, "the runbook no longer has the Owner handover section");
+        var end = runbook.IndexOf("\n## ", start + 5, StringComparison.Ordinal);
+        var handover = end >= 0 ? runbook[start..end] : runbook[start..];
+
+        Assert.DoesNotContain("Six checks are still open", handover, StringComparison.Ordinal);
+        Assert.DoesNotContain("| Open |", handover, StringComparison.Ordinal);
+        Assert.Contains("scripts/handover-status.sh", handover, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_local_drill_the_scripts_ship_is_in_the_handover_status_list()
+    {
+        var listed = HandoverDrills();
+        foreach (var drill in listed)
+        {
+            Assert.True(
+                File.Exists(Path.Combine(TestRepo.RepositoryRoot(), drill)),
+                $"scripts/handover-lib.sh lists {drill}, which does not exist.");
+        }
+
+        var rehearsals = Directory.EnumerateFiles(TestRepo.RepositoryPath("scripts"), "rehearse-*.sh")
+            .Select(path => $"scripts/{Path.GetFileName(path)}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.NotEmpty(rehearsals);
+        foreach (var rehearsal in rehearsals)
+        {
+            Assert.Contains(rehearsal, listed);
+        }
+
+        var localDrill = TestRepo.Script("local-owner-drill.sh");
+        var called = Regex.Matches(localDrill, @"scripts/([a-z0-9-]+\.sh)")
+            .Select(match => $"scripts/{match.Groups[1].Value}")
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var drill in listed)
+        {
+            Assert.True(
+                drill == "scripts/local-owner-drill.sh" || called.Contains(drill),
+                $"scripts/handover-lib.sh lists {drill}, which scripts/local-owner-drill.sh does not run.");
+        }
+    }
+
+    [Fact]
+    public void The_handover_status_does_not_credit_a_named_drill_without_a_valid_pass_sentence_and_date()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-pass-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            File.WriteAllText(
+                progress,
+                $"### {today} (handover follow-up ideas)\n\n"
+                + "- The full suite gate was not rerun for this pass. Focused tests: 56 passed.\n"
+                + "- The local-owner drill `scripts/local-owner-drill.sh` was not rerun.\n\n"
+                + "### local owner drill passed\n\n"
+                + "- `scripts/verify-proxy.sh` passed.\n\n"
+                + "### 2099-01-01 (future)\n\n"
+                + "- `scripts/rehearse-key-rotation.sh` passed.\n\n"
+                + $"### {today} (partial run)\n\n"
+                + "- `scripts/rehearse-dataverse.sh` passed the first checks, then exceeded the timeout and was stopped.\n");
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progress.Replace('\\', '/'),
+                    "--strict",
+                ]);
+
+            Assert.Equal(1, exit);
+            Assert.DoesNotContain("passed     scripts/local-owner-drill.sh", output, StringComparison.Ordinal);
+            Assert.Contains("no record  scripts/local-owner-drill.sh", output, StringComparison.Ordinal);
+            Assert.Contains("no record  scripts/rehearse-dataverse.sh", output, StringComparison.Ordinal);
+            Assert.Contains(
+                "stale      scripts/verify-proxy.sh  (local owner drill passed; undated or invalid heading date)",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "stale      scripts/rehearse-key-rotation.sh  (2099-01-01 (future); future heading date)",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains("handover-status: not ready:", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Every_relative_link_in_the_docs_points_at_a_file_and_heading()
+    {
         var files = Directory.EnumerateFiles(TestRepo.RepositoryPath("docs"), "*.md")
-            .Append(TestRepo.RepositoryPath("README.md"));
+            .Append(TestRepo.RepositoryPath("README.md"))
+            .ToArray();
+        Assert.NotEmpty(files);
+        var checkedLinks = 0;
 
         foreach (var file in files)
         {
             var text = File.ReadAllText(file).ReplaceLineEndings("\n");
-            foreach (Match match in Regex.Matches(text, @"operations\.md#([A-Za-z0-9_-]+)"))
+            foreach (Match match in Regex.Matches(text, @"\]\(([^)\s]+)\)"))
             {
-                var anchor = match.Groups[1].Value;
+                var target = match.Groups[1].Value;
+                if (Regex.IsMatch(target, @"^[A-Za-z][A-Za-z0-9+.-]*:"))
+                {
+                    continue;
+                }
+
+                var hash = target.IndexOf('#');
+                var pathPart = hash >= 0 ? target[..hash] : target;
+                var anchor = hash >= 0 ? target[(hash + 1)..] : string.Empty;
+                var resolved = pathPart.Length == 0
+                    ? file
+                    : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, pathPart));
+
                 Assert.True(
-                    anchors.Contains(anchor),
-                    $"{Path.GetFileName(file)} links to operations.md#{anchor}, which has no heading");
+                    File.Exists(resolved),
+                    $"{Path.GetFileName(file)} links to {target}, which does not exist beside it.");
+                checkedLinks++;
+
+                if (anchor.Length > 0 && resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                {
+                    var anchors = HeadingAnchors(File.ReadAllText(resolved));
+                    Assert.True(
+                        anchors.Contains(anchor),
+                        $"{Path.GetFileName(file)} links to {target}, which has no matching heading.");
+                }
             }
         }
+
+        Assert.True(checkedLinks > 0, "the docs hold no relative links to check");
+    }
+
+    [Fact]
+    public void Every_script_the_docs_name_ships()
+    {
+        var files = Directory.EnumerateFiles(TestRepo.RepositoryPath("docs"), "*.md")
+            .Append(TestRepo.RepositoryPath("README.md"))
+            .ToArray();
+        var checkedScripts = 0;
+
+        foreach (var file in files)
+        {
+            var text = File.ReadAllText(file).ReplaceLineEndings("\n");
+            foreach (Match match in Regex.Matches(text, @"scripts/[a-z0-9-]+\.sh"))
+            {
+                var script = match.Value;
+                Assert.True(
+                    File.Exists(Path.Combine(TestRepo.RepositoryRoot(), script)),
+                    $"{Path.GetFileName(file)} names {script}, which does not exist.");
+                checkedScripts++;
+            }
+        }
+
+        Assert.True(checkedScripts > 0, "the docs name no scripts to check");
+    }
+
+    [Fact]
+    public void The_close_helper_appends_a_valid_entry_and_checks_the_status()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-close-owner-check-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-21 (owner check 2 closed)\n\n- Owner check 2 closed: webhook 200.\n");
+
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                [
+                    "3", "--proof", "the hosted provider run appended one entry",
+                    "--progress", progress.Replace('\\', '/'),
+                ]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains($"### {today} (owner check 3 closed)", output, StringComparison.Ordinal);
+            Assert.Contains(
+                "- Owner check 3 closed: the hosted provider run appended one entry.",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains("lists owner check 3 as closed", output, StringComparison.Ordinal);
+
+            var text = File.ReadAllText(progress);
+            Assert.Contains($"### {today} (owner check 3 closed)", text, StringComparison.Ordinal);
+            Assert.Contains(
+                "- Owner check 3 closed: the hosted provider run appended one entry.",
+                text,
+                StringComparison.Ordinal);
+
+            var (againExit, _, againError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["3", "--proof", "duplicate", "--progress", progress.Replace('\\', '/')]);
+            Assert.Equal(2, againExit);
+            Assert.Contains("already recorded as closed", againError, StringComparison.Ordinal);
+
+            var (badExit, _, badError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["9", "--proof", "x", "--progress", progress.Replace('\\', '/')]);
+            Assert.Equal(2, badExit);
+            Assert.Contains("from 1 to 6", badError, StringComparison.Ordinal);
+
+            var (placeholderExit, _, placeholderError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["2", "--proof", "<what the proof printed>", "--progress", progress.Replace('\\', '/')]);
+            Assert.Equal(2, placeholderExit);
+            Assert.Contains("not a placeholder", placeholderError, StringComparison.Ordinal);
+
+            var (stdinExit, stdinOutput, stdinError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                [
+                    "4", "--proof", "-",
+                    "--progress", progress.Replace('\\', '/'),
+                ],
+                standardInput: "the signed corpus review printed 19 ok, 0 changed\n");
+            Assert.Equal(0, stdinExit);
+            Assert.Equal(string.Empty, stdinError);
+            Assert.Contains(
+                "- Owner check 4 closed: the signed corpus review printed 19 ok, 0 changed.",
+                stdinOutput,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "- Owner check 4 closed: the signed corpus review printed 19 ok, 0 changed.",
+                File.ReadAllText(progress),
+                StringComparison.Ordinal);
+
+            var (emptyExit, _, emptyError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["5", "--proof", "-", "--progress", progress.Replace('\\', '/')],
+                standardInput: string.Empty);
+            Assert.Equal(2, emptyExit);
+            Assert.Contains("not a placeholder", emptyError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_close_helper_rejects_secret_like_proofs_and_folds_multiline_input()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-close-owner-secret-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-21 (owner check 2 closed)\n\n- Owner check 2 closed: webhook 200.\n");
+
+            foreach (var secret in new[]
+                     {
+                         "key sk_test_abc123",
+                         "signing whsec_abc123",
+                         "header Bearer abc.def",
+                         "TOKEN=abc123",
+                         "hex " + new string('a', 32),
+                         "value bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw",
+                     })
+            {
+                var (secretExit, secretOutput, secretError) = TestRepo.RunScript(
+                    "scripts/close-owner-check.sh",
+                    ["3", "--proof", secret, "--progress", progress.Replace('\\', '/')]);
+
+                Assert.Equal(2, secretExit);
+                Assert.Contains("looks like it holds a secret", secretError, StringComparison.Ordinal);
+                Assert.DoesNotContain(secret, secretOutput + secretError, StringComparison.Ordinal);
+            }
+
+            Assert.DoesNotContain("owner check 3 closed", File.ReadAllText(progress), StringComparison.Ordinal);
+
+            var (multilineExit, multilineOutput, multilineError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["3", "--proof", "-", "--progress", progress.Replace('\\', '/')],
+                standardInput: "the hosted run appended\none reviewed entry\n");
+            Assert.Equal(0, multilineExit);
+            Assert.Equal(string.Empty, multilineError);
+            Assert.Contains(
+                "- Owner check 3 closed: the hosted run appended one reviewed entry.",
+                multilineOutput,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "- Owner check 3 closed: the hosted run appended one reviewed entry.\n",
+                File.ReadAllText(progress),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_handover_status_fast_and_closed_only_modes_skip_the_slow_checks()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-fast-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            File.WriteAllText(
+                env,
+                "DATAVERSE_BASE_URL=https://contoso.crm.dynamics.com\n"
+                + "DATAVERSE_TENANT_ID=11111111-2222-3333-4444-555555555555\n"
+                + "DATAVERSE_CLIENT_ID=66666666-7777-8888-9999-000000000000\n"
+                + "DATAVERSE_CLIENT_SECRET=long-random-dataverse-secret\n");
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-21 (owner check 2 closed)\n\n- Owner check 2 closed: webhook 200.\n");
+            var dockerLog = Path.Combine(directory.FullName, "docker.log");
+            var fakeDocker = Path.Combine(directory.FullName, "docker");
+            File.WriteAllText(
+                fakeDocker,
+                "#!/usr/bin/env bash\nprintf 'called\\n' >> \"$DOCKER_LOG\"\nexit 0\n");
+            TestRepo.MakeExecutable(fakeDocker);
+            var envVars = new Dictionary<string, string>
+            {
+                ["DOCKER"] = fakeDocker.Replace('\\', '/'),
+                ["DOCKER_LOG"] = dockerLog.Replace('\\', '/'),
+            };
+
+            var (fastExit, fastOutput, fastError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--fast", "--env-file", env.Replace('\\', '/'), "--progress", progress.Replace('\\', '/')],
+                envVars);
+            Assert.Equal(0, fastExit);
+            Assert.Equal(string.Empty, fastError);
+            Assert.Contains("closed 2. Stripe test-mode run and webhook", fastOutput, StringComparison.Ordinal);
+            Assert.Contains("open   5. Dataverse CRM import  (values set)", fastOutput, StringComparison.Ordinal);
+            Assert.Contains("Local drills", fastOutput, StringComparison.Ordinal);
+            Assert.False(File.Exists(dockerLog), "--fast ran the Dataverse validator");
+
+            var (closedExit, closedOutput, closedError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--closed-only", "--env-file", Path.Combine(directory.FullName, "missing.env").Replace('\\', '/'),
+                    "--progress", progress.Replace('\\', '/'),
+                ],
+                envVars);
+            Assert.Equal(0, closedExit);
+            Assert.Equal(string.Empty, closedError);
+            Assert.Contains("closed 2. Stripe test-mode run and webhook", closedOutput, StringComparison.Ordinal);
+            Assert.Contains("open   1. Trial hostname, mailbox, DNS and TLS", closedOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("Local drills", closedOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("(values", closedOutput, StringComparison.Ordinal);
+            Assert.False(File.Exists(dockerLog), "--closed-only ran the Dataverse validator");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_handover_status_marks_stale_drill_passes_and_strict_mode_requires_ready()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-stale-");
+
+        try
+        {
+            var stale = Path.Combine(directory.FullName, "stale.md");
+            File.WriteAllText(
+                stale,
+                "### 2025-01-01 (local owner drill passed)\n\n"
+                + "- `scripts/local-owner-drill.sh` passed: old.\n");
+
+            var (staleExit, staleOutput, staleError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", stale.Replace('\\', '/'),
+                    "--strict",
+                ]);
+
+            Assert.Equal(1, staleExit);
+            Assert.Matches(
+                new Regex(
+                    @"stale      scripts/local-owner-drill\.sh  \(2025-01-01 \(local owner drill passed\); \d+ day\(s\) old, limit 30\)",
+                    RegexOptions.CultureInvariant),
+                staleOutput);
+            Assert.Contains(
+                "warning: 1 local drill pass(es) are stale (older than 30 day(s), undated or in the future)",
+                staleOutput,
+                StringComparison.Ordinal);
+            Assert.Contains("handover-status: not ready:", staleError, StringComparison.Ordinal);
+
+            var ready = Path.Combine(directory.FullName, "ready.md");
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var lines = new StringBuilder();
+            for (var number = 1; number <= 6; number++)
+            {
+                lines.Append($"### {today} (owner check {number} closed)\n\n");
+                lines.Append($"- Owner check {number} closed: proof {number}.\n\n");
+            }
+
+            foreach (var drill in HandoverDrills())
+            {
+                lines.Append($"### {today} (local owner drill passed)\n\n");
+                lines.Append($"- `{drill}` passed: local drill.\n\n");
+            }
+
+            File.WriteAllText(ready, lines.ToString());
+
+            var (readyExit, readyOutput, readyError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", ready.Replace('\\', '/'),
+                    "--strict",
+                ]);
+
+            Assert.Equal(0, readyExit);
+            Assert.Equal(string.Empty, readyError);
+            Assert.Contains("0 owner check(s) open", readyOutput, StringComparison.Ordinal);
+            Assert.Contains("9 of 9 local drills have a recorded pass.", readyOutput, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_second_host_preflight_script_checks_pull_values_the_trial_env_and_the_override()
+    {
+        var (exampleExit, exampleOutput, exampleError) = TestRepo.RunScript(
+            "scripts/second-host-preflight.sh",
+            ["deploy/prod.env.example", "--skip-dns", "--skip-compose"]);
+
+        Assert.Equal(1, exampleExit);
+        var exampleText = exampleOutput + exampleError;
+        Assert.Contains("RMA_IMAGE_REGISTRY is set to the registry host and namespace", exampleText, StringComparison.Ordinal);
+        Assert.Contains("RMA_IMAGE_TAG is set to the release commit", exampleText, StringComparison.Ordinal);
+        Assert.Contains("The second host is not ready.", exampleText, StringComparison.Ordinal);
+
+        var directory = Directory.CreateTempSubdirectory("rma-second-host-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            var alert = Path.Combine(directory.FullName, "alert.env");
+            File.WriteAllText(env, """
+                POSTGRES_USER=rma_app
+                POSTGRES_PASSWORD=long-random-password-for-trial
+                POSTGRES_DB=rmaprod
+                RMA_WEB_HOST=returns.rma-trial.net
+                RMA_MCP_HOST=mcp.rma-trial.net
+                ACME_EMAIL=ops@rma-trial.net
+                RMA_OPERATIONS_KEY=long-random-operations-key
+                OIDC_AUTHORITY=https://idp.rma-trial.net/realms/rma
+                OIDC_OPERATOR_CLIENT_ID=rma-operator
+                OIDC_OPERATOR_CLIENT_SECRET=long-random-oidc-secret
+                MCP_CLIENT_ID=support-agent
+                MCP_AUDIT_HASH_KEY=bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw
+                STRIPE_SECRET_KEY=sk_test_trial_key_123
+                STRIPE_WEBHOOK_SECRET=whsec_trial_key_123
+                STRIPE_PUBLISHABLE_KEY=pk_test_trial_key_123
+                RAG_ADMIN_KEY=long-random-rag-key
+                BACKUP_REMOTE=s3:rma-trial-backups/postgres
+                AI_PROVIDER=openai-compatible
+                AI_BASE_URL=https://llm.rma-trial.net/v1
+                AI_API_KEY=long-random-ai-key
+                RMA_IMAGE_REGISTRY=registry.rma-trial.net/aienabledrma
+                RMA_IMAGE_TAG=abc123def456
+                """);
+            File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+
+            var logFile = Path.Combine(directory.FullName, "docker.log");
+            var fakeDocker = Path.Combine(directory.FullName, "docker");
+            File.WriteAllText(
+                fakeDocker,
+                "#!/usr/bin/env bash\n"
+                + "printf '%s\\n' \"$@\" >> \"$DOCKER_LOG\"\n"
+                + "exit 0\n");
+            TestRepo.MakeExecutable(fakeDocker);
+
+            var envVars = new Dictionary<string, string>
+            {
+                ["DOCKER"] = fakeDocker.Replace('\\', '/'),
+                ["DOCKER_LOG"] = logFile.Replace('\\', '/'),
+            };
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/second-host-preflight.sh",
+                [env.Replace('\\', '/'), "--alert-env", alert.Replace('\\', '/'), "--skip-dns"],
+                envVars);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains("the registry override resolves with", output, StringComparison.Ordinal);
+            Assert.Contains("The second host is ready", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("long-random-oidc-secret", output + error, StringComparison.Ordinal);
+
+            var arguments = File.ReadAllLines(logFile);
+            Assert.Contains("docker-compose.prod.yml", arguments);
+            Assert.Contains("deploy/compose.registry.yml", arguments);
+            Assert.Contains("config", arguments);
+            Assert.Contains("--quiet", arguments);
+
+            var badEnv = Path.Combine(directory.FullName, "bad.env");
+            var goodEnvText = File.ReadAllText(env);
+            foreach (var bad in new[]
+                     {
+                         "registry.rma-trial.net/aienabledrma/",
+                         "registry.rma-trial.net//aienabledrma",
+                         "registry.rma-trial.net/aienabledrma//sub",
+                         "registry.rma-trial.net/AIenabledrma",
+                         "registry.rma-trial.net/aienabledrma/Upper",
+                         "registry.rma-trial.net/aienabledrma/.",
+                         "registry.rma-trial.net/../aienabledrma",
+                         "registry-only",
+                     })
+            {
+                File.WriteAllText(
+                    badEnv,
+                    goodEnvText.Replace(
+                        "RMA_IMAGE_REGISTRY=registry.rma-trial.net/aienabledrma",
+                        $"RMA_IMAGE_REGISTRY={bad}",
+                        StringComparison.Ordinal));
+                var (badExit, badOutput, badError) = TestRepo.RunScript(
+                    "scripts/second-host-preflight.sh",
+                    [badEnv.Replace('\\', '/'), "--alert-env", alert.Replace('\\', '/'), "--skip-dns", "--skip-compose"],
+                    envVars);
+
+                Assert.Equal(1, badExit);
+                Assert.Contains(
+                    "RMA_IMAGE_REGISTRY is a registry host and namespace",
+                    badOutput + badError,
+                    StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static string[] HandoverDrills()
+    {
+        var library = TestRepo.Script("handover-lib.sh");
+        var match = Regex.Match(library, @"HANDOVER_DRILLS=\(\s*(?<list>(?:scripts/[a-z0-9-]+\.sh\s+)+)\)");
+        Assert.True(match.Success, "scripts/handover-lib.sh no longer defines HANDOVER_DRILLS.");
+        return Regex.Matches(match.Groups["list"].Value, @"scripts/[a-z0-9-]+\.sh")
+            .Select(found => found.Value)
+            .ToArray();
     }
 
     private static HashSet<string> HeadingAnchors(string markdown)

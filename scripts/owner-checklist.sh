@@ -9,12 +9,17 @@
 #   scripts/owner-checklist.sh
 #   scripts/owner-checklist.sh prod.env --alert-env /etc/aienabledrma/alert.env
 #   scripts/owner-checklist.sh --env-file prod.env --reviewer "Real Reviewer Name"
-#   scripts/owner-checklist.sh --only 2 prod.env
+#   scripts/owner-checklist.sh --only 2 prod.env   # ready progress.md entry when check 2 is SET
 #   scripts/owner-checklist.sh --state prod.env
 #
 # Options:
 #   --only <n>     report check n only (1 to 6). Check 2 uses the hostname and TLS from check 1.
+#                  When check n has its values set, it prints the closing proof command, what
+#                  to look for, and a ready progress.md entry, and names
+#                  scripts/close-owner-check.sh to append and verify it. Check 4 lists the
+#                  articles that still name docs-team.
 #   --state        print one line per check, "<number> SET|OPEN", for scripts/handover-status.sh.
+#   --fast         check value shapes only: skip the corpus review and the Dataverse validator.
 #
 # Environment:
 #   RMA_EVAL_AI_BASE_URL, RMA_EVAL_AI_MODEL, RMA_EVAL_AI_API_KEY
@@ -42,6 +47,7 @@ ALERT_ENV=/etc/aienabledrma/alert.env
 REVIEWER=""
 ONLY=""
 STATE_ONLY=0
+FAST=0
 
 usage() {
     sed -n '2,/^$/p' "$0" >&2
@@ -63,6 +69,7 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         --state) STATE_ONLY=1; shift ;;
+        --fast) FAST=1; shift ;;
         -h|--help) usage 0 ;;
         -*) echo "owner-checklist: unknown option $1" >&2; usage 2 ;;
         *) ENV_FILE=$1; shift ;;
@@ -90,6 +97,9 @@ titles=(
 states=("" "" "" "" "" "" "")
 missing=("" "" "" "" "" "" "")
 commands=("" "" "" "" "" "" "")
+proofs=("" "" "" "" "" "" "")
+look_for=("" "" "" "" "" "" "")
+docs_team_files=""
 
 append_missing() {
     local current=$1 message=$2
@@ -123,6 +133,12 @@ run_check_1() {
     fi
     missing[1]=$trial_missing
     commands[1]="scripts/trial-preflight.sh $ENV_FILE"
+    local webhost=${RMA_WEB_HOST:-<web-host>}
+    if ! is_public_hostname "${RMA_WEB_HOST:-}"; then
+        webhost="<web-host>"
+    fi
+    proofs[1]="scripts/trial-preflight.sh $ENV_FILE; curl -sS -o /dev/null -w '%{http_code}\\n' \"https://$webhost/health/ready\"; scripts/alert-webhook.sh rma-route-test.service"
+    look_for[1]="The trial env is ready, HTTP 200, and the receiver shows the alert"
 }
 
 # 2. Stripe test-mode keys and webhook signing secret.
@@ -151,6 +167,7 @@ run_check_2() {
         webhost="<web-host>"
     fi
     commands[2]="${env_prefix}scripts/fake-stripe-webhook.sh --url \"https://$webhost/payments/stripe/webhook\""
+    look_for[2]="HTTP 200; then a paid test return, a dashboard test event and reconcile-payments --older-than 24 with no disagreement"
 }
 
 # 3. Hosted-provider eval values, from the environment the recording script reads.
@@ -175,17 +192,22 @@ run_check_3() {
     else
         commands[3]="scripts/record-measurement.sh triage --provider openai-compatible --base-url \"https://<provider-host>/v1\" --model \"<model-name>\" --index \"openai-compatible:<model-name>\" --notes \"hosted-provider run\""
     fi
+    look_for[3]="one new reviewed entry in eval/triage-golden.json"
 }
 
 # 4. Signed corpus review.
 run_check_4() {
     local corpus_missing=""
-    set +e
-    bash scripts/corpus-review.sh >/dev/null 2>&1
-    corpus_status=$?
-    set -e
+    corpus_status=0
+    if [ "$FAST" = 0 ]; then
+        set +e
+        bash scripts/corpus-review.sh >/dev/null 2>&1
+        corpus_status=$?
+        set -e
+    fi
+    docs_team_files=$(grep -rl '^reviewed_by:[[:space:]]*docs-team[[:space:]]*$' knowledge-base --include='*.md' 2>/dev/null | sort || true)
     local synthetic_reviewer
-    synthetic_reviewer=$(grep -rl '^reviewed_by:[[:space:]]*docs-team[[:space:]]*$' knowledge-base --include='*.md' 2>/dev/null | head -n 1 || true)
+    synthetic_reviewer=$(printf '%s\n' "$docs_team_files" | head -n 1)
     if [ -n "${REVIEWER:-}" ] && is_synthetic_reviewer "$REVIEWER"; then
         corpus_missing=$(append_missing "$corpus_missing" "--reviewer must be a real person's name, not '$REVIEWER'")
     fi
@@ -205,6 +227,8 @@ run_check_4() {
     else
         commands[4]="scripts/corpus-sign.sh --env-file \"$ENV_FILE\" --by \"<reviewer-name>\" --apply"
     fi
+    proofs[4]="scripts/corpus-review.sh"
+    look_for[4]="exit 0 after signing the reviewed articles"
 }
 
 # 5. Dataverse CRM import. Missing values are listed first; once they are present, the real
@@ -226,7 +250,7 @@ run_check_5() {
     states[5]=SET
     if [ -n "$dataverse_missing" ]; then
         states[5]=OPEN
-    else
+    elif [ "$FAST" = 0 ]; then
         local docker_bin=${DOCKER:-docker}
         if ! command -v "$docker_bin" >/dev/null 2>&1; then
             states[5]=OPEN
@@ -251,6 +275,7 @@ run_check_5() {
     fi
     missing[5]=$dataverse_missing
     commands[5]="mkdir -p artifacts && docker compose -f docker-compose.prod.yml --env-file $ENV_FILE run --rm -v \"\$PWD/artifacts:/artifacts\" migrate kb-cases --dataverse --report /artifacts/dataverse-report.json"
+    look_for[5]="the report lists prepared cases to review before --publish"
 }
 
 # 6. Registry push and second-host rotation.
@@ -277,6 +302,8 @@ run_check_6() {
     else
         commands[6]="REGISTRY_HOST=<registry-host> REGISTRY_USER=<registry-user> scripts/push-images.sh --dry-run"
     fi
+    proofs[6]="scripts/second-host-preflight.sh $ENV_FILE; scripts/push-images.sh; the rotation steps in docs/operations.md Second-host preflight"
+    look_for[6]="The second host is ready, then the old key answers 404 and the new key 200"
 }
 
 checks=()
@@ -310,6 +337,15 @@ print_check() {
         done <<< "${missing[$number]}"
     fi
     printf '  command: %s\n' "${commands[$number]}"
+    if [ "$number" = 4 ] && [ -n "$docs_team_files" ]; then
+        printf '  articles still naming docs-team:\n'
+        local article
+        while IFS= read -r article; do
+            if [ -n "$article" ]; then
+                printf '    - %s\n' "$article"
+            fi
+        done <<< "$docs_team_files"
+    fi
 }
 
 open_checks=0
@@ -325,7 +361,12 @@ if [ -n "$ONLY" ]; then
         printf '\nNote: check 2 uses the hostname and TLS from check 1; close check 1 first.\n'
     fi
     if [ "${states[$ONLY]}" = SET ]; then
-        printf '\ncheck %s has its values set. A set value is not a passed proof: run the command and record the result in progress.md.\n' "$ONLY"
+        printf '\nclosing proof: %s\n' "${proofs[$ONLY]:-${commands[$ONLY]}}"
+        printf 'look for: %s\n' "${look_for[$ONLY]}"
+        printf '\ncheck %s has its values set. A set value is not a passed proof: run the closing proof, then add this entry to progress.md:\n\n' "$ONLY"
+        printf '### %s (owner check %s closed)\n\n' "$(date -u +%F)" "$ONLY"
+        printf -- '- Owner check %s closed: <what the proof printed>.\n' "$ONLY"
+        printf '\nOr append and verify it with: scripts/close-owner-check.sh %s --proof "<what the proof printed>"\n' "$ONLY"
         exit 0
     fi
     printf '\ncheck %s is still open.\n' "$ONLY"
@@ -334,5 +375,6 @@ fi
 
 printf '\n%d of 6 owner checks have their values set; %d still open. A set value is not a passed proof: run each command and the launch checklist in docs/operations.md "Owner handover".\n' \
     "$((6 - open_checks))" "$open_checks"
+printf 'Use --only <n> for a ready progress.md entry after check n passes its closing proof.\n'
 
 [ "$open_checks" -eq 0 ]

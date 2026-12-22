@@ -5,12 +5,17 @@
 #     (scripts/verify-proxy.sh);
 #   - a local webhook receiver answers 200 to a locally signed Stripe event
 #     (scripts/fake-stripe-webhook.sh);
+#   - the same receiver logs the systemd failure alert that scripts/alert-webhook.sh posts
+#     (scripts/alert-webhook.sh);
 #   - corpus signing on a temporary copy through the Compose migrate service (scripts/corpus-sign.sh);
 #   - the key-rotation rehearsal on a throwaway local pack (scripts/rehearse-key-rotation.sh);
 #   - the local registry rehearsal with a key rotation on the pulled-image pack
 #     (scripts/rehearse-local-registry.sh), the fake Dataverse rehearsal (scripts/rehearse-dataverse.sh)
 #     and the fake Stripe API rehearsal (scripts/rehearse-stripe-api.sh);
 #   - optionally the full production pack release/rollback rehearsal and the restore drill.
+#
+# On success it prints a ready progress.md entry whose heading holds the date and "local owner
+# drill passed"; scripts/handover-status.sh then shows the drill as passed.
 #
 # Usage:
 #   scripts/local-owner-drill.sh
@@ -77,6 +82,10 @@ cat >"$WORK/Caddyfile" <<'EOF'
     auto_https off
 }
 :8080 {
+    log {
+        output stderr
+        format json
+    }
     respond "ok" 200
 }
 EOF
@@ -96,6 +105,34 @@ STRIPE_WEBHOOK_SECRET="whsec_local_drill_secret" ./scripts/fake-stripe-webhook.s
     --url "http://127.0.0.1:$PORT/payments/stripe/webhook" \
     --event-id "evt_local_drill_$$"
 pass "locally signed Stripe event reached the local receiver"
+
+printf '\n== local owner drill: local alert webhook route\n'
+if ! RMA_ALERT_WEBHOOK_URL="http://127.0.0.1:$PORT/alerts/rma" \
+    ./scripts/alert-webhook.sh rma-backup.service >"$WORK/alert-webhook.log" 2>&1; then
+    echo "local-owner-drill: alert-webhook.sh failed" >&2
+    tail -12 "$WORK/alert-webhook.log" >&2 || true
+    exit 1
+fi
+if ! grep -q "alert-webhook: sent RmaBackupFailed for rma-backup.service" "$WORK/alert-webhook.log"; then
+    echo "local-owner-drill: alert-webhook.sh did not report the sent alert" >&2
+    tail -12 "$WORK/alert-webhook.log" >&2 || true
+    exit 1
+fi
+alert_delivered=0
+for _ in $(seq 1 20); do
+    if "$REAL_DOCKER" logs "$RECEIVER" 2>&1 | grep -q '"uri":"/alerts/rma"'; then
+        alert_delivered=1
+        break
+    fi
+    sleep 0.25
+done
+if [ "$alert_delivered" = 1 ]; then
+    pass "the local receiver logged the alert webhook POST to /alerts/rma"
+else
+    echo "local-owner-drill: the local receiver did not log the alert webhook request" >&2
+    "$REAL_DOCKER" logs "$RECEIVER" 2>&1 | tail -12 >&2 || true
+    exit 1
+fi
 
 if [ "$RUN_CORPUS" = 1 ]; then
     printf '\n== local owner drill: corpus signing through Compose\n'
@@ -163,3 +200,22 @@ if [ "$RUN_RESTORE" = 1 ]; then
 fi
 
 printf '\nall requested local owner drill checks passed\n'
+printf '\nRecord this pass in progress.md:\n\n'
+printf '### %s (local owner drill passed)\n\n' "$(date -u +%F)"
+printf -- '- `scripts/local-owner-drill.sh` passed: all requested local owner drill checks passed.\n'
+printf -- '- `scripts/verify-proxy.sh` passed in the local owner drill.\n'
+if [ "$RUN_CORPUS" = 1 ]; then
+    printf -- '- `scripts/corpus-sign.sh` passed in the local owner drill.\n'
+fi
+printf -- '- `scripts/rehearse-key-rotation.sh` passed in the local owner drill.\n'
+if [ "$RUN_EXTRA" = 1 ]; then
+    printf -- '- `scripts/rehearse-local-registry.sh` passed in the local owner drill.\n'
+    printf -- '- `scripts/rehearse-dataverse.sh` passed in the local owner drill.\n'
+    printf -- '- `scripts/rehearse-stripe-api.sh` passed in the local owner drill.\n'
+fi
+if [ "$RUN_PACK" = 1 ]; then
+    printf -- '- `scripts/release-rehearsal.sh` passed in the local owner drill.\n'
+fi
+if [ "$RUN_RESTORE" = 1 ]; then
+    printf -- '- `scripts/restore-drill.sh` passed in the local owner drill.\n'
+fi

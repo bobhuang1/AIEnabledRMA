@@ -1,7 +1,8 @@
-# Owner request: six open checks
+# Owner request: owner handover checks
 
 Send this note to the owner. Each numbered item links to the full request, exact values and
-closing proof in [`operations.md`](operations.md#owner-handover). No secret belongs in an email or
+closing proof in [`operations.md`](operations.md#owner-handover). For the current state of each
+check, run `scripts/handover-status.sh`. No secret belongs in an email or
 issue: the owner puts secrets in `prod.env` on the Linux host or in the secret store, and sends the
 rest as plain values.
 

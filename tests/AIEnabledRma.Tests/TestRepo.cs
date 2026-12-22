@@ -81,13 +81,15 @@ internal static class TestRepo
     public static (int ExitCode, string Output, string Error) RunScript(
         string script,
         string[] arguments,
-        Dictionary<string, string>? environment = null)
+        Dictionary<string, string>? environment = null,
+        string? standardInput = null)
     {
         var start = new ProcessStartInfo("bash")
         {
             WorkingDirectory = RepositoryRoot(),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            RedirectStandardInput = standardInput is not null,
         };
 
         start.ArgumentList.Add(script);
@@ -111,6 +113,12 @@ internal static class TestRepo
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("bash could not be started.");
+
+        if (standardInput is not null)
+        {
+            process.StandardInput.Write(standardInput);
+            process.StandardInput.Close();
+        }
 
         var output = process.StandardOutput.ReadToEnd();
         var error = process.StandardError.ReadToEnd();

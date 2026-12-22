@@ -553,9 +553,14 @@ PostgreSQL. Change both, and expect a short outage between the two steps.
 
 ```bash
 # 1. the new value goes in prod.env
-# 2. change it in the server; the container's own variables name the role and the database
-$COMPOSE exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-#    ALTER ROLE <the POSTGRES_USER value> WITH PASSWORD '<the new value>';
+# 2. change it in the server; read the role, database and new value from prod.env
+POSTGRES_USER=$(sed -n 's/^POSTGRES_USER=//p' prod.env)
+POSTGRES_DB=$(sed -n 's/^POSTGRES_DB=//p' prod.env)
+new_db_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' prod.env)
+# the SQL goes to psql on stdin, so the password is not in a command line
+$COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<SQL
+ALTER ROLE "$POSTGRES_USER" WITH PASSWORD '$new_db_password';
+SQL
 # 3. recreate the clients
 scripts/prod-up.sh up -d --no-build web mcp
 ```
@@ -628,7 +633,9 @@ The old key stays valid for the objects that were written with it, so keep it un
 
 ## Owner handover
 
-Six checks are still open. Each one needs a value or an account that only the owner can supply.
+Six checks need a value or an account that only the owner can supply. Each check stays open until
+its closing proof passes and `progress.md` records `Owner check <n> closed`. The table below lists
+what each check needs; `scripts/handover-status.sh` is the source of the current state.
 No real hostname, mailbox, reviewer name or credential is stored in this repository: the values in
 `deploy/prod.env.example` are published examples and the hosts refuse them by name. Replace each
 example with the owner's real value, keep `prod.env` and `/etc/aienabledrma/alert.env` out of git,
@@ -636,23 +643,34 @@ and run the commands from `/srv/aienabledrma` on the Linux host.
 
 Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints
 every missing value for each check and one copyable command per check. Add `--only <n>` to work on
-one check: it prints that check and, for check 2, the note that check 1 comes first. The same
-requests are ready to send as [`owner-request.md`](owner-request.md), which links each check below.
+one check: it prints that check and, for check 2, the note that check 1 comes first. When that
+check has its values set, it prints a ready `progress.md` entry to paste after the closing proof
+passes. The same requests are ready to send as [`owner-request.md`](owner-request.md), which links
+each check below.
 Use `scripts/handover-status.sh` for each check's real value state (set or missing) and its closed
-record, and for the latest recorded pass of each local drill.
+record, and for the latest recorded pass of each local drill. Add `--fast` to check value shapes
+only: it skips the corpus review and the Dataverse validator. `--closed-only` prints only the closed
+or open record of each check and runs no value check. A drill counts as a pass only when its script
+name and `passed` are in the same sentence of the entry. A pass older than 30 days, with no valid
+heading date or with a future heading date is marked stale, and `--strict` exits 1 while a check is
+open, a local drill has no recorded pass or a pass is stale.
 
-| Check | Owner | State | Needed value or account | Closing proof |
-|---|---|---|---|---|
-| 1. Trial hostname, mailbox, DNS and TLS | Owner | Open | `RMA_WEB_HOST`, `RMA_MCP_HOST`, `ACME_EMAIL`, `RMA_ALERT_WEBHOOK_URL`, DNS A/AAAA and TCP 80/443 | `scripts/trial-preflight.sh prod.env`, certificate check and one alert |
-| 2. Stripe test-mode run | Owner | Open | Test keys `sk_test_...`, `pk_test_...`, `whsec_...` and webhook endpoint registration | Paid test return, signed webhook 200, failed/cancelled queue item, `reconcile-payments --older-than 24` |
-| 3. Hosted-provider eval run | Owner | Open | OpenAI-compatible base URL `/v1`, model and `RMA_EVAL_AI_API_KEY` | `scripts/record-measurement.sh triage` appends one reviewed entry |
-| 4. Signed corpus review | Owner | Open | Named reviewer full name | Reviewed articles and `REVIEWED.sha256` in one commit; `scripts/corpus-review.sh` exits 0 |
-| 5. Dataverse CRM import | Owner | Open | Tenant URL, Entra tenant/client/secret, read access and field confirmation | Dry-run report reviewed, then approved publish |
-| 6. Registry push and rotation rehearsal | Owner | Open | Registry host/user/token and second Linux host values | `scripts/push-images.sh`, second-host rotation and refusal proofs |
+| Check | Owner | Needed value or account | Closing proof |
+|---|---|---|---|
+| 1. Trial hostname, mailbox, DNS and TLS | Owner | `RMA_WEB_HOST`, `RMA_MCP_HOST`, `ACME_EMAIL`, `RMA_ALERT_WEBHOOK_URL`, DNS A/AAAA and TCP 80/443 | `scripts/trial-preflight.sh prod.env`, certificate check and one alert |
+| 2. Stripe test-mode run | Owner | Test keys `sk_test_...`, `pk_test_...`, `whsec_...` and webhook endpoint registration | Paid test return, signed webhook 200, failed/cancelled queue item, `reconcile-payments --older-than 24` |
+| 3. Hosted-provider eval run | Owner | OpenAI-compatible base URL `/v1`, model and `RMA_EVAL_AI_API_KEY` | `scripts/record-measurement.sh triage` appends one reviewed entry |
+| 4. Signed corpus review | Owner | Named reviewer full name | Reviewed articles and `REVIEWED.sha256` in one commit; `scripts/corpus-review.sh` exits 0 |
+| 5. Dataverse CRM import | Owner | Tenant URL, Entra tenant/client/secret, read access and field confirmation | Dry-run report reviewed, then approved publish |
+| 6. Registry push and rotation rehearsal | Owner | Registry host/user/token and second Linux host values | `scripts/push-images.sh`, second-host rotation and refusal proofs |
 
-When a check closes, add one `###` entry to `progress.md` whose body says `Owner check <n> closed`,
-with the date, the command and what it printed. `scripts/handover-status.sh` then lists the check as
-closed. For example:
+When a check closes, run `scripts/close-owner-check.sh <n> --proof "<what the proof printed>"` to
+append one `###` entry to `progress.md` whose body says `Owner check <n> closed` and to check that
+`scripts/handover-status.sh` lists the check as closed. Use `--proof -` to read the proof text from
+standard input; the helper folds line breaks onto one line. It refuses text that looks like a key,
+token or other long secret value: write what the proof printed, not the credential. The helper
+checks the entry on a temporary copy first, so a failed check leaves `progress.md` unchanged. You
+can also add the entry by hand, with the date, the command and what it printed. For example:
 
 ```markdown
 ### 2026-12-21 (owner check 5 closed)
@@ -880,29 +898,58 @@ account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves t
 `scripts/rehearse-local-registry.sh` starts a second pack from the pulled registry images and
 proves the old/new `RMA_OPERATIONS_KEY` there.
 
-On the second host, rotate the five values from section 5 in order and keep the old values to prove
-refusal:
+### Second-host preflight
 
-- `POSTGRES_PASSWORD`: put a new long random password in `prod.env`, run
-  `ALTER ROLE <POSTGRES_USER> WITH PASSWORD '<new-password>';` in the `postgres` container, then
-  recreate `web` and `mcp`; `/health/ready` answers 200.
-- `RMA_OPERATIONS_KEY`: a new random value (`openssl rand -hex 32`), different from `RAG_ADMIN_KEY`;
-  recreate `web`; `/metrics` answers 200 with the new key and 404 with the old key.
-- `RAG_ADMIN_KEY`: a different random value; recreate `rag`; `rag` reads `healthy` in `$COMPOSE ps`.
-- `MCP_AUDIT_HASH_KEY`: a new `openssl rand -base64 32`; recreate `mcp`; it reads `healthy` and new
-  `mcp_tool_calls` rows carry different fingerprints for the same argument.
-- `STRIPE_WEBHOOK_SECRET`: roll the endpoint secret in the Stripe Dashboard, put the new `whsec_...`
-  in `prod.env`, and recreate `web`; "Send test event" answers HTTP 200.
-
-For example, prove the two operational keys with:
+Before the rotation, run this on the second host from its own checkout:
 
 ```bash
 cd /srv/aienabledrma
-NEW_KEY=$(openssl rand -hex 32)
-OLD_KEY=<the value before rotation>
-scripts/prod-up.sh up -d --no-build web
+scripts/second-host-preflight.sh prod.env
+```
+
+The script checks `RMA_IMAGE_REGISTRY` and `RMA_IMAGE_TAG`, runs `scripts/trial-preflight.sh prod.env`
+for the values, hostnames, mailbox, alert receiver and DNS, and resolves the pack with the registry
+override.
+
+Then set the shell for the rotation steps:
+
+```bash
+cd /srv/aienabledrma
+set -a; . prod.env; set +a
+OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)   # keep the old key to prove refusal
+COMPOSE="docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env"
+```
+
+Rotate the five values from section 5 in order. Put each new value in `prod.env`, then recreate the
+service it belongs to and run its proof:
+
+```bash
+# 1. POSTGRES_PASSWORD: put the new value in prod.env, then set it on the server and recreate the clients
+new_db_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' prod.env)
+# the SQL goes to psql on stdin, so the password is not in a command line
+$COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<SQL
+ALTER ROLE "$POSTGRES_USER" WITH PASSWORD '$new_db_password';
+SQL
+$COMPOSE up -d --no-build --wait web mcp
+curl -sS -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/health/ready"   # 200
+
+# 2. RMA_OPERATIONS_KEY: put the new openssl rand -hex 32 value in prod.env
+$COMPOSE up -d --no-build --wait web
+NEW_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)
 curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
 curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
+
+# 3. RAG_ADMIN_KEY: put a different random value in prod.env
+$COMPOSE up -d --no-build --wait rag
+$COMPOSE ps rag                                   # healthy
+
+# 4. MCP_AUDIT_HASH_KEY: put an openssl rand -base64 32 value in prod.env
+$COMPOSE up -d --no-build --wait mcp
+$COMPOSE ps mcp                                   # healthy
+
+# 5. STRIPE_WEBHOOK_SECRET: roll the endpoint secret in the Stripe Dashboard first
+$COMPOSE up -d --no-build --wait web
+# then use "Send test event" in the Stripe Dashboard: HTTP 200
 ```
 
 ## Local owner drills and launch checklist
@@ -914,15 +961,24 @@ scripts/local-owner-drill.sh
 ```
 
 The drill runs `scripts/verify-proxy.sh` (the committed Caddyfile with test certificates), starts
-a local webhook receiver and sends a signed Stripe event with `scripts/fake-stripe-webhook.sh`,
-signs a temporary copy of the corpus through the Compose `migrate` service with
+a local webhook receiver, sends a signed Stripe event with `scripts/fake-stripe-webhook.sh` and
+posts the systemd failure alert with `scripts/alert-webhook.sh` to that receiver, signs a
+temporary copy of the corpus through the Compose `migrate` service with
 `scripts/corpus-sign.sh`, runs `scripts/rehearse-key-rotation.sh`, the local registry, fake
 Dataverse and fake Stripe API rehearsals, then runs `scripts/release-rehearsal.sh` (full production
 pack deploy and rollback) and `scripts/with-age.sh scripts/restore-drill.sh`. Use
 `--skip-pack --skip-restore` for the quick set, `--skip-corpus` to leave out the signing proof, or
 `--skip-extra` to leave out the three extra rehearsals. These use synthetic values only. They do
 not close an owner check, but they prove the paths around it. The local certificate test is for
-the front door path; production TLS still needs the owner DNS names in check 1.
+the front door path; production TLS still needs the owner DNS names in check 1. On success the
+drill prints a ready `progress.md` entry with the date and one `passed` line for each drill it
+ran; paste it into `progress.md` so `scripts/handover-status.sh` shows the pass. The weekly
+`.github/workflows/local-rehearsals-scheduled.yml` workflow runs
+`scripts/local-owner-drill.sh --skip-pack --skip-restore` on a schedule and on demand and writes
+the ready entry into the run summary. A person must paste that entry into `progress.md`; the
+workflow has read-only permission and never changes the repository. `progress.md` keeps older
+drill records as history. A pass turns stale 30 days after its heading date, so run the drill
+again and paste the new entry to refresh it.
 
 Extra local proofs run on their own and need no owner account:
 
@@ -945,7 +1001,7 @@ Run each proof on the Linux host (or the monitoring host where noted) before lau
 | Step | Proof command | Must show |
 |---|---|---|
 | Owner values | `scripts/owner-checklist.sh prod.env` | all six checks show their values set; each proof below still runs |
-| Handover status | `scripts/handover-status.sh` | open checks show their value state; each local drill has a recorded pass |
+| Handover status | `scripts/handover-status.sh --strict` | exit 0: every check is closed and every local drill has a fresh recorded pass |
 | Trial preflight | `scripts/trial-preflight.sh prod.env` | `The trial env is ready` |
 | Compose resolve | `scripts/verify-compose.sh` | the pack resolves with no error |
 | Deploy and record | `scripts/prod-release.sh` | a release line in `deploy/releases.log` |

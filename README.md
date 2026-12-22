@@ -815,7 +815,7 @@ Walk a return:
 6. **Confirm** — the review page shows the total (or "Nothing to pay. This repair is
    covered."), and submitting commits the request.
 
-Route-id steps are addressed by the request GUID, not a session (see [Security model](#security-model)).
+Route-id steps are addressed by the request GUID, not a session (see [Security model](#security-model-of-the-wizard)).
 
 ## Run the MCP server
 
@@ -1424,10 +1424,18 @@ wait on owner accounts or values are listed in [Owner handover](docs/operations.
 with a copyable [owner request](docs/owner-request.md) and a [launch checklist](docs/operations.md#launch-checklist)
 that links every proof to its command.
 `scripts/owner-checklist.sh` reports every missing value and one command per check, and its
-`--only <n>` option reports one check at a time. `scripts/handover-status.sh` summarizes each
-check's value state and closed record and the latest recorded local drill pass. Local proofs that
-need no owner account are in the runbook, and `scripts/local-owner-drill.sh` runs them together:
-the corpus-signing, local-registry, fake Dataverse and fake Stripe API drills.
+`--only <n>` option reports one check at a time and prints a ready `progress.md` entry when the
+check has its values set. `scripts/close-owner-check.sh <n> --proof "<what the proof printed>"`
+appends that entry and checks that `scripts/handover-status.sh` sees it. `scripts/handover-status.sh`
+summarizes each check's value state and closed record and the latest recorded local drill pass;
+`--fast` checks value shapes only (no corpus review or Dataverse validator), `--closed-only` prints
+only the closed records, and `--strict` exits 1 while a check is open, a drill has no pass or a pass
+is older than 30 days. `scripts/second-host-preflight.sh prod.env` checks the pull values and
+registry override for check 6. Local proofs that need no owner account are in the runbook, and
+`scripts/local-owner-drill.sh` runs them together: the corpus-signing, local-registry, fake
+Dataverse and fake Stripe API drills, plus a local alert-route proof. A weekly scheduled workflow
+also runs the local drills and writes the ready `progress.md` entry into its run summary for a
+person to paste.
 
 - Every image names the commit it was built from, in its label and in the web, mcp and rag hosts' startup log lines.
   Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
