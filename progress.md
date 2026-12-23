@@ -6415,3 +6415,13 @@ work is committed on the local branch and not pushed.
   runner restarted mid-run; the surviving container then recorded BrowserChatTests timeouts and
   the gate did not finish. The Docker daemon became unresponsive afterwards, so the gate was not
   rerun.
+
+### 2026-12-23 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `a6bc1fa`: **1335 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 950 s (15 min 50 s). Log:
+  `artifacts/verify-all-20261222T234923Z-910250.log`.
+- **Docker state.** Docker Desktop was stopped when this pass started; it was started and the
+  daemon answered as 29.9.3. Two earlier runs on the same tree exited 125 when the Docker engine
+  restarted mid-run (`error waiting for container: unexpected EOF`) at 679 and 333 tests passed
+  with 0 failed; the gate record above is from the third run.
