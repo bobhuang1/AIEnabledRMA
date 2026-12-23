@@ -6524,3 +6524,24 @@ work is committed on the local branch and not pushed.
   0 skipped**; the dependency audit is clean. Wall time 4363 s (1 h 12 min 43 s). Log:
   `artifacts/verify-all-20261223T194713Z-986941.log`. Another project's gate ran on the same
   machine at the same time, so this run was slower than earlier gates.
+
+### 2026-12-23 (review fixes for the handover options)
+
+- **Changes.** Review findings fixed: `scripts/handover-report.sh` rejects `--since` with
+  `--record` (exit 2), so an appended record cannot hide earlier checks. A closure with no valid
+  heading date stays shown under `--since` and is counted. `scripts/handover-lib.sh` has one
+  `handover_heading_date` helper for the stale rule and the report.
+  `scripts/close-owner-check.sh --dry-run` shows the check 2 order warning.
+  `scripts/handover-status.sh --next` rejects `--closed-only`, `--format json` and `--strict`.
+  The weekly drills workflow and `docs/operations.md` tell the owner to copy only the lines inside
+  the block. `docs/operations.md` notes that `scripts/handover-status.sh` is a live view and is not
+  copied into `progress.md`. Tests cover the new guards, the undated closure and the dry-run
+  warning; the dry-run test and the end-to-end path do not depend on one UTC day.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 76 passed, 0 failed, 0 skipped. Host Git Bash
+  checks: `--since --record` exit 2, `--next --strict` exit 2, dry-run check 2 prints the warning
+  and leaves the file unchanged, undated closure shown under `--since`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `6a49b22`: **1344 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1416 s (23 min 36 s). Log:
+  `artifacts/verify-all-20261223T224753Z-1085818.log`.
