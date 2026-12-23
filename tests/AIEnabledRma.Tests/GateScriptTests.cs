@@ -121,7 +121,8 @@ public sealed class GateScriptTests
         Assert.Contains("GITHUB_STEP_SUMMARY", workflow, StringComparison.Ordinal);
         Assert.Contains("tee drill.log", workflow, StringComparison.Ordinal);
         Assert.Contains("Paste this entry into", workflow, StringComparison.Ordinal);
-        Assert.Contains("(local owner drill passed)", workflow, StringComparison.Ordinal);
+        Assert.Contains("scripts/record-drill-pass.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("all requested local owner drill checks passed", workflow, StringComparison.Ordinal);
         Assert.Contains("read permission", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("pull_request:", workflow, StringComparison.Ordinal);
@@ -211,6 +212,8 @@ public sealed class GateScriptTests
             Assert.Contains("### 2026-12-22 (local owner drill passed)", summary, StringComparison.Ordinal);
             Assert.Contains("- `scripts/local-owner-drill.sh` passed:", summary, StringComparison.Ordinal);
             Assert.Contains("- `scripts/verify-proxy.sh` passed", summary, StringComparison.Ordinal);
+            Assert.Contains("all requested local owner drill checks passed", summary, StringComparison.Ordinal);
+            Assert.Contains("scripts/record-drill-pass.sh", summary, StringComparison.Ordinal);
 
             var failureScript = Path.Combine(directory.FullName, "summary-failure.sh");
             File.WriteAllText(

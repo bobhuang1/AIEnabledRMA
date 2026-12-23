@@ -8,11 +8,13 @@
 #   scripts/close-owner-check.sh 5 --proof "the dry-run report listed 12 prepared cases"
 #   scripts/close-owner-check.sh 2 --proof "the webhook answered 200" --progress progress.md
 #   scripts/close-owner-check.sh 4 --proof - < proof.txt
+#   scripts/close-owner-check.sh 5 --proof "..." --dry-run   # print the entry, change nothing
 #
 # Options:
 #   <n>                   check number from 1 to 6
 #   --proof <text|->      what the closing proof printed; required. Use - to read it from stdin.
 #   --progress <file>     progress log to append, default progress.md
+#   --dry-run             print the entry and the check result, leave progress.md unchanged
 #
 # The proof text is folded onto one line and must not look like a key, token or other long value:
 # write what the proof printed, not the credential. The new entry is checked with
@@ -21,7 +23,8 @@
 # the append it lists the owner checks still open, in order, and warns when check 2 closes while
 # check 1 is still open.
 #
-# Exit: 0 when the temporary check lists the entry as closed and the entry is appended;
+# Exit: 0 when the temporary check lists the entry as closed (with --dry-run: when the entry is
+# valid and would be listed) and the entry is appended;
 # 1 when the temporary check does not list the entry as closed (progress.md is unchanged); 2 for
 # bad usage, a missing progress file, a proof that looks like a secret or names another closed
 # owner check, or a check that is already recorded as closed.
@@ -34,6 +37,7 @@ cd "$REPO_ROOT"
 CHECK=""
 PROOF=""
 PROGRESS=progress.md
+DRY_RUN=0
 DATE=$(date -u +%F)
 
 usage() {
@@ -45,6 +49,7 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --proof) [ "$#" -ge 2 ] || usage 2; PROOF=$2; shift 2 ;;
         --progress) [ "$#" -ge 2 ] || usage 2; PROGRESS=$2; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage 0 ;;
         -*) echo "close-owner-check: unknown option $1" >&2; usage 2 ;;
         *)
@@ -145,6 +150,12 @@ append_entry "$candidate"
 if ! is_listed_closed "$candidate"; then
     echo "close-owner-check: scripts/handover-status.sh does not list owner check ${CHECK} as closed; $PROGRESS is unchanged" >&2
     exit 1
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+    printf 'Dry run: would add to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover-status.sh lists owner check %s as closed. %s is unchanged.\n' \
+        "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK" "$PROGRESS"
+    exit 0
 fi
 
 append_entry "$PROGRESS"

@@ -50,11 +50,12 @@ jobs:
               if [ -s drill.log ]; then
                 echo
                 echo "Paste this entry into \`progress.md\` so \`scripts/handover-status.sh\` records the"
-                echo "pass. A person must paste it: the workflow has only read permission and never"
+                echo "pass, or save this block as \`drill.log\` and run \`scripts/record-drill-pass.sh\`."
+                echo "A person must paste or run it: the workflow has only read permission and never"
                 echo "changes the repository."
                 echo
                 echo '```markdown'
-                sed -n '/^### .* (local owner drill passed)$/,$p' drill.log
+                sed -n '/^all requested local owner drill checks passed$/,$p' drill.log
                 echo '```'
               fi
             else

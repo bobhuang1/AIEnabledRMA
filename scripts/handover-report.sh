@@ -11,6 +11,7 @@
 #   scripts/handover-report.sh --env-file prod.env --progress progress.md
 #   scripts/handover-report.sh --fast            # value shapes only
 #   scripts/handover-report.sh --today 2026-12-22
+#   scripts/handover-report.sh --since 2026-12-15   # only checks closed on or after that day
 #   scripts/handover-report.sh --record          # append the final record when ready
 #
 # Options:
@@ -18,6 +19,7 @@
 #   --progress <file>    progress log to read and append, default progress.md
 #   --fast               check value shapes only: skip the corpus review and the Dataverse validator
 #   --today <YYYY-MM-DD> the UTC day used for the pass age check and the record, default today
+#   --since <YYYY-MM-DD> show only owner checks closed on or after that day
 #   --record             append the final record to progress.md when handover is ready; exit 1
 #                        and leave progress.md unchanged when it is not
 #
@@ -37,6 +39,7 @@ ENV_FILE=prod.env
 MAX_AGE_DAYS=30
 FAST=0
 RECORD=0
+SINCE=""
 TODAY=$(date -u +%F)
 
 usage() {
@@ -50,6 +53,7 @@ while [ "$#" -gt 0 ]; do
         --progress) [ "$#" -ge 2 ] || usage 2; PROGRESS=$2; shift 2 ;;
         --fast) FAST=1; shift ;;
         --record) RECORD=1; shift ;;
+        --since) [ "$#" -ge 2 ] || usage 2; SINCE=$2; shift 2 ;;
         --today) [ "$#" -ge 2 ] || usage 2; TODAY=$2; shift 2 ;;
         -h|--help) usage 0 ;;
         *) echo "handover-report: unknown option $1" >&2; usage 2 ;;
@@ -61,6 +65,13 @@ done
     || { echo "handover-report: --today must be YYYY-MM-DD" >&2; exit 2; }
 TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
     || { echo "handover-report: --today $TODAY is not a valid day" >&2; exit 2; }
+SINCE_EPOCH=""
+if [ -n "$SINCE" ]; then
+    [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+        || { echo "handover-report: --since must be YYYY-MM-DD" >&2; exit 2; }
+    SINCE_EPOCH=$(handover_date_to_epoch "$SINCE") \
+        || { echo "handover-report: --since $SINCE is not a valid day" >&2; exit 2; }
+fi
 
 state_args=(--state --env-file "$ENV_FILE")
 if [ "$FAST" = 1 ]; then
@@ -72,6 +83,7 @@ report=()
 check_sections=()
 open_checks=0
 set_values=0
+hidden_closed=0
 while IFS= read -r title; do
     title=${title%$'\r'}
     [ -n "$title" ] || continue
@@ -79,6 +91,18 @@ while IFS= read -r title; do
     state=$(printf '%s\n' "$value_states" | awk -v n="$number" '$1 == n { print $2 }')
     closed=$(handover_latest_closed_heading "$PROGRESS" "$number")
     if [ -n "$closed" ]; then
+        if [ -n "$SINCE" ]; then
+            closed_date=${closed#\#\#\# }
+            closed_date=${closed_date%% *}
+            closed_epoch=""
+            if [[ "$closed_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+                closed_epoch=$(handover_date_to_epoch "$closed_date") || closed_epoch=""
+            fi
+            if [ -z "$closed_epoch" ] || [ "$closed_epoch" -lt "$SINCE_EPOCH" ]; then
+                hidden_closed=$((hidden_closed + 1))
+                continue
+            fi
+        fi
         proof=$(handover_closed_proof "$PROGRESS" "$number")
         check_sections+=("### $title - closed" "" "- Closed: ${closed#\#\#\# }" "- Proof: ${proof:-see $PROGRESS}" "")
     else
@@ -125,6 +149,9 @@ if [ "$ready" = true ]; then
     report+=("Status: ready - every owner check is closed and every local drill has a fresh recorded pass." "")
 else
     report+=("Status: not ready - $open_checks owner check(s) open ($set_values with values set), $missing local drill(s) with no record, $stale stale pass(es)." "")
+fi
+if [ -n "$SINCE" ]; then
+    report+=("Only owner checks closed on or after $SINCE are shown (closed earlier: $hidden_closed)." "")
 fi
 report+=("## Owner checks" "")
 report+=("${check_sections[@]}")

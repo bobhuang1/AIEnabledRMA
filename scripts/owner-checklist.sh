@@ -8,7 +8,7 @@
 # Usage:
 #   scripts/owner-checklist.sh
 #   scripts/owner-checklist.sh prod.env --alert-env /etc/aienabledrma/alert.env
-#   scripts/owner-checklist.sh --env-file prod.env --reviewer "Real Reviewer Name"
+#   scripts/owner-checklist.sh --env-file prod.env --only 4
 #   scripts/owner-checklist.sh --only 2 prod.env   # ready progress.md entry when check 2 is SET
 #   scripts/owner-checklist.sh --state prod.env
 #
@@ -44,7 +44,6 @@ cd "$REPO_ROOT"
 
 ENV_FILE=prod.env
 ALERT_ENV=/etc/aienabledrma/alert.env
-REVIEWER=""
 ONLY=""
 STATE_ONLY=0
 FAST=0
@@ -58,7 +57,6 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --env-file) [ "$#" -ge 2 ] || usage 2; ENV_FILE=$2; shift 2 ;;
         --alert-env) [ "$#" -ge 2 ] || usage 2; ALERT_ENV=$2; shift 2 ;;
-        --reviewer) [ "$#" -ge 2 ] || usage 2; REVIEWER=$2; shift 2 ;;
         --only)
             [ "$#" -ge 2 ] || usage 2
             ONLY=$2
@@ -206,15 +204,10 @@ run_check_4() {
         set -e
     fi
     docs_team_files=$(grep -rl '^reviewed_by:[[:space:]]*docs-team[[:space:]]*$' knowledge-base --include='*.md' 2>/dev/null | sort || true)
-    local synthetic_reviewer
-    synthetic_reviewer=$(printf '%s\n' "$docs_team_files" | head -n 1)
-    if [ -n "${REVIEWER:-}" ] && is_synthetic_reviewer "$REVIEWER"; then
-        corpus_missing=$(append_missing "$corpus_missing" "--reviewer must be a real person's name, not '$REVIEWER'")
-    fi
     if [ "$corpus_status" != 0 ]; then
         corpus_missing=$(append_missing "$corpus_missing" "re-read every CHANGED or NEW article, then sign it")
     fi
-    if [ -n "$synthetic_reviewer" ]; then
+    if [ -n "$docs_team_files" ]; then
         corpus_missing=$(append_missing "$corpus_missing" "a named reviewer (the articles still name docs-team)")
     fi
     states[4]=SET
@@ -222,11 +215,7 @@ run_check_4() {
         states[4]=OPEN
     fi
     missing[4]=$corpus_missing
-    if [ -n "$REVIEWER" ]; then
-        commands[4]="scripts/corpus-sign.sh --env-file \"$ENV_FILE\" --by \"$REVIEWER\" --apply"
-    else
-        commands[4]="scripts/corpus-sign.sh --env-file \"$ENV_FILE\" --by \"<reviewer-name>\" --apply"
-    fi
+    commands[4]="scripts/corpus-sign.sh --env-file \"$ENV_FILE\" --by \"<reviewer-name>\" --apply"
     proofs[4]="scripts/corpus-review.sh"
     look_for[4]="exit 0 after signing the reviewed articles"
 }

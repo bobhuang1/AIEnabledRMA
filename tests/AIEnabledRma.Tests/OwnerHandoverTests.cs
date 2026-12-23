@@ -1560,6 +1560,216 @@ public sealed class OwnerHandoverTests
         }
     }
 
+    [Fact]
+    public void The_handover_status_next_option_prints_the_first_open_check_and_its_command()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-next-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-21 (owner check 1 closed)\n\n"
+                + "- Owner check 1 closed: trial preflight passed.\n\n"
+                + "### 2026-12-21 (owner check 3 closed)\n\n"
+                + "- Owner check 3 closed: eval entry appended.\n");
+            var progressArgument = progress.Replace('\\', '/');
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument,
+                    "--next", "--fast",
+                ]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains(
+                "Next owner check: 2. Stripe test-mode run and webhook (values missing)",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "Run: scripts/owner-checklist.sh --only 2 --env-file deploy/prod.env.example",
+                output,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Local drills", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("Owner checks (docs/operations.md#owner-handover):", output, StringComparison.Ordinal);
+
+            var (badFormatExit, _, badFormatError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--progress", progressArgument, "--next", "--format", "json"]);
+            Assert.Equal(2, badFormatExit);
+            Assert.Contains("--next cannot be combined", badFormatError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_close_helper_dry_run_prints_the_entry_and_leaves_progress_unchanged()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-close-dry-run-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(progress, "# notes\n");
+            var progressArgument = progress.Replace('\\', '/');
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var before = File.ReadAllText(progress);
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                [
+                    "3", "--proof", "the hosted provider run appended one entry",
+                    "--progress", progressArgument, "--dry-run",
+                ]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains("Dry run: would add to", output, StringComparison.Ordinal);
+            Assert.Contains($"### {today} (owner check 3 closed)", output, StringComparison.Ordinal);
+            Assert.Contains(
+                "- Owner check 3 closed: the hosted provider run appended one entry.",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains("lists owner check 3 as closed", output, StringComparison.Ordinal);
+            Assert.Contains("is unchanged.", output, StringComparison.Ordinal);
+            Assert.Equal(before, File.ReadAllText(progress));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_handover_report_since_option_shows_only_checks_closed_on_or_after_the_day()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-since-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-15 (owner check 1 closed)\n\n"
+                + "- Owner check 1 closed: old proof.\n\n"
+                + "### 2026-12-21 (owner check 2 closed)\n\n"
+                + "- Owner check 2 closed: recent proof.\n");
+            var progressArgument = progress.Replace('\\', '/');
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument,
+                    "--fast", "--today", "2026-12-22", "--since", "2026-12-21",
+                ]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains(
+                "Only owner checks closed on or after 2026-12-21 are shown (closed earlier: 1).",
+                output,
+                StringComparison.Ordinal);
+            Assert.Contains("### 2. Stripe test-mode run and webhook - closed", output, StringComparison.Ordinal);
+            Assert.Contains("- Proof: Owner check 2 closed: recent proof.", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("### 1. Trial hostname, mailbox, DNS and TLS - closed", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("old proof", output, StringComparison.Ordinal);
+
+            var (badExit, _, badError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                ["--progress", progressArgument, "--since", "2026-13-40"]);
+            Assert.Equal(2, badExit);
+            Assert.Contains("--since 2026-13-40 is not a valid day", badError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_full_handover_path_closes_all_checks_records_the_drills_and_reports_ready()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-e2e-");
+
+        try
+        {
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(progress, "# notes\n");
+            var progressArgument = progress.Replace('\\', '/');
+
+            for (var number = 1; number <= 6; number++)
+            {
+                var (closeExit, _, closeError) = TestRepo.RunScript(
+                    "scripts/close-owner-check.sh",
+                    [
+                        number.ToString(CultureInfo.InvariantCulture),
+                        "--proof", $"the closing proof for check {number} printed ok",
+                        "--progress", progressArgument,
+                    ]);
+                Assert.True(closeExit == 0, closeError);
+            }
+
+            var (nextExit, nextOutput, nextError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--env-file", "deploy/prod.env.example", "--progress", progressArgument, "--next"]);
+            Assert.Equal(0, nextExit);
+            Assert.Equal(string.Empty, nextError);
+            Assert.Contains("All six owner checks are closed.", nextOutput, StringComparison.Ordinal);
+
+            var log = new StringBuilder();
+            log.Append("all requested local owner drill checks passed\n\n");
+            log.Append("Record this pass in progress.md:\n\n");
+            log.Append($"### {today} (local owner drill passed)\n\n");
+            foreach (var drill in HandoverDrills())
+            {
+                log.Append($"- `{drill}` passed in the local owner drill.\n");
+            }
+
+            var (drillExit, drillOutput, drillError) = TestRepo.RunScript(
+                "scripts/record-drill-pass.sh",
+                ["--log", "-", "--progress", progressArgument],
+                standardInput: log.ToString());
+            Assert.True(drillExit == 0, drillError);
+            Assert.Contains("drill pass(es)", drillOutput, StringComparison.Ordinal);
+
+            var (statusExit, statusOutput, statusError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument, "--fast", "--strict",
+                ]);
+            Assert.Equal(0, statusExit);
+            Assert.Equal(string.Empty, statusError);
+            Assert.Contains("0 owner check(s) open", statusOutput, StringComparison.Ordinal);
+
+            var (reportExit, reportOutput, reportError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument, "--fast", "--today", today, "--record",
+                ]);
+            Assert.Equal(0, reportExit);
+            Assert.Equal(string.Empty, reportError);
+            Assert.Contains("Status: ready - every owner check is closed", reportOutput, StringComparison.Ordinal);
+            Assert.Contains("Appended the final handover record", reportOutput, StringComparison.Ordinal);
+            var recorded = File.ReadAllText(progress);
+            Assert.Equal(1, TestRepo.CountOccurrences(recorded, $"### {today} (owner handover complete)"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static string[] HandoverDrills()
     {
         var library = TestRepo.Script("handover-lib.sh");

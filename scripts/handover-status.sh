@@ -18,6 +18,7 @@
 #   scripts/handover-status.sh --strict            # exit 1 while handover is not ready
 #   scripts/handover-status.sh --format json       # one JSON object instead of the text view
 #   scripts/handover-status.sh --today 2026-12-22  # pin the UTC day used for the pass age check
+#   scripts/handover-status.sh --next             # the first open check and the command to run it
 #
 # Options:
 #   --env-file <file>    env file for the value state, default prod.env
@@ -29,10 +30,12 @@
 #   --format <text|json> output format, default text. JSON prints the same data as one object;
 #                        with --closed-only it holds the owner checks only
 #   --today <YYYY-MM-DD> the UTC day used for the pass age check, default today
+#   --next               print the first open check, its value state and the command to run it;
+#                        exits 0 even when checks are open; not with --closed-only or --format json
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
 # 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option, a bad
-# day or missing perl for --format json.
+# day, missing perl for --format json, or --next with --closed-only or --format json.
 
 set -euo pipefail
 
@@ -49,6 +52,7 @@ STRICT=0
 FAST=0
 CLOSED_ONLY=0
 FORMAT=text
+NEXT=0
 TODAY=$(date -u +%F)
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -56,6 +60,7 @@ while [ "$#" -gt 0 ]; do
         --env-file) [ "$#" -ge 2 ] || { echo "handover-status: --env-file needs a file" >&2; exit 2; }; ENV_FILE=$2; shift 2 ;;
         --fast) FAST=1; shift ;;
         --closed-only) CLOSED_ONLY=1; shift ;;
+        --next) NEXT=1; shift ;;
         --strict) STRICT=1; shift ;;
         --format)
             [ "$#" -ge 2 ] || { echo "handover-status: --format needs text or json" >&2; exit 2; }
@@ -77,6 +82,11 @@ done
     || { echo "handover-status: --today must be YYYY-MM-DD" >&2; exit 2; }
 TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
     || { echo "handover-status: --today $TODAY is not a valid day" >&2; exit 2; }
+
+if [ "$NEXT" = 1 ] && { [ "$CLOSED_ONLY" = 1 ] || [ "$FORMAT" = json ]; }; then
+    echo "handover-status: --next cannot be combined with --closed-only or --format json" >&2
+    exit 2
+fi
 
 # Print one JSON string. perl JSON::PP owns the escaping, as in scripts/nightly-alert.sh; bash
 # pattern replacement does not double backslashes on every bash, including Git Bash.
@@ -130,6 +140,28 @@ while IFS= read -r title; do
         fi
     fi
 done < <(handover_owner_check_titles)
+
+if [ "$NEXT" = 1 ]; then
+    next_index=""
+    for i in "${!check_numbers[@]}"; do
+        if [ -z "${check_closed[$i]}" ]; then
+            next_index=$i
+            break
+        fi
+    done
+    if [ -z "$next_index" ]; then
+        printf 'All six owner checks are closed.\n'
+    else
+        if [ "${check_values[$next_index]}" = SET ]; then
+            label="values set"
+        else
+            label="values missing"
+        fi
+        printf 'Next owner check: %s (%s)\n' "${check_titles[$next_index]}" "$label"
+        printf 'Run: scripts/owner-checklist.sh --only %s --env-file %s\n' "${check_numbers[$next_index]}" "$ENV_FILE"
+    fi
+    exit 0
+fi
 
 drill_scripts=()
 drill_states=()
