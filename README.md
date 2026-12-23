@@ -1429,11 +1429,15 @@ check has its values set. `scripts/close-owner-check.sh <n> --proof "<what the p
 appends that entry and checks that `scripts/handover-status.sh` sees it. `scripts/handover-status.sh`
 summarizes each check's value state and closed record and the latest recorded local drill pass;
 `--fast` checks value shapes only (no corpus review or Dataverse validator), `--closed-only` prints
-only the closed records, and `--strict` exits 1 while a check is open, a drill has no pass or a pass
-is older than 30 days. `scripts/second-host-preflight.sh prod.env` checks the pull values and
+only the closed records, `--format json` prints the same data as one JSON object, `--today` pins the
+day used for the pass age check, and `--strict` exits 1 while a check is open, a drill has no pass
+or a pass is older than 30 days. `scripts/handover-report.sh` prints the closed and open checks and
+the local drills, and its `--record` option appends the final record when handover is ready.
+`scripts/second-host-preflight.sh prod.env` checks the pull values and
 registry override for check 6. Local proofs that need no owner account are in the runbook, and
 `scripts/local-owner-drill.sh` runs them together: the corpus-signing, local-registry, fake
-Dataverse and fake Stripe API drills, plus a local alert-route proof. A weekly scheduled workflow
+Dataverse and fake Stripe API drills, plus a local alert-route proof. `scripts/record-drill-pass.sh`
+appends the ready entry from a saved drill log. A weekly scheduled workflow
 also runs the local drills and writes the ready `progress.md` entry into its run summary for a
 person to paste.
 
@@ -1464,7 +1468,8 @@ person to paste.
   project name, then removes it), so a value the example forgot, or a service the current host refuses, fails
   the gate instead of a deployment.
 - `scripts/trial-preflight.sh prod.env` checks a trial env before a slow build: required values, placeholders,
-  real distinct hostnames, a real mailbox, the alert receiver, DNS and the compose resolve.
+  real distinct hostnames, a real mailbox, the alert receiver, DNS and the compose resolve. It also
+  refuses an env file that is tracked by git or accessible to other users.
   `scripts/verify-proxy.sh` runs the committed `deploy/Caddyfile` with Caddy's internal CA and two local
   upstreams to prove both HTTPS front doors without public DNS or ACME.
 - In Production every host refuses a development database password, an empty password, or a placeholder

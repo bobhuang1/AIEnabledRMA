@@ -64,3 +64,28 @@ is_synthetic_reviewer() {
         *) return 1 ;;
     esac
 }
+
+# True when the file is in a git index. ls-files runs from the file's own directory, so a file
+# outside a checkout is not tracked.
+file_is_tracked_by_git() {
+    local file=$1 dir base
+    command -v git >/dev/null 2>&1 || return 1
+    dir=$(cd "$(dirname "$file")" 2>/dev/null && pwd) || return 1
+    base=$(basename "$file")
+    git -C "$dir" ls-files --error-unmatch -- "$base" >/dev/null 2>&1
+}
+
+# True when other users (not the owner, not the group) can read, write or execute the file. On
+# Windows file systems the permission bits are not meaningful, so the check is off there.
+file_is_other_accessible() {
+    local file=$1 mode
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) return 1 ;;
+    esac
+    mode=$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null) || return 1
+    [ -n "$mode" ] || return 1
+    case "${mode: -1}" in
+        [1-7]) return 0 ;;
+        *) return 1 ;;
+    esac
+}

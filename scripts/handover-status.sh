@@ -16,22 +16,30 @@
 #   scripts/handover-status.sh --closed-only       # only each check's closed or open record
 #   scripts/handover-status.sh --closed-only --strict   # exit 1 while any check is open
 #   scripts/handover-status.sh --strict            # exit 1 while handover is not ready
+#   scripts/handover-status.sh --format json       # one JSON object instead of the text view
+#   scripts/handover-status.sh --today 2026-12-22  # pin the UTC day used for the pass age check
 #
 # Options:
-#   --env-file <file>   env file for the value state, default prod.env
-#   --progress <file>   progress log to read, default progress.md
-#   --fast              check value shapes only: skip the corpus review and the Dataverse validator
-#   --closed-only       print only each check's closed or open record; skip values and drills
-#   --strict            exit 1 while a check is open, a drill has no record or a pass is stale;
-#                       with --closed-only, exit 1 while any check is open
+#   --env-file <file>    env file for the value state, default prod.env
+#   --progress <file>    progress log to read, default progress.md
+#   --fast               check value shapes only: skip the corpus review and the Dataverse validator
+#   --closed-only        print only each check's closed or open record; skip values and drills
+#   --strict             exit 1 while a check is open, a drill has no record or a pass is stale;
+#                        with --closed-only, exit 1 while any check is open
+#   --format <text|json> output format, default text. JSON prints the same data as one object;
+#                        with --closed-only it holds the owner checks only
+#   --today <YYYY-MM-DD> the UTC day used for the pass age check, default today
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
-# 1 with --strict when handover is not ready; 2 for a missing progress file or a bad option.
+# 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option or a bad day.
 
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+
+# shellcheck source=scripts/handover-lib.sh
+. "$REPO_ROOT/scripts/handover-lib.sh"
 
 PROGRESS=progress.md
 ENV_FILE=prod.env
@@ -39,6 +47,8 @@ MAX_AGE_DAYS=30
 STRICT=0
 FAST=0
 CLOSED_ONLY=0
+FORMAT=text
+TODAY=$(date -u +%F)
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --progress) [ "$#" -ge 2 ] || { echo "handover-status: --progress needs a file" >&2; exit 2; }; PROGRESS=$2; shift 2 ;;
@@ -46,6 +56,15 @@ while [ "$#" -gt 0 ]; do
         --fast) FAST=1; shift ;;
         --closed-only) CLOSED_ONLY=1; shift ;;
         --strict) STRICT=1; shift ;;
+        --format)
+            [ "$#" -ge 2 ] || { echo "handover-status: --format needs text or json" >&2; exit 2; }
+            case "$2" in
+                text|json) FORMAT=$2 ;;
+                *) echo "handover-status: --format must be text or json" >&2; exit 2 ;;
+            esac
+            shift 2
+            ;;
+        --today) [ "$#" -ge 2 ] || { echo "handover-status: --today needs a YYYY-MM-DD day" >&2; exit 2; }; TODAY=$2; shift 2 ;;
         -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
         *) echo "handover-status: unknown option $1" >&2; exit 2 ;;
     esac
@@ -53,50 +72,209 @@ done
 
 [ -f "$PROGRESS" ] || { echo "handover-status: $PROGRESS does not exist" >&2; exit 2; }
 
-TODAY_EPOCH=$(date -u -d "$(date -u +%F)" +%s)
+[[ "$TODAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    || { echo "handover-status: --today must be YYYY-MM-DD" >&2; exit 2; }
+TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
+    || { echo "handover-status: --today $TODAY is not a valid day" >&2; exit 2; }
 
-. "$REPO_ROOT/scripts/handover-lib.sh"
-
-owner_check_titles() {
-    awk '
-        /^## Owner handover/ { inside=1; next }
-        inside && /^## / { exit }
-        inside && /^### [1-6]\. / { sub(/^### /, ""); print }
-    ' docs/operations.md
+json_escape() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=$(printf '%s' "$text" | tr -d '[:cntrl:]')
+    printf '"%s"' "$text"
 }
 
-print_owner_checks() {
-    local with_values=$1 title number closed value_state
-    while IFS= read -r title; do
-        title=${title%$'\r'}
-        [ -n "$title" ] || continue
-        number=${title%%.*}
-        closed=$(handover_latest_closed_heading "$PROGRESS" "$number")
+json_string_or_null() {
+    if [ -z "${1:-}" ]; then
+        printf 'null'
+    else
+        json_escape "$1"
+    fi
+}
+
+value_states=""
+if [ "$CLOSED_ONLY" = 0 ]; then
+    state_args=(--state --env-file "$ENV_FILE")
+    if [ "$FAST" = 1 ]; then
+        state_args+=(--fast)
+    fi
+    value_states=$(bash scripts/owner-checklist.sh "${state_args[@]}")
+fi
+
+check_numbers=()
+check_titles=()
+check_closed=()
+check_values=()
+open_checks=0
+set_values=0
+while IFS= read -r title; do
+    title=${title%$'\r'}
+    [ -n "$title" ] || continue
+    number=${title%%.*}
+    closed=$(handover_latest_closed_heading "$PROGRESS" "$number")
+    state=""
+    if [ "$CLOSED_ONLY" = 0 ]; then
+        state=$(printf '%s\n' "$value_states" | awk -v n="$number" '$1 == n { print $2 }')
+    fi
+    check_numbers+=("$number")
+    check_titles+=("$title")
+    check_closed+=("$closed")
+    check_values+=("$state")
+    if [ -z "$closed" ]; then
+        open_checks=$((open_checks + 1))
+        if [ "$state" = SET ]; then
+            set_values=$((set_values + 1))
+        fi
+    fi
+done < <(handover_owner_check_titles)
+
+drill_scripts=()
+drill_states=()
+drill_headings=()
+drill_reasons=()
+recorded=0
+stale=0
+missing=0
+if [ "$CLOSED_ONLY" = 0 ]; then
+    for drill in "${HANDOVER_DRILLS[@]}"; do
+        heading=$(handover_latest_pass_heading "$PROGRESS" "$drill")
+        state=missing
+        reason=""
+        if [ -n "$heading" ]; then
+            recorded=$((recorded + 1))
+            reason=$(handover_pass_stale_reason "$heading" "$TODAY_EPOCH" "$MAX_AGE_DAYS")
+            if [ -n "$reason" ]; then
+                state=stale
+                stale=$((stale + 1))
+            else
+                state=passed
+            fi
+        else
+            heading=""
+            missing=$((missing + 1))
+        fi
+        drill_scripts+=("$drill")
+        drill_states+=("$state")
+        drill_headings+=("$heading")
+        drill_reasons+=("$reason")
+    done
+fi
+
+ready=false
+if [ "$open_checks" -eq 0 ]; then
+    if [ "$CLOSED_ONLY" = 1 ] || { [ "$missing" -eq 0 ] && [ "$stale" -eq 0 ]; }; then
+        ready=true
+    fi
+fi
+
+if [ "$FORMAT" = json ]; then
+    printf '{\n'
+    printf '  "ready": %s,\n' "$ready"
+    printf '  "today": %s,\n' "$(json_escape "$TODAY")"
+    printf '  "max_age_days": %s,\n' "$MAX_AGE_DAYS"
+    printf '  "progress": %s,\n' "$(json_escape "$PROGRESS")"
+    printf '  "open_checks": %s,\n' "$open_checks"
+    if [ "$CLOSED_ONLY" = 1 ]; then
+        printf '  "set_values": null,\n'
+    else
+        printf '  "set_values": %s,\n' "$set_values"
+    fi
+    printf '  "owner_checks": [\n'
+    count=${#check_numbers[@]}
+    for i in "${!check_numbers[@]}"; do
+        number=${check_numbers[$i]}
+        closed=${check_closed[$i]}
+        if [ -n "$closed" ]; then
+            closed_json=true
+            closed_label=$(json_string_or_null "${closed#\#\#\# }")
+            proof=$(handover_closed_proof "$PROGRESS" "$number")
+            proof_json=$(json_string_or_null "$proof")
+        else
+            closed_json=false
+            closed_label=null
+            proof_json=null
+        fi
+        state_json=null
+        if [ -n "${check_values[$i]}" ]; then
+            case "${check_values[$i]}" in
+                SET) state_json='"set"' ;;
+                *) state_json='"missing"' ;;
+            esac
+        fi
+        sep=","
+        [ "$i" -lt $((count - 1)) ] || sep=""
+        printf '    {"number": %s, "title": %s, "closed": %s, "closed_heading": %s, "closed_proof": %s, "values": %s}%s\n' \
+            "$number" "$(json_escape "${check_titles[$i]}")" "$closed_json" "$closed_label" "$proof_json" "$state_json" "$sep"
+    done
+    printf '  ],\n'
+    if [ "$CLOSED_ONLY" = 1 ]; then
+        printf '  "recorded_drills": null,\n'
+        printf '  "stale_drills": null,\n'
+        printf '  "missing_drills": null,\n'
+        printf '  "local_drills": null\n'
+    else
+        printf '  "recorded_drills": %s,\n' "$recorded"
+        printf '  "stale_drills": %s,\n' "$stale"
+        printf '  "missing_drills": %s,\n' "$missing"
+        printf '  "local_drills": [\n'
+        count=${#drill_scripts[@]}
+        for i in "${!drill_scripts[@]}"; do
+            state=${drill_states[$i]}
+            heading=${drill_headings[$i]}
+            if [ -n "$heading" ]; then
+                heading_json=$(json_escape "${heading#\#\#\# }")
+            else
+                heading_json=null
+            fi
+            sep=","
+            [ "$i" -lt $((count - 1)) ] || sep=""
+            printf '    {"script": %s, "state": %s, "heading": %s, "reason": %s}%s\n' \
+                "$(json_escape "${drill_scripts[$i]}")" "$(json_escape "$state")" \
+                "$heading_json" "$(json_string_or_null "${drill_reasons[$i]}")" "$sep"
+        done
+        printf '  ]\n'
+    fi
+    printf '}\n'
+else
+    printf 'Owner checks (docs/operations.md#owner-handover):\n'
+    for i in "${!check_numbers[@]}"; do
+        title=${check_titles[$i]}
+        closed=${check_closed[$i]}
         if [ -n "$closed" ]; then
             printf '  closed %s  (%s)\n' "$title" "${closed#\#\#\# }"
-            continue
-        fi
-        open_checks=$((open_checks + 1))
-        if [ "$with_values" = 0 ]; then
+        elif [ "$CLOSED_ONLY" = 1 ]; then
             printf '  open   %s\n' "$title"
-            continue
-        fi
-        value_state=$(printf '%s\n' "$value_states" | awk -v n="$number" '$1 == n { print $2 }')
-        if [ "$value_state" = SET ]; then
+        elif [ "${check_values[$i]}" = SET ]; then
             printf '  open   %s  (values set)\n' "$title"
-            set_values=$((set_values + 1))
         else
             printf '  open   %s  (values missing)\n' "$title"
         fi
-    done < <(owner_check_titles)
-}
+    done
 
-printf 'Owner checks (docs/operations.md#owner-handover):\n'
-open_checks=0
-set_values=0
-value_states=""
+    if [ "$CLOSED_ONLY" = 0 ]; then
+        printf '\nLocal drills (latest recorded pass in %s):\n' "$PROGRESS"
+        for i in "${!drill_scripts[@]}"; do
+            state=${drill_states[$i]}
+            heading=${drill_headings[$i]}
+            label=${heading#\#\#\# }
+            case "$state" in
+                passed) printf '  passed     %s  (%s)\n' "${drill_scripts[$i]}" "$label" ;;
+                stale) printf '  stale      %s  (%s; %s)\n' "${drill_scripts[$i]}" "$label" "${drill_reasons[$i]}" ;;
+                *) printf '  no record  %s\n' "${drill_scripts[$i]}" ;;
+            esac
+        done
+
+        printf '\n%d owner check(s) open (%d with values set); %d of %d local drills have a recorded pass.\n' \
+            "$open_checks" "$set_values" "$recorded" "${#HANDOVER_DRILLS[@]}"
+        if [ "$stale" -gt 0 ]; then
+            printf 'warning: %d local drill pass(es) are stale (older than %s day(s), undated or in the future); rerun the drill and record the new pass.\n' \
+                "$stale" "$MAX_AGE_DAYS"
+        fi
+    fi
+fi
+
 if [ "$CLOSED_ONLY" = 1 ]; then
-    print_owner_checks 0
     if [ "$STRICT" = 1 ] && [ "$open_checks" -gt 0 ]; then
         printf 'handover-status: not ready: %d owner check(s) open.\n' "$open_checks" >&2
         exit 1
@@ -104,44 +282,7 @@ if [ "$CLOSED_ONLY" = 1 ]; then
     exit 0
 fi
 
-state_args=(--state --env-file "$ENV_FILE")
-if [ "$FAST" = 1 ]; then
-    state_args+=(--fast)
-fi
-value_states=$(bash scripts/owner-checklist.sh "${state_args[@]}")
-
-print_owner_checks 1
-
-printf '\nLocal drills (latest recorded pass in %s):\n' "$PROGRESS"
-recorded=0
-stale=0
-missing=0
-for drill in "${HANDOVER_DRILLS[@]}"; do
-    heading=$(handover_latest_pass_heading "$PROGRESS" "$drill")
-    if [ -n "$heading" ]; then
-        recorded=$((recorded + 1))
-        label=${heading#\#\#\# }
-        stale_reason=$(handover_pass_stale_reason "$heading" "$TODAY_EPOCH" "$MAX_AGE_DAYS")
-        if [ -n "$stale_reason" ]; then
-            printf '  stale      %s  (%s; %s)\n' "$drill" "$label" "$stale_reason"
-            stale=$((stale + 1))
-        else
-            printf '  passed     %s  (%s)\n' "$drill" "$label"
-        fi
-    else
-        printf '  no record  %s\n' "$drill"
-        missing=$((missing + 1))
-    fi
-done
-
-printf '\n%d owner check(s) open (%d with values set); %d of %d local drills have a recorded pass.\n' \
-    "$open_checks" "$set_values" "$recorded" "${#HANDOVER_DRILLS[@]}"
-if [ "$stale" -gt 0 ]; then
-    printf 'warning: %d local drill pass(es) are stale (older than %s day(s), undated or in the future); rerun the drill and record the new pass.\n' \
-        "$stale" "$MAX_AGE_DAYS"
-fi
-
-if [ "$STRICT" = 1 ] && { [ "$open_checks" -gt 0 ] || [ "$missing" -gt 0 ] || [ "$stale" -gt 0 ]; }; then
+if [ "$STRICT" = 1 ] && [ "$ready" = false ]; then
     printf 'handover-status: not ready: %d owner check(s) open, %d local drill(s) with no record, %d stale pass(es).\n' \
         "$open_checks" "$missing" "$stale" >&2
     exit 1

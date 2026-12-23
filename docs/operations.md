@@ -244,7 +244,8 @@ scripts/verify-compose.sh              # resolves the pack without starting it
 
 `scripts/trial-preflight.sh` reports every missing value, placeholder, bad hostname or mailbox,
 non-https identity or model endpoint, placeholder Stripe key and missing or example alert receiver,
-then checks DNS for both hostnames and runs `verify-compose.sh`. Use `--skip-dns --skip-compose`
+then checks DNS for both hostnames and runs `verify-compose.sh`. It also fails when `prod.env` or
+the alert env file is tracked by git or accessible to other users. Use `--skip-dns --skip-compose`
 for an offline check. `scripts/verify-proxy.sh` proves the committed `deploy/Caddyfile` serves the
 Web and MCP hosts over HTTPS with a trusted certificate: it runs the pinned Caddy image with its
 internal CA against two local upstream stubs. CI runs it after `verify-alerts.sh`.
@@ -639,7 +640,8 @@ what each check needs; `scripts/handover-status.sh` is the source of the current
 No real hostname, mailbox, reviewer name or credential is stored in this repository: the values in
 `deploy/prod.env.example` are published examples and the hosts refuse them by name. Replace each
 example with the owner's real value, keep `prod.env` and `/etc/aienabledrma/alert.env` out of git,
-and run the commands from `/srv/aienabledrma` on the Linux host.
+make them private to their owner and group (`chmod 600 prod.env`), and run the commands from
+`/srv/aienabledrma` on the Linux host.
 
 Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints
 every missing value for each check and one copyable command per check. Add `--only <n>` to work on
@@ -654,7 +656,12 @@ or open record of each check and runs no value check. A drill counts as a pass o
 name and `passed` are in the same sentence of the entry. A pass older than 30 days, with no valid
 heading date or with a future heading date is marked stale, and `--strict` exits 1 while a check is
 open, a local drill has no recorded pass or a pass is stale. With `--closed-only`, `--strict` exits
-1 while any check is open.
+1 while any check is open. `--format json` prints the same data as one JSON object for a script,
+and `--today <YYYY-MM-DD>` pins the day used for the pass age check (default today UTC).
+`scripts/handover-report.sh` prints the report: each closed check with its date and proof, each
+open check with its value state and each local drill's latest pass. Add `--record` to append the
+final `owner handover complete` entry to `progress.md` when every check is closed and every local
+drill has a fresh pass; otherwise it exits 1 and leaves `progress.md` unchanged.
 
 | Check | Owner | Needed value or account | Closing proof |
 |---|---|---|---|
@@ -670,8 +677,10 @@ append one `###` entry to `progress.md` whose body says `Owner check <n> closed`
 `scripts/handover-status.sh` lists the check as closed. Use `--proof -` to read the proof text from
 standard input; the helper folds line breaks onto one line. It refuses text that looks like a key,
 token or other long secret value: write what the proof printed, not the credential. The helper
-checks the entry on a temporary copy first, so a failed check leaves `progress.md` unchanged. You
-can also add the entry by hand, with the date, the command and what it printed. For example:
+checks the entry on a temporary copy first, so a failed check leaves `progress.md` unchanged. After
+the append it lists the owner checks still open, in order, and warns when check 2 closes while
+check 1 is still open. You can also add the entry by hand, with the date, the command and what it
+printed. For example:
 
 ```markdown
 ### 2026-12-21 (owner check 5 closed)
@@ -705,7 +714,8 @@ Run in order:
 
 ```bash
 cd /srv/aienabledrma
-set -a; . prod.env; set +a
+RMA_WEB_HOST=$(sed -n 's/^RMA_WEB_HOST=//p' prod.env)
+RMA_MCP_HOST=$(sed -n 's/^RMA_MCP_HOST=//p' prod.env)
 getent hosts "$RMA_WEB_HOST" "$RMA_MCP_HOST"       # both names must print an address
 scripts/trial-preflight.sh prod.env
 scripts/verify-compose.sh
@@ -956,7 +966,10 @@ pack deploy and rollback) and `scripts/with-age.sh scripts/restore-drill.sh`. Us
 not close an owner check, but they prove the paths around it. The local certificate test is for
 the front door path; production TLS still needs the owner DNS names in check 1. On success the
 drill prints a ready `progress.md` entry with the date and one `passed` line for each drill it
-ran; paste it into `progress.md` so `scripts/handover-status.sh` shows the pass. The weekly
+ran; paste it into `progress.md` so `scripts/handover-status.sh` shows the pass. To append the
+entry from a saved log instead, run `scripts/local-owner-drill.sh > drill.log 2>&1` and then
+`scripts/record-drill-pass.sh`; the helper refuses a log without the success line and checks the
+new entry on a temporary copy first. The weekly
 `.github/workflows/local-rehearsals-scheduled.yml` workflow runs
 `scripts/local-owner-drill.sh --skip-pack --skip-restore` on a schedule and on demand and writes
 the ready entry into the run summary. A person must paste that entry into `progress.md`; the
@@ -997,7 +1010,7 @@ Run each proof on the Linux host (or the monitoring host where noted) before lau
 | Restore drill | `scripts/with-age.sh scripts/restore-drill.sh` | `all restore-drill checks passed` |
 | Rollback rehearsal | `scripts/release-rehearsal.sh` | `all release-rehearsal checks passed` |
 | Local drills | `scripts/local-owner-drill.sh` | `all requested local owner drill checks passed` |
-| Stripe test-mode run | `set -a; . prod.env; set +a; scripts/fake-stripe-webhook.sh --url "https://$RMA_WEB_HOST/payments/stripe/webhook"` | `HTTP 200`, then a dashboard test event and a paid test return |
+| Stripe test-mode run | `STRIPE_WEBHOOK_SECRET=$(sed -n 's/^STRIPE_WEBHOOK_SECRET=//p' prod.env) scripts/fake-stripe-webhook.sh --url "https://$(sed -n 's/^RMA_WEB_HOST=//p' prod.env)/payments/stripe/webhook"` | `HTTP 200`, then a dashboard test event and a paid test return |
 | Hosted eval | `scripts/record-measurement.sh triage ...` | one reviewed entry appended to `eval/triage-golden.json` |
 | Signed corpus | `scripts/corpus-review.sh` | exit 0 after `scripts/corpus-sign.sh --env-file prod.env --by "<reviewer-name>" --apply` |
 | Dataverse dry run | `kb-cases --dataverse --report ...` | report keys reviewed before `--publish --approve ...` |

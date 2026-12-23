@@ -3,7 +3,8 @@
 # Check a trial deployment's env file before the first start. The hosts refuse example values at
 # startup, but that refusal happens after the images are built and the database starts. This
 # reports every missing or placeholder value, a bad hostname or mailbox, the alert receiver and
-# (when asked) DNS and the compose resolve first.
+# (when asked) DNS and the compose resolve first. It also fails when the env file or the alert env
+# file is tracked by git or accessible to other users.
 #
 # Usage:
 #   scripts/trial-preflight.sh prod.env
@@ -59,6 +60,25 @@ fail() {
 }
 
 [ -f "$ENV_FILE" ] || { echo "trial-preflight: $ENV_FILE does not exist" >&2; exit 2; }
+
+check_env_file() {
+    local file=$1
+    if file_is_tracked_by_git "$file"; then
+        fail "$file is not tracked by git" "it is in the git index; remove it with git rm --cached $file and keep it out of commits"
+    else
+        ok "$file is not tracked by git"
+    fi
+    if file_is_other_accessible "$file"; then
+        fail "$file is not accessible to other users" "other users can read, write or execute it; chmod 600 $file (or 640 for a shared group)"
+    else
+        ok "$file is not accessible to other users"
+    fi
+}
+
+check_env_file "$ENV_FILE"
+if [ -f "$ALERT_ENV" ]; then
+    check_env_file "$ALERT_ENV"
+fi
 
 # The env file is the operator's own file, the same one compose reads with --env-file.
 set -a

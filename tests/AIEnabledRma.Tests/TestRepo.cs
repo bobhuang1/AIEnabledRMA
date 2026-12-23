@@ -78,6 +78,41 @@ internal static class TestRepo
         }
     }
 
+    public static void MakePrivate(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    public static (int ExitCode, string Output, string Error) RunCommand(
+        string command,
+        IEnumerable<string> arguments,
+        string? workingDirectory = null)
+    {
+        var start = new ProcessStartInfo(command)
+        {
+            WorkingDirectory = workingDirectory ?? RepositoryRoot(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"{command} could not be started.");
+
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode, output, error);
+    }
+
     public static (int ExitCode, string Output, string Error) RunScript(
         string script,
         string[] arguments,

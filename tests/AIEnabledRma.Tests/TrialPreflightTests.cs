@@ -18,6 +18,7 @@ public sealed class TrialPreflightTests
             var alert = Path.Combine(directory.FullName, "alert.env");
             WriteRealEnv(env);
             File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+            TestRepo.MakePrivate(alert);
 
             var (exit, output, error) = RunPreflight("--env-file", env, "--alert-env", alert, "--skip-dns", "--skip-compose");
 
@@ -122,6 +123,92 @@ public sealed class TrialPreflightTests
         Assert.Contains("run: ./scripts/verify-proxy.sh", workflow, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_preflight_refuses_an_env_file_that_is_tracked_or_accessible_to_other_users()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-preflight-perms-");
+
+        try
+        {
+            var env = Path.Combine(directory.FullName, "prod.env");
+            var alert = Path.Combine(directory.FullName, "alert.env");
+            WriteRealEnv(env);
+            File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+            TestRepo.MakePrivate(alert);
+            var envArgument = env.Replace('\\', '/');
+            var alertArgument = alert.Replace('\\', '/');
+
+            var (initExit, _, initError) = TestRepo.RunCommand(
+                "git", ["-c", "init.defaultBranch=main", "init", "-q"], directory.FullName);
+            Assert.True(initExit == 0, $"git init failed: {initError}");
+            var (addExit, _, addError) = TestRepo.RunCommand("git", ["add", "prod.env"], directory.FullName);
+            Assert.True(addExit == 0, $"git add failed: {addError}");
+
+            var (trackedExit, trackedOutput, trackedError) = RunPreflight(
+                "--env-file", envArgument, "--alert-env", alertArgument, "--skip-dns", "--skip-compose");
+
+            Assert.Equal(1, trackedExit);
+            var trackedText = trackedOutput + trackedError;
+            Assert.Contains($"FAIL  {envArgument} is not tracked by git", trackedText, StringComparison.Ordinal);
+            Assert.Contains("The trial is not ready.", trackedText, StringComparison.Ordinal);
+
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            var modeDirectory = Directory.CreateTempSubdirectory("rma-preflight-mode-");
+
+            try
+            {
+                var untrackedEnv = Path.Combine(modeDirectory.FullName, "prod.env");
+                var untrackedAlert = Path.Combine(modeDirectory.FullName, "alert.env");
+                WriteRealEnv(untrackedEnv);
+                File.WriteAllText(untrackedAlert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
+                var envPrivate = untrackedEnv.Replace('\\', '/');
+                var alertArgumentPath = untrackedAlert.Replace('\\', '/');
+
+                // The alert env file is readable by other users.
+                var (alertExit, alertOutput, alertError) = RunPreflight(
+                    "--env-file", envPrivate, "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                Assert.Equal(1, alertExit);
+                Assert.Contains(
+                    $"FAIL  {alertArgumentPath} is not accessible to other users",
+                    alertOutput + alertError,
+                    StringComparison.Ordinal);
+
+                // The env file is readable by other users.
+                File.SetUnixFileMode(
+                    untrackedEnv,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                TestRepo.MakePrivate(untrackedAlert);
+                var (envExit, envOutput, envError) = RunPreflight(
+                    "--env-file", envPrivate, "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                Assert.Equal(1, envExit);
+                Assert.Contains(
+                    $"FAIL  {envPrivate} is not accessible to other users",
+                    envOutput + envError,
+                    StringComparison.Ordinal);
+
+                // Both files private: the file checks pass.
+                TestRepo.MakePrivate(untrackedEnv);
+                var (cleanExit, cleanOutput, cleanError) = RunPreflight(
+                    "--env-file", envPrivate, "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                Assert.Equal(0, cleanExit);
+                Assert.Contains("The trial env is ready", cleanOutput, StringComparison.Ordinal);
+                Assert.Equal(string.Empty, cleanError);
+            }
+            finally
+            {
+                modeDirectory.Delete(recursive: true);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static void WriteRealEnv(string path)
     {
         File.WriteAllText(path, """
@@ -146,6 +233,7 @@ public sealed class TrialPreflightTests
             AI_BASE_URL=https://llm.rma-trial.net/v1
             AI_API_KEY=long-random-ai-key
             """);
+        TestRepo.MakePrivate(path);
     }
 
     private static (int ExitCode, string Output, string Error) RunPreflight(params string[] arguments) =>

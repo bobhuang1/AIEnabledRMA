@@ -6445,3 +6445,30 @@ work is committed on the local branch and not pushed.
   tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
   OperationsRunbookTests): 63 passed, 0 failed, 0 skipped. The full suite gate was not rerun
   after this review pass.
+
+### 2026-12-23 (handover follow-ups: portable dates, env file guards, reports and helpers)
+
+- **Status and alerts.** `scripts/handover-status.sh` accepts `--today <YYYY-MM-DD>` to pin the
+  pass age check and `--format json` for one machine-readable object. The fixed 2026-12-21 status
+  test pins `--today 2026-12-22`. `scripts/nightly-alert.sh` names the configured progress log in
+  the stale-pass issue title and body instead of hardcoding `progress.md`. Date parsing in
+  `scripts/handover-lib.sh` and `scripts/nightly-alert.sh` tries GNU `date -d` and falls back to
+  BSD and macOS `date -j` or `date -r`.
+- **Env file guards.** `scripts/validation-lib.sh` gains git-tracking and other-user access
+  checks. `scripts/trial-preflight.sh` fails when `prod.env` or the alert env file is tracked by
+  git or accessible to other users.
+- **Closing and recording.** `scripts/close-owner-check.sh` lists the owner checks still open in
+  order and warns when check 2 closes while check 1 is open. `scripts/record-drill-pass.sh`
+  appends the ready drill pass entry from a saved `drill.log` (or stdin) after checking the
+  success line, the drill names and the 30-day freshness rule on a temporary copy.
+- **Final report.** `scripts/handover-report.sh` prints closed checks with their proofs, open
+  checks with value state and local drills; `--record` appends the `owner handover complete`
+  entry only when handover is ready.
+- **Runbook and README.** Check 1 and the launch-checklist Stripe row read values from `prod.env`
+  with `sed` instead of sourcing it. The runbook and README describe the new options, scripts and
+  env file rules.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. One earlier
+  parallel focused run had a transient failure in an existing handover-status test and passed on
+  rerun. The full suite gate was not rerun after this pass.

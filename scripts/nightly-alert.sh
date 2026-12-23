@@ -132,17 +132,18 @@ close_if_open() {
 check_local_drill_passes() {
     local now=$1
     local progress=${HANDOVER_PROGRESS:-$REPO_ROOT/progress.md}
-    local title="Local drill pass stale: progress.md"
+    local log_name=${HANDOVER_PROGRESS:-progress.md}
+    local title="Local drill pass stale: ${log_name}"
     local today today_epoch drill heading label reason body
     local stale_count=0 stale_lines="" drill_count=${#HANDOVER_DRILLS[@]}
-    today=$(date -u -d "@${now}" +%F 2>/dev/null || date -u +%F)
-    today_epoch=$(date -u -d "$today" +%s)
+    today=$(handover_epoch_to_time "$now" '%F' || date -u +%F)
+    today_epoch=$(handover_date_to_epoch "$today")
 
     if [ ! -f "$progress" ]; then
         open_or_comment "$title" "$(printf '%s\n' \
-            "The local drill pass record '${progress}' is missing." \
+            "The local drill pass record '${log_name}' is missing." \
             "" \
-            "Run scripts/local-owner-drill.sh and paste the ready entry into progress.md.")"
+            "Run scripts/local-owner-drill.sh and paste the ready entry into ${log_name}.")"
         return
     fi
 
@@ -165,17 +166,17 @@ check_local_drill_passes() {
 
     if [ "$stale_count" -gt 0 ]; then
         body=$(printf '%s\n' \
-            "The local drill pass record in '${progress}' is missing or stale." \
+            "The local drill pass record in '${log_name}' is missing or stale." \
             "" \
             "${stale_lines}" \
-            "Run scripts/local-owner-drill.sh and paste the ready entry into progress.md so" \
+            "Run scripts/local-owner-drill.sh and paste the ready entry into ${log_name} so" \
             "scripts/handover-status.sh records a fresh pass within 30 days.")
         open_or_comment "$title" "$body"
         return
     fi
 
     close_if_open "$title" "$(printf '%s\n' \
-        "Every local drill in '${progress}' has a fresh recorded pass and the stale-pass alert is cleared." \
+        "Every local drill in '${log_name}' has a fresh recorded pass and the stale-pass alert is cleared." \
         "" \
         "- Drills: ${drill_count}" \
         "- Checked: ${today}")"
@@ -287,7 +288,7 @@ watchdog_mode() {
                 "" \
                 "- Last success: ${url:-unknown} at ${created}" \
                 "- Limit: every ${max_hours} hour(s)" \
-                "- Time: $(date -u -d "@${now}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)")
+                "- Time: $(handover_epoch_to_time "$now" '%Y-%m-%dT%H:%M:%SZ' || date -u +%Y-%m-%dT%H:%M:%SZ)")
             open_or_comment "$title" "$body"
             continue
         fi

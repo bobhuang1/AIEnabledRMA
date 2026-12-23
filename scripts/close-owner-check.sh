@@ -17,7 +17,9 @@
 # The proof text is folded onto one line and must not look like a key, token or other long value:
 # write what the proof printed, not the credential. The new entry is checked with
 # scripts/handover-status.sh --closed-only on a temporary copy before progress.md is changed, so a
-# failed check leaves progress.md unchanged and a retry is not refused as "already closed".
+# failed check leaves progress.md unchanged and a retry is not refused as "already closed". After
+# the append it lists the owner checks still open, in order, and warns when check 2 closes while
+# check 1 is still open.
 #
 # Exit: 0 when the temporary check lists the entry as closed and the entry is appended;
 # 1 when the temporary check does not list the entry as closed (progress.md is unchanged); 2 for
@@ -112,6 +114,12 @@ is_listed_closed() {
     printf '%s\n' "$status" | grep -E "^  closed ${CHECK}\." >/dev/null
 }
 
+open_check_numbers() {
+    local file=$1
+    bash scripts/handover-status.sh --closed-only --progress "$file" \
+        | awk '/^  open   [1-6]\./ { number = $2; sub(/\./, "", number); printf "%s%s", sep, number; sep = ", " }'
+}
+
 if is_listed_closed "$PROGRESS"; then
     echo "close-owner-check: owner check ${CHECK} is already recorded as closed in $PROGRESS" >&2
     exit 2
@@ -143,3 +151,15 @@ append_entry "$PROGRESS"
 
 printf 'Added to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover-status.sh lists owner check %s as closed.\n' \
     "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK"
+
+open_list=$(open_check_numbers "$PROGRESS")
+if [ -z "$open_list" ]; then
+    printf 'All six owner checks are closed.\n'
+else
+    printf 'Owner checks still open: %s.\n' "$open_list"
+    if [ "$CHECK" = 2 ]; then
+        case ",$open_list," in
+            *,1,*) printf 'warning: check 2 uses the hostname and TLS from check 1, which is still open.\n' ;;
+        esac
+    fi
+fi

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
-# Shared rules for the owner handover: the local drill list, the progress.md heading checks and
-# the stale-pass rule. scripts/handover-status.sh and scripts/nightly-alert.sh source this file;
-# the tests read the drill list from here.
+# Shared rules for the owner handover: the local drill list, the owner check titles, the
+# progress.md heading checks, the stale-pass rule and date rules that work with GNU and BSD date.
+# scripts/handover-status.sh, scripts/nightly-alert.sh, scripts/close-owner-check.sh,
+# scripts/record-drill-pass.sh and scripts/handover-report.sh source this file; the tests read the
+# drill list from here. The sourcing script sets REPO_ROOT first.
 
 HANDOVER_DRILLS=(
     scripts/verify-proxy.sh
@@ -16,6 +18,31 @@ HANDOVER_DRILLS=(
     scripts/corpus-sign.sh
 )
 
+# Print the six owner check titles from the Owner handover section of docs/operations.md, in order.
+handover_owner_check_titles() {
+    awk '
+        /^## Owner handover/ { inside=1; next }
+        inside && /^## / { exit }
+        inside && /^### [1-6]\. / { sub(/^### /, ""); print }
+    ' "$REPO_ROOT/docs/operations.md"
+}
+
+# Convert a YYYY-MM-DD UTC date to seconds since the epoch. GNU date takes -d; BSD and macOS
+# date take -j with a format.
+handover_date_to_epoch() {
+    local day=$1
+    date -u -d "$day" +%s 2>/dev/null \
+        || date -u -j -f '%Y-%m-%d %H:%M:%S' "$day 00:00:00" +%s 2>/dev/null
+}
+
+# Format seconds since the epoch as a UTC time with the given strftime format. GNU date takes
+# -d @epoch; BSD and macOS date take -r epoch.
+handover_epoch_to_time() {
+    local epoch=$1 format=$2
+    date -u -d "@$epoch" "+$format" 2>/dev/null \
+        || date -u -r "$epoch" "+$format" 2>/dev/null
+}
+
 # Print the latest "### " heading whose body says "Owner check <n> closed" (case-insensitive).
 # A heading of level 1 to 3 ends the current body; only "###" headings are candidates.
 handover_latest_closed_heading() {
@@ -24,9 +51,31 @@ handover_latest_closed_heading() {
         function check() {
             if (head != "" && index(tolower(body), needle) > 0) last = head
         }
-        /^#{1,3} / { check(); head = ($0 ~ /^### /) ? $0 : ""; body=""; next }
-        { body = body " " $0 }
+        /^#{1,3} / { gsub(/\r$/, ""); check(); head = ($0 ~ /^### /) ? $0 : ""; body=""; next }
+        { gsub(/\r$/, ""); body = body " " $0 }
         END { check(); print last }
+    ' "$file"
+}
+
+# Print the proof line of the latest "Owner check <n> closed" entry: the first list line in the
+# body that names the check as closed, with the list marker removed. Print nothing when none.
+handover_closed_proof() {
+    local file=$1 number=$2
+    awk -v needle="owner check ${number} closed" '
+        function check() {
+            if (head != "" && index(tolower(body), needle) > 0) proof = line_proof
+        }
+        /^#{1,3} / { gsub(/\r$/, ""); check(); head = ($0 ~ /^### /) ? $0 : ""; body=""; line_proof=""; next }
+        {
+            gsub(/\r$/, "")
+            body = body " " $0
+            if (line_proof == "" && $0 ~ /^[[:space:]]*[-*][[:space:]]+/) {
+                line = $0
+                sub(/^[[:space:]]*[-*][[:space:]]+/, "", line)
+                if (index(tolower(line), needle) > 0) line_proof = line
+            }
+        }
+        END { check(); print proof }
     ' "$file"
 }
 
@@ -53,8 +102,8 @@ handover_latest_pass_heading() {
                 }
             }
         }
-        /^#{1,3} / { check(); head = ($0 ~ /^### /) ? $0 : ""; body=""; next }
-        { body = body " " $0 }
+        /^#{1,3} / { gsub(/\r$/, ""); check(); head = ($0 ~ /^### /) ? $0 : ""; body=""; next }
+        { gsub(/\r$/, ""); body = body " " $0 }
         END { check(); print last }
     ' "$file"
 }
@@ -67,7 +116,7 @@ handover_pass_stale_reason() {
     local heading_date=${label%% *}
     local epoch age
     if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
-        && epoch=$(date -u -d "$heading_date" +%s 2>/dev/null); then
+        && epoch=$(handover_date_to_epoch "$heading_date"); then
         age=$(( (today_epoch - epoch) / 86400 ))
         if [ "$age" -lt 0 ]; then
             printf 'future heading date'

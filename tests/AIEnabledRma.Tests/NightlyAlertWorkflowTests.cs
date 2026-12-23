@@ -201,7 +201,7 @@ public sealed class NightlyAlertWorkflowTests
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
 
-            var progress = WriteProgress(directory.FullName, "2026-11-01");
+            var progress = WriteProgress(directory.FullName, "2026-11-01", "custom-drill-log.md");
             var env = new Dictionary<string, string>
             {
                 ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -212,13 +212,14 @@ public sealed class NightlyAlertWorkflowTests
 
             Assert.Equal(0, first.ExitCode);
             var issue = Assert.Single(github.Issues);
-            Assert.Equal("Local drill pass stale: progress.md", issue.Title);
+            Assert.Equal($"Local drill pass stale: {progress.Replace('\\', '/')}", issue.Title);
+            Assert.Contains("custom-drill-log.md", issue.Body, StringComparison.Ordinal);
             Assert.Equal("open", issue.State);
             Assert.Contains("missing or stale", issue.Body, StringComparison.Ordinal);
             Assert.Contains("scripts/local-owner-drill.sh", issue.Body, StringComparison.Ordinal);
             Assert.Contains("day(s) old, limit 30", issue.Body, StringComparison.Ordinal);
 
-            WriteProgress(directory.FullName, "2026-12-15");
+            WriteProgress(directory.FullName, "2026-12-15", "custom-drill-log.md");
 
             var second = await RunScriptAsync(github, ["watchdog"], env);
 
@@ -290,9 +291,9 @@ public sealed class NightlyAlertWorkflowTests
         };
     }
 
-    private static string WriteProgress(string directory, string date)
+    private static string WriteProgress(string directory, string date, string fileName = "progress.md")
     {
-        var progress = Path.Combine(directory, "progress.md");
+        var progress = Path.Combine(directory, fileName);
         var lines = new StringBuilder();
         lines.Append($"### {date} (local owner drill passed)\n\n");
         foreach (var drill in HandoverDrills())
