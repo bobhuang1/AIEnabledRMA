@@ -148,7 +148,7 @@ if [ "$RECORD" = 1 ]; then
     if [ -s "$PROGRESS" ] && [ -n "$(tail -c 1 "$PROGRESS")" ]; then
         printf '\n' >>"$PROGRESS"
     fi
-    printf '\n%s\n\n- All six owner checks are closed in %s.\n- All %d local drills have a fresh recorded pass (date, limit %s days).\n- The report above lists each check's closing proof.\n' \
+    printf '\n%s\n\n- All six owner checks are closed in %s.\n- All %d local drills have a fresh recorded pass (date, limit %s days).\n- The report above lists the closing proof of each check.\n' \
         "$record_heading" "$PROGRESS" "${#HANDOVER_DRILLS[@]}" "$MAX_AGE_DAYS" >>"$PROGRESS"
     printf '\nAppended the final handover record to %s:\n\n%s\n' "$PROGRESS" "$record_heading"
 fi
