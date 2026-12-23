@@ -89,7 +89,43 @@ internal static class TestRepo
     public static (int ExitCode, string Output, string Error) RunCommand(
         string command,
         IEnumerable<string> arguments,
-        string? workingDirectory = null)
+        string? workingDirectory = null) =>
+        Run(command, arguments, workingDirectory, configure: null, standardInput: null);
+
+    public static (int ExitCode, string Output, string Error) RunScript(
+        string script,
+        string[] arguments,
+        Dictionary<string, string>? environment = null,
+        string? standardInput = null,
+        string? workingDirectory = null) =>
+        Run(
+            "bash",
+            arguments.Prepend(script),
+            workingDirectory,
+            start =>
+            {
+                start.RedirectStandardInput = standardInput is not null;
+                foreach (var name in EnvironmentNamesToRemove)
+                {
+                    start.Environment.Remove(name);
+                }
+
+                if (environment is not null)
+                {
+                    foreach (var (name, value) in environment)
+                    {
+                        start.Environment[name] = value;
+                    }
+                }
+            },
+            standardInput);
+
+    private static (int ExitCode, string Output, string Error) Run(
+        string command,
+        IEnumerable<string> arguments,
+        string? workingDirectory,
+        Action<ProcessStartInfo>? configure,
+        string? standardInput)
     {
         var start = new ProcessStartInfo(command)
         {
@@ -98,6 +134,7 @@ internal static class TestRepo
             RedirectStandardError = true,
         };
 
+        configure?.Invoke(start);
         foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
@@ -105,50 +142,6 @@ internal static class TestRepo
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException($"{command} could not be started.");
-
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, output, error);
-    }
-
-    public static (int ExitCode, string Output, string Error) RunScript(
-        string script,
-        string[] arguments,
-        Dictionary<string, string>? environment = null,
-        string? standardInput = null,
-        string? workingDirectory = null)
-    {
-        var start = new ProcessStartInfo("bash")
-        {
-            WorkingDirectory = workingDirectory ?? RepositoryRoot(),
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = standardInput is not null,
-        };
-
-        start.ArgumentList.Add(script);
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        foreach (var name in EnvironmentNamesToRemove)
-        {
-            start.Environment.Remove(name);
-        }
-
-        if (environment is not null)
-        {
-            foreach (var (name, value) in environment)
-            {
-                start.Environment[name] = value;
-            }
-        }
-
-        using var process = Process.Start(start)
-            ?? throw new InvalidOperationException("bash could not be started.");
 
         if (standardInput is not null)
         {

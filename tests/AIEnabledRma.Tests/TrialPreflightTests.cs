@@ -197,6 +197,15 @@ public sealed class TrialPreflightTests
                 Assert.Equal(0, cleanExit);
                 Assert.Contains("The trial env is ready", cleanOutput, StringComparison.Ordinal);
                 Assert.Equal(string.Empty, cleanError);
+
+                // A symlink to a private env file keeps the target's permissions.
+                var link = Path.Combine(modeDirectory.FullName, "link.env");
+                File.CreateSymbolicLink(link, untrackedEnv);
+                var (linkExit, linkOutput, linkError) = RunPreflight(
+                    "--env-file", link.Replace('\\', '/'), "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                Assert.Equal(0, linkExit);
+                Assert.Contains("The trial env is ready", linkOutput, StringComparison.Ordinal);
+                Assert.Equal(string.Empty, linkError);
             }
             finally
             {

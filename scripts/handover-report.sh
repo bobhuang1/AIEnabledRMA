@@ -140,7 +140,7 @@ if [ "$RECORD" = 1 ]; then
     fi
 
     record_heading="### $TODAY (owner handover complete)"
-    if grep -Fqx "$record_heading" "$PROGRESS"; then
+    if tr -d '\r' < "$PROGRESS" | grep -Fqx -- "$record_heading"; then
         printf '\nThe final handover record for %s is already in %s.\n' "$TODAY" "$PROGRESS"
         exit 0
     fi

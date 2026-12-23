@@ -1286,7 +1286,7 @@ public sealed class OwnerHandoverTests
             File.WriteAllText(
                 progress,
                 "### 2026-12-21 (owner check 2 closed)\n\n"
-                + "- Owner check 2 closed: the report said \"ready\" for C:\\backup.\n"
+                + "- Owner check 2 closed: the report said \"ready\"\tfor C:\\backup.\n"
                 + "- `scripts/rehearse-dataverse.sh` passed.\n");
             var progressArgument = progress.Replace('\\', '/');
 
@@ -1316,7 +1316,7 @@ public sealed class OwnerHandoverTests
             Assert.True(checks[1].GetProperty("closed").GetBoolean());
             Assert.Equal("2026-12-21 (owner check 2 closed)", checks[1].GetProperty("closed_heading").GetString());
             Assert.Contains(
-                "the report said \"ready\" for C:\\backup",
+                "the report said \"ready\"\tfor C:\\backup",
                 checks[1].GetProperty("closed_proof").GetString(),
                 StringComparison.Ordinal);
 
@@ -1454,6 +1454,20 @@ public sealed class OwnerHandoverTests
             Assert.Equal(0, againExit);
             Assert.Equal(string.Empty, againError);
             Assert.Contains("already in", againOutput, StringComparison.Ordinal);
+            Assert.Equal(1, TestRepo.CountOccurrences(File.ReadAllText(ready), "### 2026-12-22 (owner handover complete)"));
+
+            // A CRLF progress file must not get a second record for the same day.
+            File.WriteAllText(ready, recordedText.ReplaceLineEndings("\r\n"));
+            var (crlfExit, crlfOutput, crlfError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", readyArgument,
+                    "--fast", "--today", "2026-12-22", "--record",
+                ]);
+            Assert.Equal(0, crlfExit);
+            Assert.Equal(string.Empty, crlfError);
+            Assert.Contains("already in", crlfOutput, StringComparison.Ordinal);
             Assert.Equal(1, TestRepo.CountOccurrences(File.ReadAllText(ready), "### 2026-12-22 (owner handover complete)"));
         }
         finally

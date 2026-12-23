@@ -31,7 +31,8 @@
 #   --today <YYYY-MM-DD> the UTC day used for the pass age check, default today
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
-# 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option or a bad day.
+# 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option, a bad
+# day or missing perl for --format json.
 
 set -euo pipefail
 
@@ -77,12 +78,13 @@ done
 TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
     || { echo "handover-status: --today $TODAY is not a valid day" >&2; exit 2; }
 
+# Print one JSON string. perl JSON::PP owns the escaping, as in scripts/nightly-alert.sh; bash
+# pattern replacement does not double backslashes on every bash, including Git Bash.
 json_escape() {
-    local text=$1
-    text=${text//\\/\\\\}
-    text=${text//\"/\\\"}
-    text=$(printf '%s' "$text" | tr -d '[:cntrl:]')
-    printf '"%s"' "$text"
+    JSON_TEXT=$1 perl -MJSON::PP -e '
+        my $text = $ENV{JSON_TEXT} // "";
+        print JSON::PP->new->encode($text);
+    '
 }
 
 json_string_or_null() {
@@ -169,6 +171,8 @@ if [ "$open_checks" -eq 0 ]; then
 fi
 
 if [ "$FORMAT" = json ]; then
+    command -v perl >/dev/null 2>&1 \
+        || { echo "handover-status: perl is required for --format json" >&2; exit 2; }
     printf '{\n'
     printf '  "ready": %s,\n' "$ready"
     printf '  "today": %s,\n' "$(json_escape "$TODAY")"

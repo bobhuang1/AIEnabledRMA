@@ -6489,3 +6489,11 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite` exited 0 on `bc29771`: **1340 tests passed, 0 failed,
   0 skipped**; the dependency audit is clean. Wall time 1871 s (31 min 11 s). Log:
   `artifacts/verify-all-20261223T034332Z-958793.log`.
+
+### 2026-12-23 (fresh-eyes review of 9dbde78)
+
+- **JSON output.** `json_escape` in `scripts/handover-status.sh` now escapes with `perl JSON::PP`, the same writer `scripts/nightly-alert.sh` uses. Bash pattern replacement did not double backslashes on Git Bash, so `C:\backup` came out as a `\b` escape that parsed to a backspace. `--format json` now exits 2 when perl is missing. The JSON test now covers a quote, a backslash and a tab in a proof.
+- **Record guard.** `scripts/handover-report.sh --record` ignores CR when it checks `progress.md` for an existing record for the day, so a CRLF log does not get a second record. The report test covers a CRLF log.
+- **Env file access.** `file_is_other_accessible` in `scripts/validation-lib.sh` now runs `stat -L`, so a symlink is checked through to its target. The preflight test covers a symlink to a private env file.
+- **Test helper.** `TestRepo.RunCommand` and `RunScript` now share one private process runner. Behavior is unchanged.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests, OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. Host Git Bash JSON output parsed with `perl JSON::PP` and kept the backslash and quote. The full suite gate was not rerun after this pass.

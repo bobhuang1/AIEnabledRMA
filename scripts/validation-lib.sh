@@ -75,14 +75,15 @@ file_is_tracked_by_git() {
     git -C "$dir" ls-files --error-unmatch -- "$base" >/dev/null 2>&1
 }
 
-# True when other users (not the owner, not the group) can read, write or execute the file. On
-# Windows file systems the permission bits are not meaningful, so the check is off there.
+# True when other users (not the owner, not the group) can read, write or execute the file. A
+# symlink is checked through to its target. On Windows file systems the permission bits are not
+# meaningful, so the check is off there.
 file_is_other_accessible() {
     local file=$1 mode
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*) return 1 ;;
     esac
-    mode=$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null) || return 1
+    mode=$(stat -L -c '%a' "$file" 2>/dev/null || stat -L -f '%Lp' "$file" 2>/dev/null) || return 1
     [ -n "$mode" ] || return 1
     case "${mode: -1}" in
         [1-7]) return 0 ;;
