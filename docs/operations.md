@@ -656,10 +656,10 @@ or open record of each check and runs no value check. A drill counts as a pass o
 name and `passed` are in the same sentence of the entry. A pass older than 30 days, with no valid
 heading date or with a future heading date is marked stale, and `--strict` exits 1 while a check is
 open, a local drill has no recorded pass or a pass is stale. With `--closed-only`, `--strict` exits
-1 while any check is open. `--format json` prints the same data as one JSON object for a script,
+1 while any check is open. `--format json` prints the same data as one JSON object for a script; it needs `perl` and exits 2 when `perl` is missing,
 and `--today <YYYY-MM-DD>` pins the day used for the pass age check (default today UTC).
-`scripts/handover-report.sh` prints the report: each closed check with its date and proof, each
-open check with its value state and each local drill's latest pass. Add `--record` to append the
+`--next` prints the first open check, its value state and the command to run it. `scripts/handover-report.sh` prints the report: each closed check with its date and proof, each
+open check with its value state and each local drill's latest pass. Add `--since <YYYY-MM-DD>` to show only the checks closed on or after that day. Add `--record` to append the
 final `owner handover complete` entry to `progress.md` when every check is closed and every local
 drill has a fresh pass; otherwise it exits 1 and leaves `progress.md` unchanged.
 
@@ -675,7 +675,7 @@ drill has a fresh pass; otherwise it exits 1 and leaves `progress.md` unchanged.
 When a check closes, run `scripts/close-owner-check.sh <n> --proof "<what the proof printed>"` to
 append one `###` entry to `progress.md` whose body says `Owner check <n> closed` and to check that
 `scripts/handover-status.sh` lists the check as closed. Use `--proof -` to read the proof text from
-standard input; the helper folds line breaks onto one line. It refuses text that looks like a key,
+standard input; the helper folds line breaks onto one line. Add `--dry-run` to print the entry and leave `progress.md` unchanged. It refuses text that looks like a key,
 token or other long secret value: write what the proof printed, not the credential. The helper
 checks the entry on a temporary copy first, so a failed check leaves `progress.md` unchanged. After
 the append it lists the owner checks still open, in order, and warns when check 2 closes while
@@ -972,7 +972,7 @@ entry from a saved log instead, run `scripts/local-owner-drill.sh > drill.log 2>
 new entry on a temporary copy first. The weekly
 `.github/workflows/local-rehearsals-scheduled.yml` workflow runs
 `scripts/local-owner-drill.sh --skip-pack --skip-restore` on a schedule and on demand and writes
-the ready entry into the run summary. A person must paste that entry into `progress.md`; the
+the ready entry into the run summary. A person must paste that entry into `progress.md`, or save the block as `drill.log` and run `scripts/record-drill-pass.sh`; the
 workflow has read-only permission and never changes the repository. `progress.md` keeps older
 drill records as history. A pass turns stale 30 days after its heading date, so run the drill
 again and paste the new entry to refresh it. The daily `nightly-alert` watchdog opens an issue when
