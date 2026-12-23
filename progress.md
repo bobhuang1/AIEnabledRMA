@@ -6497,3 +6497,9 @@ work is committed on the local branch and not pushed.
 - **Env file access.** `file_is_other_accessible` in `scripts/validation-lib.sh` now runs `stat -L`, so a symlink is checked through to its target. The preflight test covers a symlink to a private env file.
 - **Test helper.** `TestRepo.RunCommand` and `RunScript` now share one private process runner. Behavior is unchanged.
 - **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests, OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. Host Git Bash JSON output parsed with `perl JSON::PP` and kept the backslash and quote. The full suite gate was not rerun after this pass.
+
+### 2026-12-23 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `1f994af`: **1340 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 981 s (16 min 21 s). Log:
+  `artifacts/verify-all-20261223T163122Z-969870.log`.
