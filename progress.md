@@ -6503,3 +6503,24 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite` exited 0 on `1f994af`: **1340 tests passed, 0 failed,
   0 skipped**; the dependency audit is clean. Wall time 981 s (16 min 21 s). Log:
   `artifacts/verify-all-20261223T163122Z-969870.log`.
+
+### 2026-12-23 (handover next, dry-run, since options and review cuts)
+
+- **Changes.** `scripts/handover-status.sh --next` prints the first open check and the
+  `scripts/owner-checklist.sh --only <n>` command to run. `scripts/close-owner-check.sh --dry-run`
+  prints the entry and leaves `progress.md` unchanged. `scripts/handover-report.sh --since <day>`
+  shows only checks closed on or after that day. The cut: `scripts/owner-checklist.sh` no longer
+  has the `--reviewer` option, which no script, test or doc used. The weekly drills workflow now
+  prints from the drill success line through the ready entry, so
+  `scripts/record-drill-pass.sh` can read the saved block. `docs/operations.md`, `README.md` and
+  `docs/owner-request.md` describe the new options; `docs/operations.md` and `README.md` also say
+  that `--format json` needs `perl`.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 76 passed, 0 failed, 0 skipped. New tests cover
+  `--next`, `--dry-run`, `--since` and one end-to-end path that closes all six checks, records the
+  drill passes, passes `--strict` and appends the final record.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `ab750fc`: **1344 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 4363 s (1 h 12 min 43 s). Log:
+  `artifacts/verify-all-20261223T194713Z-986941.log`. Another project's gate ran on the same
+  machine at the same time, so this run was slower than earlier gates.
