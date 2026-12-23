@@ -1432,7 +1432,7 @@ summarizes each check's value state and closed record and the latest recorded lo
 only the closed records, `--next` prints the first open check and its command, `--format json` prints the same data as one JSON object (it needs `perl`), `--today` pins the
 day used for the pass age check, and `--strict` exits 1 while a check is open, a drill has no pass
 or a pass is older than 30 days. `scripts/handover-report.sh` prints the closed and open checks and
-the local drills, its `--since <YYYY-MM-DD>` option shows only the checks closed on or after that day, and its `--record` option appends the final record when handover is ready.
+the local drills, its `--since <YYYY-MM-DD>` option shows only the checks closed on or after that day (a closure with no valid heading date stays shown), and its `--record` option appends the final record when handover is ready; `--since` cannot be used with `--record`.
 `scripts/second-host-preflight.sh prod.env` checks the pull values and
 registry override for check 6. Local proofs that need no owner account are in the runbook, and
 `scripts/local-owner-drill.sh` runs them together: the corpus-signing, local-registry, fake

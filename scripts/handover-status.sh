@@ -18,7 +18,8 @@
 #   scripts/handover-status.sh --strict            # exit 1 while handover is not ready
 #   scripts/handover-status.sh --format json       # one JSON object instead of the text view
 #   scripts/handover-status.sh --today 2026-12-22  # pin the UTC day used for the pass age check
-#   scripts/handover-status.sh --next             # the first open check and the command to run it
+#   scripts/handover-status.sh --next             # the first open check and the command to run it;
+#                                                 # not with --closed-only, --format json or --strict
 #
 # Options:
 #   --env-file <file>    env file for the value state, default prod.env
@@ -31,11 +32,12 @@
 #                        with --closed-only it holds the owner checks only
 #   --today <YYYY-MM-DD> the UTC day used for the pass age check, default today
 #   --next               print the first open check, its value state and the command to run it;
-#                        exits 0 even when checks are open; not with --closed-only or --format json
+#                        exits 0 even when checks are open; not with --closed-only, --format json
+#                        or --strict
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
 # 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option, a bad
-# day, missing perl for --format json, or --next with --closed-only or --format json.
+# day, missing perl for --format json, or --next with --closed-only, --format json or --strict.
 
 set -euo pipefail
 
@@ -83,8 +85,8 @@ done
 TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
     || { echo "handover-status: --today $TODAY is not a valid day" >&2; exit 2; }
 
-if [ "$NEXT" = 1 ] && { [ "$CLOSED_ONLY" = 1 ] || [ "$FORMAT" = json ]; }; then
-    echo "handover-status: --next cannot be combined with --closed-only or --format json" >&2
+if [ "$NEXT" = 1 ] && { [ "$CLOSED_ONLY" = 1 ] || [ "$FORMAT" = json ] || [ "$STRICT" = 1 ]; }; then
+    echo "handover-status: --next cannot be combined with --closed-only, --format json or --strict" >&2
     exit 2
 fi
 

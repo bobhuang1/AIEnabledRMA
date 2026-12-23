@@ -1602,6 +1602,15 @@ public sealed class OwnerHandoverTests
                 ["--progress", progressArgument, "--next", "--format", "json"]);
             Assert.Equal(2, badFormatExit);
             Assert.Contains("--next cannot be combined", badFormatError, StringComparison.Ordinal);
+
+            foreach (var option in new[] { "--closed-only", "--strict" })
+            {
+                var (badExit, _, badError) = TestRepo.RunScript(
+                    "scripts/handover-status.sh",
+                    ["--progress", progressArgument, "--next", option]);
+                Assert.Equal(2, badExit);
+                Assert.Contains("--next cannot be combined", badError, StringComparison.Ordinal);
+            }
         }
         finally
         {
@@ -1619,7 +1628,6 @@ public sealed class OwnerHandoverTests
             var progress = Path.Combine(directory.FullName, "progress.md");
             File.WriteAllText(progress, "# notes\n");
             var progressArgument = progress.Replace('\\', '/');
-            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var before = File.ReadAllText(progress);
 
             var (exit, output, error) = TestRepo.RunScript(
@@ -1632,13 +1640,29 @@ public sealed class OwnerHandoverTests
             Assert.Equal(0, exit);
             Assert.Equal(string.Empty, error);
             Assert.Contains("Dry run: would add to", output, StringComparison.Ordinal);
-            Assert.Contains($"### {today} (owner check 3 closed)", output, StringComparison.Ordinal);
+            AssertHasTodayHeading(output, "(owner check 3 closed)");
             Assert.Contains(
                 "- Owner check 3 closed: the hosted provider run appended one entry.",
                 output,
                 StringComparison.Ordinal);
             Assert.Contains("lists owner check 3 as closed", output, StringComparison.Ordinal);
             Assert.Contains("is unchanged.", output, StringComparison.Ordinal);
+            Assert.Equal(before, File.ReadAllText(progress));
+
+            // The dry run of check 2 shows the same order warning as the real run.
+            var (twoExit, twoOutput, twoError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                [
+                    "2", "--proof", "the webhook answered 200",
+                    "--progress", progressArgument, "--dry-run",
+                ]);
+            Assert.Equal(0, twoExit);
+            Assert.Equal(string.Empty, twoError);
+            Assert.Contains("Dry run: would add to", twoOutput, StringComparison.Ordinal);
+            Assert.Contains(
+                "warning: check 2 uses the hostname and TLS from check 1, which is still open.",
+                twoOutput,
+                StringComparison.Ordinal);
             Assert.Equal(before, File.ReadAllText(progress));
         }
         finally
@@ -1674,9 +1698,10 @@ public sealed class OwnerHandoverTests
             Assert.Equal(0, exit);
             Assert.Equal(string.Empty, error);
             Assert.Contains(
-                "Only owner checks closed on or after 2026-12-21 are shown (closed earlier: 1).",
+                "Owner checks closed before 2026-12-21 are hidden (closed earlier: 1).",
                 output,
                 StringComparison.Ordinal);
+            Assert.DoesNotContain("no valid heading date", output, StringComparison.Ordinal);
             Assert.Contains("### 2. Stripe test-mode run and webhook - closed", output, StringComparison.Ordinal);
             Assert.Contains("- Proof: Owner check 2 closed: recent proof.", output, StringComparison.Ordinal);
             Assert.DoesNotContain("### 1. Trial hostname, mailbox, DNS and TLS - closed", output, StringComparison.Ordinal);
@@ -1687,6 +1712,47 @@ public sealed class OwnerHandoverTests
                 ["--progress", progressArgument, "--since", "2026-13-40"]);
             Assert.Equal(2, badExit);
             Assert.Contains("--since 2026-13-40 is not a valid day", badError, StringComparison.Ordinal);
+
+            // Recording with --since would append a record whose report hides earlier checks.
+            var before = File.ReadAllText(progress);
+            var (recordExit, _, recordError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument, "--fast", "--since", "2026-12-21", "--record",
+                ]);
+            Assert.Equal(2, recordExit);
+            Assert.Contains("--since cannot be combined with --record", recordError, StringComparison.Ordinal);
+            Assert.Equal(before, File.ReadAllText(progress));
+
+            // A closure with no valid heading date is not old: it stays shown and is counted.
+            var undated = Path.Combine(directory.FullName, "undated.md");
+            File.WriteAllText(
+                undated,
+                "### undated notes (owner check 1 closed)\n\n"
+                + "- Owner check 1 closed: proof with no day.\n\n"
+                + "### 2026-12-15 (owner check 2 closed)\n\n"
+                + "- Owner check 2 closed: old proof.\n");
+            var (undatedExit, undatedOutput, undatedError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", undated.Replace('\\', '/'),
+                    "--fast", "--today", "2026-12-22", "--since", "2026-12-21",
+                ]);
+            Assert.Equal(0, undatedExit);
+            Assert.Equal(string.Empty, undatedError);
+            Assert.Contains(
+                "Owner checks closed before 2026-12-21 are hidden (closed earlier: 1).",
+                undatedOutput,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "Closures with no valid heading date are shown (1).",
+                undatedOutput,
+                StringComparison.Ordinal);
+            Assert.Contains("### 1. Trial hostname, mailbox, DNS and TLS - closed", undatedOutput, StringComparison.Ordinal);
+            Assert.Contains("- Proof: Owner check 1 closed: proof with no day.", undatedOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("old proof", undatedOutput, StringComparison.Ordinal);
         }
         finally
         {
@@ -1701,7 +1767,7 @@ public sealed class OwnerHandoverTests
 
         try
         {
-            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var drillDay = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var progress = Path.Combine(directory.FullName, "progress.md");
             File.WriteAllText(progress, "# notes\n");
             var progressArgument = progress.Replace('\\', '/');
@@ -1728,7 +1794,7 @@ public sealed class OwnerHandoverTests
             var log = new StringBuilder();
             log.Append("all requested local owner drill checks passed\n\n");
             log.Append("Record this pass in progress.md:\n\n");
-            log.Append($"### {today} (local owner drill passed)\n\n");
+            log.Append($"### {drillDay} (local owner drill passed)\n\n");
             foreach (var drill in HandoverDrills())
             {
                 log.Append($"- `{drill}` passed in the local owner drill.\n");
@@ -1751,23 +1817,38 @@ public sealed class OwnerHandoverTests
             Assert.Equal(string.Empty, statusError);
             Assert.Contains("0 owner check(s) open", statusOutput, StringComparison.Ordinal);
 
+            // Read the report day after the drills are recorded, so the pass heading is never in
+            // the future when the run crosses UTC midnight.
+            var reportDay = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var (reportExit, reportOutput, reportError) = TestRepo.RunScript(
                 "scripts/handover-report.sh",
                 [
                     "--env-file", "deploy/prod.env.example",
-                    "--progress", progressArgument, "--fast", "--today", today, "--record",
+                    "--progress", progressArgument, "--fast", "--today", reportDay, "--record",
                 ]);
             Assert.Equal(0, reportExit);
             Assert.Equal(string.Empty, reportError);
             Assert.Contains("Status: ready - every owner check is closed", reportOutput, StringComparison.Ordinal);
             Assert.Contains("Appended the final handover record", reportOutput, StringComparison.Ordinal);
             var recorded = File.ReadAllText(progress);
-            Assert.Equal(1, TestRepo.CountOccurrences(recorded, $"### {today} (owner handover complete)"));
+            Assert.Equal(1, TestRepo.CountOccurrences(recorded, $"### {reportDay} (owner handover complete)"));
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    // close-owner-check.sh reads its own UTC day. Accept yesterday or today so a run that crosses
+    // UTC midnight does not fail the heading check.
+    private static void AssertHasTodayHeading(string output, string heading)
+    {
+        var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var yesterday = DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Assert.True(
+            output.Contains($"### {today} {heading}", StringComparison.Ordinal)
+                || output.Contains($"### {yesterday} {heading}", StringComparison.Ordinal),
+            $"expected a heading dated {yesterday} or {today}:\n{output}");
     }
 
     private static string[] HandoverDrills()

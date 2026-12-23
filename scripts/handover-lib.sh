@@ -35,6 +35,15 @@ handover_date_to_epoch() {
         || date -u -j -f '%Y-%m-%d %H:%M:%S' "$day 00:00:00" +%s 2>/dev/null
 }
 
+# Print the YYYY-MM-DD date that starts a "### " heading, or nothing when it has no valid date.
+handover_heading_date() {
+    local heading=${1#\#\#\# }
+    local day=${heading%% *}
+    if [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && handover_date_to_epoch "$day" >/dev/null; then
+        printf '%s\n' "$day"
+    fi
+}
+
 # Format seconds since the epoch as a UTC time with the given strftime format. GNU date takes
 # -d @epoch; BSD and macOS date take -r epoch.
 handover_epoch_to_time() {
@@ -112,11 +121,9 @@ handover_latest_pass_heading() {
 # A heading older than max_age_days, undated or dated in the future is stale.
 handover_pass_stale_reason() {
     local heading=$1 today_epoch=$2 max_age=${3:-30}
-    local label=${heading#\#\#\# }
-    local heading_date=${label%% *}
-    local epoch age
-    if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
-        && epoch=$(handover_date_to_epoch "$heading_date"); then
+    local heading_date epoch age
+    heading_date=$(handover_heading_date "$heading")
+    if [ -n "$heading_date" ] && epoch=$(handover_date_to_epoch "$heading_date"); then
         age=$(( (today_epoch - epoch) / 86400 ))
         if [ "$age" -lt 0 ]; then
             printf 'future heading date'

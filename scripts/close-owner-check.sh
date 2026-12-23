@@ -14,7 +14,8 @@
 #   <n>                   check number from 1 to 6
 #   --proof <text|->      what the closing proof printed; required. Use - to read it from stdin.
 #   --progress <file>     progress log to append, default progress.md
-#   --dry-run             print the entry and the check result, leave progress.md unchanged
+#   --dry-run             print the entry, the check result and any order warning, leave
+#                         progress.md unchanged
 #
 # The proof text is folded onto one line and must not look like a key, token or other long value:
 # write what the proof printed, not the credential. The new entry is checked with
@@ -152,9 +153,18 @@ if ! is_listed_closed "$candidate"; then
     exit 1
 fi
 
+open_list=$(open_check_numbers "$candidate")
+warning=""
+if [ "$CHECK" = 2 ]; then
+    case ",$open_list," in
+        *,1,*) warning='warning: check 2 uses the hostname and TLS from check 1, which is still open.' ;;
+    esac
+fi
+
 if [ "$DRY_RUN" = 1 ]; then
     printf 'Dry run: would add to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover-status.sh lists owner check %s as closed. %s is unchanged.\n' \
         "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK" "$PROGRESS"
+    [ -z "$warning" ] || printf '%s\n' "$warning"
     exit 0
 fi
 
@@ -163,14 +173,9 @@ append_entry "$PROGRESS"
 printf 'Added to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover-status.sh lists owner check %s as closed.\n' \
     "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK"
 
-open_list=$(open_check_numbers "$PROGRESS")
 if [ -z "$open_list" ]; then
     printf 'All six owner checks are closed.\n'
 else
     printf 'Owner checks still open: %s.\n' "$open_list"
-    if [ "$CHECK" = 2 ]; then
-        case ",$open_list," in
-            *,1,*) printf 'warning: check 2 uses the hostname and TLS from check 1, which is still open.\n' ;;
-        esac
-    fi
+    [ -z "$warning" ] || printf '%s\n' "$warning"
 fi

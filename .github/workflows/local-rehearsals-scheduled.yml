@@ -50,7 +50,7 @@ jobs:
               if [ -s drill.log ]; then
                 echo
                 echo "Paste this entry into \`progress.md\` so \`scripts/handover-status.sh\` records the"
-                echo "pass, or save this block as \`drill.log\` and run \`scripts/record-drill-pass.sh\`."
+                echo "pass, or copy the lines inside the block, without the fence lines, into \`drill.log\` and run \`scripts/record-drill-pass.sh\`."
                 echo "A person must paste or run it: the workflow has only read permission and never"
                 echo "changes the repository."
                 echo
