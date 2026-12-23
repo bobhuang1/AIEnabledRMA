@@ -6472,3 +6472,20 @@ work is committed on the local branch and not pushed.
   OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. One earlier
   parallel focused run had a transient failure in an existing handover-status test and passed on
   rerun. The full suite gate was not rerun after this pass.
+
+### 2026-12-23 (full suite gate on the handover follow-up tree)
+
+- **First run failed on `9dbde78`.** `scripts/verify-all.sh suite` exited 1: 1339 tests passed,
+  1 failed (`OwnerHandoverTests.The_handover_report_prints_closed_and_open_checks_and_records_only_when_ready`),
+  0 skipped. Wall time 1206 s (20 min 6 s). Log:
+  `artifacts/verify-all-20261223T031738Z-955209.log`. The script `scripts/handover-report.sh`
+  held an apostrophe inside a single-quoted `printf` string, so bash stopped at end of file with
+  exit 2.
+- **Fix.** Commit `bc29771` rewords that sentence to "the closing proof of each check".
+  `bash -n scripts/*.sh` is clean. Focused `OwnerHandoverTests`: 30 passed, 0 failed, 0 skipped.
+- **Interrupted run.** One gate started after the fix exited 125 after 162 s with "error waiting
+  for container: unexpected EOF" (the Docker engine restarted mid-run). Log:
+  `artifacts/verify-all-20261223T034038Z-958603.log`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `bc29771`: **1340 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1871 s (31 min 11 s). Log:
+  `artifacts/verify-all-20261223T034332Z-958793.log`.
