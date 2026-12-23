@@ -53,7 +53,7 @@ in the blocks below is the `RMA_OPERATIONS_KEY` value from `prod.env`.
 ```bash
 $COMPOSE ps
 curl -fsS "https://$RMA_WEB_HOST/health/ready"      # 200: the database is reachable
-curl -fsS -H "X-Rag-Admin-Key: $OPERATOR_KEY" "https://$RMA_WEB_HOST/metrics" | head -3
+printf 'X-Rag-Admin-Key: %s\n' "$OPERATOR_KEY" | curl -fsS -H @- "https://$RMA_WEB_HOST/metrics" | head -3
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$RMA_MCP_HOST/mcp" \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"runbook","version":"1"}}}'
@@ -573,11 +573,11 @@ the database and in `prod.env`, and recreate the clients.
 
 Generate two new random values, one for `RMA_OPERATIONS_KEY` and one for `RAG_ADMIN_KEY`. Put both
 in `prod.env`, because the two hosts need different values. Then recreate `web` and `rag`. To prove
-the change, send the header with the new value and with the old one:
+the change, send the header on stdin, so the key stays out of the command line:
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
-curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
+printf 'X-Rag-Admin-Key: %s\n' "$NEW_KEY" | curl -sS -H @- -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/metrics"   # 200
+printf 'X-Rag-Admin-Key: %s\n' "$OLD_KEY" | curl -sS -H @- -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/metrics"   # 404
 ```
 
 A refusal is `404`, not `401`. The endpoints are not advertised, so a caller that was not told they
@@ -924,15 +924,16 @@ COMPOSE="docker compose -f docker-compose.prod.yml -f deploy/compose.registry.ym
 
 Rotate the five values in the order of [section 5](#5-rotate-a-key): `POSTGRES_PASSWORD`,
 `RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and `STRIPE_WEBHOOK_SECRET`. Put each
-new value in `prod.env`, run the section 5 commands with `$COMPOSE` in place of the plain compose
-command, recreate the service and run its proof. The `POSTGRES_PASSWORD` step still sends the
-`ALTER ROLE` SQL through `psql` on stdin, never in a command line. Then prove the old operator key
-is refused and the new key works:
+new value in `prod.env`, run the section 5 steps, and use
+`$COMPOSE up -d --no-build --wait <service>` where section 5 calls `scripts/prod-up.sh` to recreate
+a service. The `POSTGRES_PASSWORD` step still sends the `ALTER ROLE` SQL through `psql` on stdin,
+never in a command line. Then prove the old operator key is refused and the new key works. The header
+goes to curl on stdin, so the key stays out of the command line:
 
 ```bash
 NEW_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)
-curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $NEW_KEY" "https://$RMA_WEB_HOST/metrics"   # 200
-curl -sS -o /dev/null -w '%{http_code}\n' -H "X-Rag-Admin-Key: $OLD_KEY" "https://$RMA_WEB_HOST/metrics"   # 404
+printf 'X-Rag-Admin-Key: %s\n' "$NEW_KEY" | curl -sS -H @- -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/metrics"   # 200
+printf 'X-Rag-Admin-Key: %s\n' "$OLD_KEY" | curl -sS -H @- -o /dev/null -w '%{http_code}\n' "https://$RMA_WEB_HOST/metrics"   # 404
 ```
 
 ## Local owner drills and launch checklist

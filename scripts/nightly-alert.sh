@@ -133,7 +133,7 @@ check_local_drill_passes() {
     local now=$1
     local progress=${HANDOVER_PROGRESS:-$REPO_ROOT/progress.md}
     local title="Local drill pass stale: progress.md"
-    local today today_epoch drill heading label heading_date epoch age reason body
+    local today today_epoch drill heading label reason body
     local stale_count=0 stale_lines="" drill_count=${#HANDOVER_DRILLS[@]}
     today=$(date -u -d "@${now}" +%F 2>/dev/null || date -u +%F)
     today_epoch=$(date -u -d "$today" +%s)
@@ -155,19 +155,7 @@ check_local_drill_passes() {
             continue
         fi
         label=${heading#\#\#\# }
-        heading_date=${label%% *}
-        reason=""
-        if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
-            && epoch=$(date -u -d "$heading_date" +%s 2>/dev/null); then
-            age=$(( (today_epoch - epoch) / 86400 ))
-            if [ "$age" -gt 30 ]; then
-                reason="${age} day(s) old, limit 30"
-            elif [ "$age" -lt 0 ]; then
-                reason="future heading date"
-            fi
-        else
-            reason="undated or invalid heading date"
-        fi
+        reason=$(handover_pass_stale_reason "$heading" "$today_epoch")
         if [ -n "$reason" ]; then
             stale_count=$((stale_count + 1))
             stale_lines="${stale_lines}- ${drill}: ${reason} (${label})

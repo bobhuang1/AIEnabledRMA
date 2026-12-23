@@ -6425,3 +6425,23 @@ work is committed on the local branch and not pushed.
   daemon answered as 29.9.3. Two earlier runs on the same tree exited 125 when the Docker engine
   restarted mid-run (`error waiting for container: unexpected EOF`) at 679 and 333 tests passed
   with 0 failed; the gate record above is from the third run.
+
+### 2026-12-23 (handover follow-up review cleanup)
+
+- **Shared stale rule.** `scripts/handover-lib.sh` now owns `handover_pass_stale_reason`;
+  `scripts/handover-status.sh` and `scripts/nightly-alert.sh` call it instead of repeating the
+  30-day, undated and future-date checks. The skip words are a second `s !~` clause in the pass
+  check.
+- **Smaller guards.** `scripts/second-host-preflight.sh` validates the host and optional port in
+  one pattern. `scripts/close-owner-check.sh` says "an owner check" in the cross-check refusal and
+  also catches `ASIA` keys and other Slack token prefixes.
+- **Runbook.** Check 6 now says to recreate with `$COMPOSE up -d --no-build --wait <service>`
+  where section 5 calls `scripts/prod-up.sh`. The operator key in the smoke, section 5 and check 6
+  proofs goes to curl on stdin (`-H @-`), so it is not in the command line.
+- **Tests.** `GateScriptTests` uses `TestRepo.RunScript` (new optional working directory) instead
+  of its own `RunShell` helper; the runbook test checks the stdin header form, and the close test
+  covers the wider secret guard.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests): 63 passed, 0 failed, 0 skipped. The full suite gate was not rerun
+  after this review pass.

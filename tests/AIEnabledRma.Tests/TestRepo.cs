@@ -82,11 +82,12 @@ internal static class TestRepo
         string script,
         string[] arguments,
         Dictionary<string, string>? environment = null,
-        string? standardInput = null)
+        string? standardInput = null,
+        string? workingDirectory = null)
     {
         var start = new ProcessStartInfo("bash")
         {
-            WorkingDirectory = RepositoryRoot(),
+            WorkingDirectory = workingDirectory ?? RepositoryRoot(),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = standardInput is not null,

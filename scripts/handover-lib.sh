@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Shared rules for the owner handover: the local drill list and the progress.md heading checks.
-# scripts/handover-status.sh sources this file; the tests read the drill list from here.
+# Shared rules for the owner handover: the local drill list, the progress.md heading checks and
+# the stale-pass rule. scripts/handover-status.sh and scripts/nightly-alert.sh source this file;
+# the tests read the drill list from here.
 
 HANDOVER_DRILLS=(
     scripts/verify-proxy.sh
@@ -45,7 +46,8 @@ handover_latest_pass_heading() {
                 s = sentences[i]
                 if (index(s, tolower(name)) > 0 &&
                     s ~ /(^|[^a-z])passed([^a-z]|$)/ &&
-                    s !~ /(^|[^a-z])(fail|failed|stopped|exceeded|timeout|timed out|aborted|cancelled|canceled|not[ ]+(rerun|run|pass|passed)|never[ ]+passed)([^a-z]|$)|(^|[^a-z-])(skip|skipped)([^a-z-]|$)/) {
+                    s !~ /(^|[^a-z])(fail|failed|stopped|exceeded|timeout|timed out|aborted|cancelled|canceled|not[ ]+(rerun|run|pass|passed)|never[ ]+passed)([^a-z]|$)/ &&
+                    s !~ /(^|[^a-z-])(skip|skipped)([^a-z-]|$)/) {
                     last = head
                     return
                 }
@@ -55,4 +57,24 @@ handover_latest_pass_heading() {
         { body = body " " $0 }
         END { check(); print last }
     ' "$file"
+}
+
+# Print the reason a pass heading is stale against the given day's epoch, or nothing when fresh.
+# A heading older than max_age_days, undated or dated in the future is stale.
+handover_pass_stale_reason() {
+    local heading=$1 today_epoch=$2 max_age=${3:-30}
+    local label=${heading#\#\#\# }
+    local heading_date=${label%% *}
+    local epoch age
+    if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+        && epoch=$(date -u -d "$heading_date" +%s 2>/dev/null); then
+        age=$(( (today_epoch - epoch) / 86400 ))
+        if [ "$age" -lt 0 ]; then
+            printf 'future heading date'
+        elif [ "$age" -gt "$max_age" ]; then
+            printf '%s day(s) old, limit %s' "$age" "$max_age"
+        fi
+    else
+        printf 'undated or invalid heading date'
+    fi
 }

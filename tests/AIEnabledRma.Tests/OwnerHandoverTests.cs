@@ -595,6 +595,10 @@ public sealed class OwnerHandoverTests
             "OLD_KEY=$(sed -n 's/^RMA_OPERATIONS_KEY=//p' prod.env)",
             section,
             StringComparison.Ordinal);
+        Assert.Contains(
+            "$COMPOSE up -d --no-build --wait <service>",
+            section,
+            StringComparison.Ordinal);
         Assert.Contains("(#5-rotate-a-key)", section, StringComparison.Ordinal);
         Assert.Contains("# 200", section, StringComparison.Ordinal);
         Assert.Contains("# 404", section, StringComparison.Ordinal);
@@ -890,6 +894,8 @@ public sealed class OwnerHandoverTests
                          "value bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw",
                          "google " + "AIza" + new string('b', 35),
                          "aws " + "AKIA" + new string('B', 16),
+                         "aws session " + "ASIA" + new string('C', 16),
+                         "slack xoxb-1234567890-abcdef",
                      })
             {
                 var (secretExit, secretOutput, secretError) = TestRepo.RunScript(
@@ -907,7 +913,7 @@ public sealed class OwnerHandoverTests
                 "scripts/close-owner-check.sh",
                 ["3", "--proof", "the webhook answered 200; owner check 5 closed", "--progress", progress.Replace('\\', '/')]);
             Assert.Equal(2, crossExit);
-            Assert.Contains("must not name another owner check", crossError, StringComparison.Ordinal);
+            Assert.Contains("must not name an owner check", crossError, StringComparison.Ordinal);
             Assert.DoesNotContain("owner check 5 closed", File.ReadAllText(progress), StringComparison.Ordinal);
             Assert.DoesNotContain("owner check 5 closed", crossOutput + crossError, StringComparison.Ordinal);
 

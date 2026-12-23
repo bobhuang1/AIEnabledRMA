@@ -77,13 +77,13 @@ case "$PROOF" in
 esac
 
 if printf '%s' "$PROOF" | grep -Eiq '(^|[^a-z0-9])owner check [1-6] closed'; then
-    echo "close-owner-check: --proof must not name another owner check as closed" >&2
+    echo "close-owner-check: --proof must not name an owner check as closed" >&2
     exit 2
 fi
 
 proof_looks_like_secret() {
     if printf '%s' "$1" | grep -Eiq \
-        '(^|[^a-z0-9])(sk|pk|rk)_[a-z0-9]|whsec_[a-z0-9]|bearer[[:space:]]|(token|secret|password|key)=|[a-f0-9]{32,}|aiza[0-9a-z_-]{35}|akia[0-9a-z]{16}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|xox[abpr]-[a-z0-9-]{10,}|eyj[0-9a-z_-]{8,}\.'; then
+        '(^|[^a-z0-9])(sk|pk|rk)_[a-z0-9]|whsec_[a-z0-9]|bearer[[:space:]]|(token|secret|password|key)=|[a-f0-9]{32,}|aiza[0-9a-z_-]{35}|(akia|asia)[0-9a-z]{16}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|xox[a-z]-[a-z0-9-]{10,}|eyj[0-9a-z_-]{8,}\.'; then
         return 0
     fi
     # A long base64 or base64url value with an uppercase letter or digit is a key or token.

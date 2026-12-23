@@ -121,20 +121,7 @@ for drill in "${HANDOVER_DRILLS[@]}"; do
     if [ -n "$heading" ]; then
         recorded=$((recorded + 1))
         label=${heading#\#\#\# }
-        heading_date=${label%% *}
-        age_days=""
-        stale_reason=""
-        if [[ "$heading_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
-            && heading_epoch=$(date -u -d "$heading_date" +%s 2>/dev/null); then
-            age_days=$(( (TODAY_EPOCH - heading_epoch) / 86400 ))
-        fi
-        if [ -z "$age_days" ]; then
-            stale_reason="undated or invalid heading date"
-        elif [ "$age_days" -lt 0 ]; then
-            stale_reason="future heading date"
-        elif [ "$age_days" -gt "$MAX_AGE_DAYS" ]; then
-            stale_reason="${age_days} day(s) old, limit ${MAX_AGE_DAYS}"
-        fi
+        stale_reason=$(handover_pass_stale_reason "$heading" "$TODAY_EPOCH" "$MAX_AGE_DAYS")
         if [ -n "$stale_reason" ]; then
             printf '  stale      %s  (%s; %s)\n' "$drill" "$label" "$stale_reason"
             stale=$((stale + 1))

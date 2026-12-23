@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace AIEnabledRma.Tests;
 
 /// <summary>
@@ -202,7 +200,11 @@ public sealed class GateScriptTests
                 successScript,
                 shell.Replace("${{ job.status }}", "success", StringComparison.Ordinal) + "\n");
             var summaryFile = Path.Combine(directory.FullName, "summary-success.md");
-            var (exit, _, error) = RunShell(successScript, directory.FullName, summaryFile);
+            var (exit, _, error) = TestRepo.RunScript(
+                "summary-success.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = summaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
             Assert.True(exit == 0, error);
             var summary = File.ReadAllText(summaryFile);
             Assert.Contains("## Local owner drills passed", summary, StringComparison.Ordinal);
@@ -215,7 +217,11 @@ public sealed class GateScriptTests
                 failureScript,
                 shell.Replace("${{ job.status }}", "failure", StringComparison.Ordinal) + "\n");
             var failedSummaryFile = Path.Combine(directory.FullName, "summary-failure.md");
-            var (failureExit, _, failureError) = RunShell(failureScript, directory.FullName, failedSummaryFile);
+            var (failureExit, _, failureError) = TestRepo.RunScript(
+                "summary-failure.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = failedSummaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
             Assert.True(failureExit == 0, failureError);
             var failedSummary = File.ReadAllText(failedSummaryFile);
             Assert.Contains("## Local owner drills failed", failedSummary, StringComparison.Ordinal);
@@ -225,27 +231,6 @@ public sealed class GateScriptTests
         {
             directory.Delete(recursive: true);
         }
-    }
-
-    private static (int ExitCode, string Output, string Error) RunShell(
-        string scriptPath,
-        string workingDirectory,
-        string summaryPath)
-    {
-        var start = new ProcessStartInfo("bash")
-        {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        start.ArgumentList.Add(scriptPath.Replace('\\', '/'));
-        start.Environment["GITHUB_STEP_SUMMARY"] = summaryPath.Replace('\\', '/');
-        using var process = Process.Start(start)
-            ?? throw new InvalidOperationException("bash could not be started.");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        return (process.ExitCode, output, error);
     }
 
     /// <summary>

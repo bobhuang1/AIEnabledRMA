@@ -79,11 +79,7 @@ registry_is_valid() {
     esac
     host=${value%%/*}
     path=${value#*/}
-    if [[ "$host" == *:* ]]; then
-        [[ "${host##*:}" =~ ^[0-9]+$ ]] || return 1
-        host=${host%:*}
-    fi
-    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$ ]] || return 1
+    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]+)?$ ]] || return 1
     [[ "$path" =~ ^[a-z0-9_-]+(\.[a-z0-9_-]+)*(/[a-z0-9_-]+(\.[a-z0-9_-]+)*)*$ ]]
 }
 
