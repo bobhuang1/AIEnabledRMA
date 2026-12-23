@@ -225,12 +225,20 @@ public sealed class CaseLeakLiveTests : IAsyncLifetime
         var pipeline = new CaseIngestionPipeline(store, logger: factory.CreateLogger<CaseIngestionPipeline>());
 
         var dryRun = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: false, "reviewer", new DateOnly(2026, 11, 20), ct);
-        var published = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", new DateOnly(2026, 11, 20), ct);
+        var approved = dryRun.Cases
+            .Where(c => c.Outcome == CaseOutcomes.Prepared)
+            .Select(c => c.CaseKey)
+            .ToList();
+        var published = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", new DateOnly(2026, 11, 20), ct, approved);
 
         Assert.Null(dryRun.Published);
         Assert.Equal(1, dryRun.Quarantined);
+        Assert.Equal(4, dryRun.Prepared);
+        Assert.Equal(0, dryRun.AwaitingApproval);
         Assert.True(published.Published!.Activated);
         Assert.Equal(4, published.Published.Documents);
+        Assert.Equal(0, published.AwaitingApproval);
+        Assert.Equal(0, published.UnknownApprovalKeys);
 
         var retriever = new HybridKnowledgeRetriever(
             store,
@@ -274,9 +282,59 @@ public sealed class CaseLeakLiveTests : IAsyncLifetime
         Assert.Equal("Resolved case (AX-200, 2026-08)", cradle.CitationLabel);
 
         // Incremental: a second publish with nothing new keeps the same content.
-        var again = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", new DateOnly(2026, 11, 20), ct);
+        var again = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", new DateOnly(2026, 11, 20), ct, approved);
         Assert.Equal(0, again.Read);
         Assert.True(again.Published!.Unchanged);
+    }
+
+    [Fact]
+    public async Task Only_approved_prepared_cases_enter_the_store_and_unapproved_cases_stay_pending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new PgVectorKnowledgeStore(_dataSource!, new HashingEmbeddingModel());
+        await store.EnsureSchemaAsync(rebuild: false, ct);
+        var pipeline = new CaseIngestionPipeline(store);
+        var day = new DateOnly(2026, 11, 20);
+
+        var dryRun = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: false, "reviewer", day, ct);
+        var preparedKeys = dryRun.Cases.Where(c => c.Outcome == CaseOutcomes.Prepared).Select(c => c.CaseKey).ToList();
+        var quarantinedKey = dryRun.Cases.Single(c => c.Outcome == CaseOutcomes.Quarantined).CaseKey;
+        Assert.Equal(4, preparedKeys.Count);
+
+        // Approve one case only: the other three stay out of the store and are reported as waiting.
+        var firstApproved = preparedKeys[0];
+        var partial = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", day, ct, [firstApproved]);
+
+        Assert.True(partial.Published!.Activated);
+        Assert.Equal(1, partial.Published.Documents);
+        Assert.Equal(1, partial.Prepared);
+        Assert.Equal(3, partial.AwaitingApproval);
+        Assert.Equal(0, partial.UnknownApprovalKeys);
+        Assert.Equal(3, partial.Cases.Count(c => c.Outcome == CaseOutcomes.AwaitingApproval));
+
+        var indexed = await store.LoadActiveDocumentsAsync(KbKinds.CrmCase, ct);
+        Assert.Equal([firstApproved], indexed.Select(document => document.SourceId));
+
+        // The watermark did not move past the unapproved cases: the next dry run still reads them.
+        var reread = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: false, "reviewer", day, ct);
+        Assert.Equal(dryRun.Read, reread.Read);
+        Assert.Equal(4, reread.Prepared);
+
+        // An approval key for a quarantined case and an unknown key are ignored and counted; the
+        // quarantined case never enters the store, while the approved prepared cases do.
+        var approvals = preparedKeys.Concat([quarantinedKey, "case-does-not-exist"]).ToList();
+        var full = await pipeline.RunAsync(new FileCaseSource(CaseIngestionTests.FixturePath), publish: true, "reviewer", day, ct, approvals);
+
+        Assert.True(full.Published!.Activated);
+        Assert.Equal(4, full.Published.Documents);
+        Assert.Equal(4, full.Prepared);
+        Assert.Equal(0, full.AwaitingApproval);
+        Assert.Equal(2, full.UnknownApprovalKeys);
+        Assert.Equal(CaseOutcomes.Quarantined, full.Cases.Single(c => c.CaseKey == quarantinedKey).Outcome);
+
+        var allIndexed = await store.LoadActiveDocumentsAsync(KbKinds.CrmCase, ct);
+        Assert.Equal(4, allIndexed.Count);
+        Assert.DoesNotContain(allIndexed, document => document.SourceId == quarantinedKey || document.SourceId == "case-does-not-exist");
     }
 
     private async Task<string> DumpAsync(CancellationToken ct)

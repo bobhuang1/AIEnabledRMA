@@ -1,5 +1,6 @@
 using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Rma;
+using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
 using AIEnabledRma.Rag;
 
@@ -40,7 +41,7 @@ public static class TriageContext
         }
 
         var product = device.Product;
-        var governing = SelectWarranty(device, today);
+        var governing = WarrantySelector.SelectGoverning(device, today);
 
         var tokens = new List<string> { device.SerialNumber };
         if (device.MacAddress is { Length: > 0 } mac)
@@ -73,13 +74,5 @@ public static class TriageContext
         };
     }
 
-    /// <summary>
-    /// The warranty that governs today: the latest one still in force. Returns null when the
-    /// device is out of cover, which the policy layer treats very differently.
-    /// </summary>
-    private static Warranty? SelectWarranty(Device device, DateOnly today) =>
-        device.Warranties
-            .Where(w => w.IsActive && w.StartDate <= today && w.EndDate >= today)
-            .OrderByDescending(w => w.EndDate)
-            .FirstOrDefault();
+
 }

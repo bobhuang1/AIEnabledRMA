@@ -1,5 +1,6 @@
-# What the three counters mean when they move, as alert rules: one rule per counter, so a counter
-# that starts moving is the counter an operator is told about.
+# What the counters and gauges mean when they move, as alert rules: one rule per counter, plus
+# one each for the review-queue and overdue-knowledge-review gauges, so a number that starts moving
+# is the number an operator is told about.
 #
 # Every rule here reads a counter the hosts write themselves (src/AIEnabledRma.Domain/Observability/
 # RmaMetrics.cs), so the number cannot disagree with what the process did. The names are the
@@ -95,3 +96,73 @@ groups:
             docs/operations.md, then check the provider's own status page: a slow provider becomes
             `RmaTriageFailing` when calls start to time out, and rma.chat.tokens shows what the slow
             calls are costing.
+
+      # rma.notifications.failures{stage=...}: a customer message that could not be sent. The
+      # outbox stores the row first, so a failure at `smtp` is a delivery that will be retried
+      # until the attempt limit and a failure at `outbox` is a row that could not even be stored.
+      # Both mean a customer was not told about their return, and neither is a normal state; the
+      # rule groups by stage because the stage says which half broke. Ten minutes is long enough
+      # that one transient mail-server refusal does not page anyone.
+      - alert: RmaNotificationFailing
+        expr: sum by (stage) (rate(rma_notifications_failures_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A customer notification failed ({{ $labels.stage }})
+          description: >-
+            At least one customer notification per minute on average over 15 minutes failed at
+            stage {{ $labels.stage }}. Read "Signs that the pack is healthy" in
+            docs/operations.md, check the failed customer messages on the operator dashboard, and
+            read `docker compose logs web --tail 50`.
+
+      # rma.rate_limit.fallbacks: the shared rate-limit counter could not reach the database, so
+      # the host counted requests in process instead. A request is still limited locally, but the
+      # allowance is no longer shared between instances and resets on restart, so a script can
+      # get a fresh window by landing on another instance. Ten minutes is long enough that a
+      # single failed database round trip does not page anyone.
+      - alert: RmaRateLimitFallingBack
+        expr: sum(rate(rma_rate_limit_fallbacks_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rate limiting is falling back to local counters
+          description: >-
+            The shared rate-limit store did not answer for ten minutes, so requests were counted
+            in process instead. Read "Signs that the pack is healthy" in docs/operations.md and
+            check the database is reachable with `docker compose logs web --tail 50`; abuse
+            limits are no longer shared across instances until it recovers.
+
+      # rma.review.queue.open: the number of open items waiting for a person, published by the web
+      # host's probe every minute. A queue that passed ten items and stayed there for half an hour
+      # means nobody is working it, or the nightly sweep is filing the same problem again. ten is
+      # above the handful a normal week leaves, and thirty minutes is long enough that a burst of
+      # triage reviews does not page anyone.
+      - alert: RmaReviewQueueBacklog
+        expr: rma_review_queue_open > 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: The human-review queue is growing
+          description: >-
+            More than ten open review items have waited for an operator for thirty minutes. Read
+            "Signs that the pack is healthy" in docs/operations.md, then open the operator dashboard
+            and check the scheduled payment sweep is still running.
+
+      # rma.knowledge.review.overdue: articles past their next review date, published by the web
+      # host's probe every minute. Any overdue article for an hour is a corpus that nobody is keeping
+      # current, and when RefuseStartupWhenOverdue is on the next restart will refuse until it is
+      # reviewed.
+      - alert: RmaKnowledgeReviewOverdue
+        expr: rma_knowledge_review_overdue > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Knowledge articles are overdue for review
+          description: >-
+            At least one knowledge article is past its next review date and has stayed overdue for
+            an hour. Read "Signs that the pack is healthy" in docs/operations.md, then open the
+            operator dashboard to see the owner and next review date of each article.

@@ -16,7 +16,7 @@ namespace AIEnabledRma.Tests;
 /// </remarks>
 public sealed class AlertRoutingTests
 {
-    private const string ConfigPath = "deploy/prometheus/prometheus.yml";
+    private const string ConfigPath = "deploy/prometheus/prometheus.yml.tmpl";
     private const string RulesPath = "deploy/prometheus/rules.yml";
     private const string TemplatePath = "deploy/prometheus/alertmanager.yml.tmpl";
     private const string RendererPath = "scripts/render-alertmanager-config.sh";

@@ -47,6 +47,10 @@ RUN apt-get update \
 
 COPY --from=build /app ./
 
+# Data-protection keys live on a named volume. The directory exists here owned by the app user, so
+# a new volume mounted on it is writable by the process that runs as $APP_UID.
+RUN install -d -o "$APP_UID" -g "$APP_UID" -m 700 /var/lib/rma/keys
+
 # The commit this image was built from. scripts/verify-images.sh passes it and compares the label
 # with the checkout, so "is this image from before or after the fix" is a question the image answers
 # instead of a question about which build produced it.

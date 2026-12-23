@@ -1,8 +1,10 @@
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Tests;
 
@@ -248,8 +250,193 @@ public sealed class OperatorServiceTests
         Assert.True(action.Succeeded);
         Assert.Equal("capture", action.Action);
         Assert.Equal("screen replaced", action.Detail);
+        Assert.Equal(69m, action.Amount);
+        Assert.Equal("EUR", action.CurrencyCode);
 
         Assert.Contains(harness.Logger.Entries, entry => entry.Message.EndsWith(": ok", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_currency_specific_limit_applies_instead_of_the_fallback()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 800m, "JPY"));
+        harness.Money.MaxCaptureAmounts["JPY"] = 1000m;
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_limit_with_a_different_approver_succeeds_and_records_the_approval()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", "supervisor-two", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+
+        var action = Assert.Single(harness.Operations.Actions);
+        Assert.Equal(600m, action.Amount);
+        Assert.Equal("EUR", action.CurrencyCode);
+        Assert.Contains("approved by supervisor-two", action.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_limit_cannot_be_approved_by_the_same_person()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", " Operator-One ", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("needs a different person to approve it", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.False(Assert.Single(harness.Operations.Actions).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_capture_above_the_approved_limit_is_refused_even_with_an_approver()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 6000m));
+
+        var result = await harness.Service.CaptureAsync(
+            harness.Rma.Requests[0].Id, "operator-one", "screen replaced", "supervisor-two", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("above the approved capture limit of 5000.00 EUR", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_capture_past_the_daily_limit_is_refused_before_the_provider()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 400m));
+        harness.Operations.Actions.Add(new OperatorAction
+        {
+            Id = Guid.NewGuid(),
+            AtUtc = Later.AddMinutes(-5),
+            Operator = "operator-one",
+            Action = "capture",
+            Target = "RMA-2026-00000",
+            Succeeded = true,
+            Amount = 1800m,
+            CurrencyCode = "EUR",
+        });
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("daily capture limit of 2000.00 EUR", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.Equal(RmaRequestStatus.Received, harness.Rma.Requests[0].Status);
+    }
+
+    [Fact]
+    public async Task Capturing_above_the_operator_limit_is_refused_before_the_provider_and_audited()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 600m));
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("capture limit", result.Message, StringComparison.Ordinal);
+        Assert.Contains("500.00", result.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Payments.Captures);
+        Assert.Equal(RmaRequestStatus.Received, harness.Rma.Requests[0].Status);
+        Assert.False(Assert.Single(harness.Operations.Actions).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_capture_exactly_at_the_limit_is_allowed()
+    {
+        var harness = new Harness().With(Request(RmaRequestStatus.Received, "pi_1", 500m));
+
+        var result = await harness.Service.CaptureAsync(harness.Rma.Requests[0].Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(["pi_1"], harness.Payments.Captures);
+    }
+
+    [Fact]
+    public async Task A_successful_capture_notifies_the_opted_in_customer()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+            EmailOptIn = true,
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } }.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        var stored = Assert.Single(harness.Outbox.Enqueued);
+        Assert.Equal(CustomerNotifications.StatusChangedKey(request.RmaNumber, RmaRequestStatus.InRepair), stored.Key);
+        var sent = stored.Notification;
+        Assert.Equal("jane@example.com", sent.RecipientEmail);
+        Assert.Contains(request.RmaNumber, sent.Subject, StringComparison.Ordinal);
+        Assert.Contains("in repair", sent.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("InRepair", sent.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_opted_out_customer_is_not_notified()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+            EmailOptIn = false,
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } }.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Empty(harness.Outbox.Enqueued);
+    }
+
+    [Fact]
+    public async Task A_notification_failure_does_not_undo_a_successful_capture_and_is_logged()
+    {
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Smith",
+            Email = "jane@example.com",
+            PhoneNumber = "555-0100",
+        };
+        var request = Request(RmaRequestStatus.Received, "pi_1", 69m);
+        request.CustomerId = customer.Id;
+        var harness = new Harness { Customers = { ById = customer } };
+        harness.Outbox.Failure = new InvalidOperationException("outbox down");
+        harness.With(request);
+
+        var result = await harness.Service.CaptureAsync(request.Id, "operator-one", "screen replaced", Ct);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal(RmaRequestStatus.InRepair, request.Status);
+        Assert.Contains(
+            harness.Logger.Entries,
+            entry => entry.Level == LogLevel.Warning
+                     && entry.Message.Contains("Could not store the status notification", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -634,7 +821,8 @@ public sealed class OperatorServiceTests
     private static RmaRequest Request(
         RmaRequestStatus status,
         string? transactionId = null,
-        decimal deposit = 0m) => new()
+        decimal deposit = 0m,
+        string currency = "EUR") => new()
     {
         Id = Guid.NewGuid(),
         RmaNumber = "RMA-2026-00001",
@@ -642,7 +830,7 @@ public sealed class OperatorServiceTests
         Kind = RmaRequestKind.Warranty,
         CreatedAtUtc = Now,
         UpdatedAtUtc = Now,
-        CurrencyCode = "EUR",
+        CurrencyCode = currency,
         PaymentTransactionId = transactionId,
         DepositAmount = deposit,
     };
@@ -673,7 +861,28 @@ public sealed class OperatorServiceTests
 
         public RecordingLogger<OperatorService> Logger { get; } = new();
 
-        public OperatorService Service => new(Rma, Operations, Payments, UnitOfWork, Clock, Logger);
+        public FakeCustomerRepository Customers { get; } = new();
+
+        public RecordingNotificationOutbox Outbox { get; } = new();
+
+        public OperatorMoneyOptions Money { get; } = new();
+
+        public decimal CaptureLimit
+        {
+            get => Money.MaxCaptureAmount;
+            set => Money.MaxCaptureAmount = value;
+        }
+
+        public OperatorService Service => new(
+            Rma,
+            Operations,
+            Payments,
+            UnitOfWork,
+            Clock,
+            Logger,
+            Options.Create(Money),
+            Customers,
+            Outbox);
 
         public Harness With(RmaRequest request)
         {
@@ -705,6 +914,9 @@ public sealed class OperatorServiceTests
         public Task<IReadOnlyList<ReviewItem>> OpenReviewItemsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ReviewItem>>([.. Items.Values]);
 
+        public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Items.Values.Count(item => item.Status == ReviewStatuses.Open));
+
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);
 
@@ -715,6 +927,24 @@ public sealed class OperatorServiceTests
 
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([.. Actions]);
+
+        public Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+            int take,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<NotificationOutboxMessage>>([]);
+
+        public Task<decimal> CapturedTodayAsync(
+            string operatorName,
+            string currencyCode,
+            DateTimeOffset sinceUtc,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(Actions
+                .Where(action => action.Action == "capture"
+                    && action.Succeeded
+                    && action.Operator == operatorName
+                    && action.CurrencyCode == currencyCode
+                    && action.AtUtc >= sinceUtc)
+                .Sum(action => action.Amount ?? 0m));
     }
 
     /// <summary>

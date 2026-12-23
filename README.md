@@ -58,7 +58,8 @@ ambiguous-identity path; `j.smith@example.com` resolves to exactly one customer.
 
 The Web and MCP hosts call the same `AddRmaData` registration, so the fuzzy-match thresholds an
 agent's lookup tool uses cannot drift apart from the ones the tests exercise. The RAG host
-serves the knowledge index and references only the domain project, so it opens no database.
+serves the knowledge index and references the domain and privacy projects, not the data project, so
+it opens no database unless the vector store is enabled.
 
 The customer wizard is the deliberate exception. Its intake calls `LookupExactAsync`, which
 accepts only a serial number or alternate identifier (MAC, IMEI) the caller typed in full — no
@@ -117,15 +118,21 @@ dotnet run --project tools/DbAdmin -- migrate
 dotnet run --project tools/DbAdmin -- seed
 ```
 
-`DbAdmin` commands: `migrate`, `migrations`, `seed` (only when the catalog is empty),
-`reset --force` (drop schema, migrate, seed, realign the RMA number sequence), `stats`,
-`refusals` (what the scope guard turned away, ranked — see below), `prune` (delete audit rows past
-their retention window — see below).
+`DbAdmin` commands: `migrate` (exits non-zero when any migration is still pending), `migrations`,
+`seed` (only when the catalog is empty), `reset --force` (drop schema, migrate, seed, realign the
+RMA number sequence), `stats`, `refusals` (what the scope guard turned away, ranked — see below),
+`prune` (delete rows past their retention window — see below), `erase-customer` (anonymise one
+customer and remove addresses, dry run by default), `kb-review-due` (list knowledge articles due
+for review, exits non-zero when any are due), `kb-mark-reviewed` (update an article's review fields
+and `REVIEWED.sha256` in one step, dry run by default), `kb-cases` (turn resolved support cases
+into knowledge, dry run by default; publishing needs the approved case keys), `weekly-digest`
+(print open review items and failed customer messages, optionally queue one weekly email), and
+`gaps` (rank refused questions by shared words).
 
 ### Retention
 
-Five tables are audit trails rather than business records, so each has a window after which its rows
-are deleted. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
+Five audit tables are kept for their retention window, and terminal returns are kept for seven
+years. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
 endpoint, for the same reason `migrate` and `seed` are not — a running site should never be a way to
 delete production data.
 
@@ -136,6 +143,7 @@ delete production data.
 | `review_items` | 90 days **after resolution** | `resolved_at_utc`; an open item is never pruned |
 | `webhook_events` | 90 days | the delivery (`received_at_utc`) |
 | `triage_refusals` | 365 days | the refusal (`at_utc`) |
+| `rma_requests` (closed, cancelled or rejected only) | 2555 days (seven years) | `updated_at_utc`; an open return is never pruned |
 
 `DbAdmin stats` prints these five tables after the business ones, because the number an operator wants
 before a prune run is how much has accumulated, not only how many returns exist. `--json` writes the
@@ -153,10 +161,15 @@ dotnet run --project tools/DbAdmin -- prune --webhook-events --apply     # one t
 
 The dry run is the default and prints the cutoff it would use and the rows it would lose per table, so
 `--apply` is a decision about a number somebody has seen rather than a guess. Naming no table prunes
-all five; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
+all six; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
 named", because with `--apply` that would quietly turn one table into the whole trail. Each delete is a
 range scan on the column the table already indexes for time, and the count and the delete are built
 from one query, so the report cannot promise a number the next command does not remove.
+
+`erase-customer --email <email> [--customer-id <guid>] [--apply]` anonymises the matching customer
+row, clears its personal fields, removes its address rows and leaves every return in place; the
+email becomes a non-deliverable address unique to the customer id. It is a dry run unless
+`--apply` is passed, and stops the service that emails the customer from reaching them again.
 
 `operator_actions` is tied to the return window on purpose: an action explains a decision for as long
 as that decision can be disputed, and keeping the return while deleting who moved it would leave the
@@ -216,11 +229,15 @@ and `User` in the service to that checkout:
 
 ```bash
 sudo cp deploy/rma-reconcile.service deploy/rma-reconcile.timer /etc/systemd/system/
+sudo cp deploy/rma-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now rma-reconcile.timer
 systemctl list-timers rma-reconcile.timer      # when it next fires
 journalctl -u rma-reconcile.service -n 50      # what the last run said
 ```
+
+A failed sweep carries `OnFailure=rma-alert@%n.service` and reaches the same alert receiver as the
+backup units.
 
 A crontab line does the same where there is no systemd, at the cost of the journal:
 
@@ -353,8 +370,10 @@ Debian and Ubuntu; nothing else on the host is needed.
 
 ```bash
 sudo apt install age
+sudo install -d -o root -g rma -m 750 /etc/aienabledrma
 age-keygen -o /etc/aienabledrma/backup.age.key
-chmod 600 /etc/aienabledrma/backup.age.key
+sudo chown root:rma /etc/aienabledrma/backup.age.key
+sudo chmod 640 /etc/aienabledrma/backup.age.key
 ```
 
 Keep a copy of that file somewhere other than the destination. A dump without its identity is a
@@ -397,18 +416,33 @@ rehearsal and behave like every other night.
 
 `deploy/rma-backup.service` runs one backup and `deploy/rma-backup.timer` fires it nightly at 01:20,
 before the reconciliation sweep, with `Persistent=true` so a night the host was down is not skipped.
-Install on the host that holds `prod.env` and `rclone.conf`:
+`deploy/rma-backup-freshness.service` and its daily timer at 05:20 check that the newest encrypted
+object at the destination is no older than `BACKUP_MAX_AGE_HOURS` (default 26).
+The backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
+Alertmanager-shaped alert to the receiver named by `RMA_ALERT_WEBHOOK_URL` in
+`/etc/aienabledrma/alert.env`. The units run as `User=rma` in the `docker` group, so create that
+account and the directories it reads and writes. Install on the host that holds `prod.env` and
+`rclone.conf`:
 
 ```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin rma
+sudo usermod -aG docker rma
+sudo install -d -o root -g rma -m 750 /etc/aienabledrma
+sudo install -d -o rma -g rma -m 700 /var/backups/aienabledrma
+sudo chown root:rma /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key
+sudo chmod 640 /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key
+sudo install -o root -g rma -m 640 deploy/alert.env.example /etc/aienabledrma/alert.env   # then edit the URL
 sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/
+sudo cp deploy/rma-backup-freshness.service deploy/rma-backup-freshness.timer deploy/rma-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now rma-backup.timer
-systemctl list-timers rma-backup.timer      # when it next fires
+sudo systemctl enable --now rma-backup.timer rma-backup-freshness.timer
+systemctl list-timers rma-backup.timer rma-backup-freshness.timer
 journalctl -u rma-backup.service -n 50      # what the last run said
+journalctl -u rma-backup-freshness.service -n 50
 ```
 
 A nightly run that cannot reach its destination exits non-zero, so systemd reports the unit failed
-the morning it happens. That is deliberate: a schedule that answers 0 while uploading nothing is the
+and starts the alert unit. That is deliberate: a schedule that answers 0 while uploading nothing is the
 failure this job exists to make impossible.
 
 ### Restore drill
@@ -746,7 +780,8 @@ rebuilds the file, so on that shard they were never activated; the other 57 are 
 before the vocabulary is consulted, which no test distinguishes. The cheap half of the job runs first —
 `scripts/mutation-trials.sh --check` resolves every row against the file it names in about a second, without
 docker. `scripts/mutation-totals.sh` sums the totals in those logs and names any of the three files that
-no longer states the pass.
+no longer states the pass. On Linux the trial containers run as the checkout's own user and mount the
+NuGet cache at `/nuget`, so the host-side restore can overwrite the build output a mutant's build wrote.
 
 ```bash
 scripts/mutation-trials.sh            # every list, one mutant at a time
@@ -763,9 +798,10 @@ dotnet run --project src/AIEnabledRma.Web
 Walk a return:
 
 1. **Start** (`/RmaWizard/Start`) — enter customer + serial(s), one per line.
-2. **Triage** (`/RmaWizard/Triage/{id}`) — describe the fault. A local `example-local` model
-   is the default AI provider in Development, so no API key is needed. Production refuses it: a
-   deployment must name a real provider (`Ai:Provider=openai-compatible`). The description is also re-checked
+2. **Triage** (`/RmaWizard/Triage/{id}`) — describe the fault. The bundled `example-local`
+   model (deterministic canned text, not a real model) is the default AI provider in Development,
+   so no API key is needed. Production refuses it: a deployment must name a real provider
+   (`Ai:Provider=openai-compatible`). The description is also re-checked
    against the deterministic excluded-cause rules (`RmaPolicy:ExcludedCauses` →
    `RmaPolicyEvaluator`), so liquid or impact damage reported here is refused now rather than
    covered, because intake runs before any fault description exists.
@@ -779,7 +815,7 @@ Walk a return:
 6. **Confirm** — the review page shows the total (or "Nothing to pay. This repair is
    covered."), and submitting commits the request.
 
-Route-id steps are addressed by the request GUID, not a session (see [Security model](#security-model)).
+Route-id steps are addressed by the request GUID, not a session (see [Security model](#security-model-of-the-wizard)).
 
 ## Run the MCP server
 
@@ -821,7 +857,7 @@ match exactly, because a partial contact search is an enumeration oracle however
 is masked; terms shorter than three characters are refused outright.
 
 Every call of every MCP tool — these five, the device lookups, and the policy tools — writes a row
-to `mcp_tool_calls` (tool, caller, argument hashes rather than values, result count, latency) and
+to `mcp_tool_calls` (tool, caller, keyed argument fingerprints rather than values, result count, latency) and
 counts against a per-caller limit of 60 calls a minute, configurable under `Mcp:Budget` — one
 caller is the process on stdio and the token's client and subject on the HTTP transport. Both happen
 at one choke point on the `tools/call` request rather than inside each tool, so a tool added later
@@ -835,7 +871,7 @@ Every tool above masks except the last. `reveal_customer_contact` is D3's audite
 token has to carry the support scope (`Mcp:Http:SupportScope`, `rma:support` by default), which is
 a separate grant from the read scope because reading masked data and reading one unmasked record
 are different permissions; the call has to state a reason; and the reason is the one argument
-value `mcp_tool_calls` keeps as written, while every other argument stays a hash. A caller without
+value `mcp_tool_calls` keeps as written, while every other argument stays a keyed fingerprint. A caller without
 the grant is refused before the record is read, so a refusal is not an existence check. stdio has
 no token, so a local agent's only view of a customer is the masked one, and the committed realm
 lets `mcp-agent` request the scope without holding it by default — an everyday agent token cannot
@@ -867,10 +903,10 @@ end to end, including the paid-repair path that lands on the payment step and bi
 per-product price.
 
 Two evaluations run as ordinary tests, because a number nobody re-measures is a claim about
-last month. `eval/retrieval-golden.json` holds forty questions with the articles that would
+last month. `eval/retrieval-golden.json` holds forty-eight questions with the articles that would
 answer them, and `RetrievalGoldenSetTests` scores whatever `IKnowledgeRetriever` the host
 registers against recorded recall@3, MRR and precision@3 floors. `eval/triage-golden.json`
-holds twenty-three fault statements with the class each request should end in, and
+holds twenty-four fault statements with the class each request should end in, and
 `TriageGoldenSetTests` runs them through the registered pipeline — redaction, retrieval, the
 scope guard, the bundled model, citation verification and the fail-closed fallback —
 recording class agreement, recall@6, MRR, citation validity and precision, the human-review
@@ -915,10 +951,10 @@ rules hold until someone changes the workflow on purpose:
   saved tar rather than the daemon's socket, so the script is the same command on a workstation.
 - **The full history is scanned for credentials**, by `.github/workflows/secrets.yml` on every push and pull
   request with no path filter: `ci.yml` ignores `*.md`, and a key pasted into a document is still a key. The
-  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows two published examples - the
-  README line that names `OperatorAuth`'s settings, and the base64 placeholder the example settings used to
-  ship for `MCP_AUDIT_HASH_KEY` - as regexes rather than path exclusions, so a real secret in either file
-  still fails.
+  scanner is pinned by digest and run over every commit; `.gitleaks.toml` allows three published examples - the
+  README line that names `OperatorAuth`'s settings, the base64 placeholder the example settings used to
+  ship for `MCP_AUDIT_HASH_KEY`, and the synthetic trial-preflight values in `TrialPreflightTests.cs` - as
+  regexes rather than path exclusions, so a real secret in any of them still fails.
 - **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
   names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
   unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate
@@ -1013,11 +1049,21 @@ Rag:
     MaxArticles: 2000
     MaxFrontMatterCharacters: 4096
     RequireReview: false     # always on in Production, whatever this says
+    ReviewIntervalDays: 365  # fallback when an article has no next_review
+    OverdueGraceDays: 30     # grace after next_review before startup refusal
+    RefuseStartupWhenOverdue: false  # refuse non-Development startup past the grace period
+    Reminders:
+      Enabled: false         # send review reminders to article owners through the outbox
+      LeadDays: 14           # remind this many days before next_review
+      PollHours: 6
+      BatchLimit: 100
+      OwnerEmails: {}        # owner name -> email address, e.g. {docs-team: docs@example.com}
 ```
 
-`Rag:Admin:ApiKey` is the operator credential, presented as `X-Rag-Admin-Key`: it guards the RAG
-host's `/rag/reload` and the detailed `/health`, and the Web host's own `/health` counts. The Web
-host refuses to start outside Development when it is empty, because without a key those endpoints
+Both hosts use the same header, `X-Rag-Admin-Key`, with different values: `RMA_OPERATIONS_KEY` on
+the Web host (bound there as `Rag:Admin:ApiKey`) guards `/metrics` and the detailed `/health`, while
+`RAG_ADMIN_KEY` on the RAG host guards `/diagnostics`, `/retrieve` and `/rag/reload`. The Web host
+refuses to start outside Development when its key is empty, because without a key those endpoints
 admit any loopback caller — and behind a reverse proxy on the same machine every caller is loopback,
 so a keyless Production would publish the corpus size, the load errors and the model name to whoever
 can reach the proxy. In Development an empty key admits loopback only, which is why the value is
@@ -1107,7 +1153,7 @@ In Production a hosted endpoint must be `https`; Ollama is expected on the inter
 
 ```powershell
 dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --report report.json          # dry run
-dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --reviewed-by "J. Reviewer"
+dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --approve <key1,key2> --reviewed-by "J. Reviewer"
 ```
 
 - The case model (`SupportCase`) has no customer, account, contact, owner or order field; a source drops them
@@ -1119,7 +1165,9 @@ dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --rev
 - **Fails closed:** a verification pass looks for anything identifying that survived (an `@`, a long digit run,
   a case/order reference, a recognisable identifier). Such a case is quarantined, not indexed.
 - The default is a dry run whose report holds counts per kind per case and the quarantine list, never values.
-  Publishing needs `--reviewed-by`: a person reviews a sample first.
+  Publishing needs `--reviewed-by` and `--approve <key1,key2>`: a person reviews the dry-run report and
+  names the opaque case keys they approve. Only approved prepared cases are indexed; the rest stay out
+  and the watermark waits so they are read again on the next run.
 - Cases are stored as symptom / diagnosis / resolution chunks (`kind = crm_case`), scoped to their product,
   keyed by an opaque hash, and cited as "Resolved case (product, month)", never by case number.
 - The leak test (`CaseLeakLiveTests`) ingests a synthetic corpus with planted personal data end to end and checks
@@ -1131,11 +1179,15 @@ dotnet run --project tools\DbAdmin -- kb-cases --file cases.json --publish --rev
 
 - **Human review queue** (`review_items`): starts the policy sent to a person (these create no return, so before
   this they were shown to the customer and lost), triage that fell back or came back below the confidence
-  threshold, and failed payment authorisations. Operators resolve each item with a note.
+  threshold, and failed payment authorisations. Operators resolve each item with a note, or select several
+  items and resolve them together; every action writes its own audit row. The queue can be searched by RMA
+  number or customer email, and a payment-difference report shows each open mismatch with its age.
 - **Returns in progress:** mark received, record the inspection and capture the authorised repair fee, or void
   the authorisation and cancel. Capture is refused before the item is received.
-- **Knowledge base review:** articles refused at load, and (Development only) unreviewed articles with the
-  content hash to stamp. **CRM ingestion:** the last `kb-cases` report (counts and opaque keys only).
+- **Knowledge base review:** articles refused at load, a filter by owner and review state with per-owner
+  overdue counts, and (Development only) unreviewed articles with the content hash to stamp. The dashboard
+  also shows the top knowledge gaps from recent refused questions and the latest retrieval and triage
+  evaluation measurements. **CRM ingestion:** the last `kb-cases` report (counts and opaque keys only).
 - Every action, refused or not, is written to `operator_actions` with the operator's name.
 
 Sign-in is OpenID Connect (`OperatorAuth:Authority`, `ClientId`, `ClientSecret` from the environment) and the
@@ -1211,9 +1263,9 @@ prompt, so the loader treats it as untrusted input with a known shape:
 - **Refused and reported**, never silently dropped: files over `MaxFileBytes`, front matter
   over `MaxFrontMatterCharacters`, more than `MaxArticles` articles, non-UTF-8 bytes, symlinks
   and paths that resolve outside the corpus root.
-- **Provenance**: each article carries `reviewed_by`, `reviewed_at` and a SHA-256 content hash,
-  so "the article is what was reviewed" is checkable. Production refuses any article without
-  it.
+- **Provenance**: each article carries `owner`, `reviewed_by`, `reviewed_at`, `next_review` and a
+  SHA-256 content hash, so "the article is what was reviewed and who keeps it current" is
+  checkable. Production refuses any article without it.
 - **Sanitised before indexing**: HTML tags and comments, markdown and bare link targets, and
   lines that address the model (`ignore previous instructions`, role markers, prompt-reveal
   requests) are removed or neutralised. This covers the **title**, which is rendered into the
@@ -1296,15 +1348,19 @@ and the sequence can never disagree.
 - repair fees are authorised with `capture_method=manual` and captured by an operator after inspection
   (`/Operator`), or voided; immediate charges use automatic capture;
 - every call carries an idempotency key derived from the RMA and the operation, so a retry never charges twice;
-- a payment that needs 3-D Secure is cancelled and sent to human review (the wizard has no Stripe.js step yet);
+- a payment that needs 3-D Secure is cancelled and sent to human review (the card form collects a PaymentMethod; it does not run 3-D Secure confirmation);
 - `/payments/stripe/webhook` verifies the `Stripe-Signature` HMAC with a five-minute replay window and files
   failed or cancelled intents as review items;
 - `Payments:Stripe:SecretKey` and `WebhookSecret` come from the environment. Outside Production only test-mode
   keys (`sk_test_...`) are accepted.
 
-The payment page still takes a PaymentMethod id in a text field (for Stripe test mode, `pm_card_visa`).
-Collecting card details with Stripe Elements needs the owner's Stripe account (decision D5) and a CSP change
-for `js.stripe.com`.
+When `Payments:Provider=stripe` and `Payments:Stripe:PublishableKey` is set, the payment page renders the Stripe
+Elements card form (`wwwroot/js/payment-elements.js`). The Content-Security-Policy allows `js.stripe.com`,
+`hooks.stripe.com` and `api.stripe.com`, and the form posts the resulting PaymentMethod id in the existing
+hidden `PaymentMethodToken` field. Without a publishable key the page keeps the PaymentMethod id text field
+(for Stripe test mode, `pm_card_visa`). `BrowserChatTests` proves the form without a Stripe account: it serves
+a local `js.stripe.com` stub and points `Payments:Stripe:BaseUrl` at a local PaymentIntents stub. The live
+Stripe test-mode run still needs the owner's account, keys and webhook registration (decision D5).
 
 ## Payments (development)
 
@@ -1317,23 +1373,24 @@ registration with a real provider before taking money.
 
 ## Health
 
-`GET /health` reports the two things that fail independently and both look like "the assistant
-is broken" to a customer: the loaded knowledge base (including per-file load errors) and the
-configured AI provider. It does **not** check the database. Do not wire this endpoint into a
-liveness or readiness probe and read a green result as "the app can serve returns".
+`GET /health` answers `{"status":"ok"}` to anyone, which is what the container and edge probes
+read. With the operator key in `X-Rag-Admin-Key` it also reports the loaded knowledge base
+(including per-file load errors), the configured AI provider, and the reconciliation sweep status.
+It does **not** check the database; read `/health/ready` for that. Do not wire `/health/ready` into
+a liveness probe: a host that lost its database is still running.
 
 ## Metrics
 
-`GET /metrics` answers with the three counters an operator needs without reading the log: what
+`GET /metrics` answers with the five instruments an operator needs without reading the log: what
 triage decided, whether retrieval answered from the vector store or fell back to the lexical
-index, and which payments did not complete. The body is the Prometheus text format, so a scraper
-reads it as it is.
+index, which payments did not complete, how long the model call took, and how many provider tokens
+it used. The body is the Prometheus text format, so a scraper reads it as it is.
 
 ```bash
-curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
+curl -H "X-Rag-Admin-Key: $RMA_OPERATIONS_KEY" https://returns.example.com/metrics
 ```
 
-- The gate is the operator key that `/health`'s detail and the RAG admin endpoints already use:
+- The gate is the Web host's operator key, `RMA_OPERATIONS_KEY` (bound as `Rag:Admin:ApiKey`):
   the header is compared in fixed time, loopback is admitted when no key is configured, and a
   refusal is a 404 rather than a body that confirms the path exists.
 - `rma_triage_outcomes_total{outcome=...,reason=...}` counts each triage by the class the
@@ -1343,6 +1400,9 @@ curl -H "X-Rag-Admin-Key: $RAG_ADMIN_KEY" https://returns.example.com/metrics
   the lexical index did: `embedding`, `model-mismatch` or `store`.
 - `rma_payments_failures_total{stage=...}` counts a payment attempt that did not complete, by the
   stage that refused it: `authorize`, `declined`, `capture`, `void`, `lookup` or `webhook`.
+- `rma_chat_duration_seconds` is a histogram of the model call wait, by result
+  (`result="ok"` or `result="failed"`), and `rma_chat_tokens_total` counts the tokens the
+  provider reported using.
 - Every series is present from startup with a value of 0, so a dashboard can tell "zero" from
   "missing". The counters live in the process, so they reset with the host — what a rate query
   over a counter expects.
@@ -1359,9 +1419,29 @@ one listener and keeps the instruments.
 required value is missing.
 
 The operations runbook is [`docs/operations.md`](docs/operations.md): deploy, rollback, restore,
-certificate renewal and key rotation, with the command and the check for each.
+certificate renewal and key rotation, with the command and the check for each. The six checks that
+wait on owner accounts or values are listed in [Owner handover](docs/operations.md#owner-handover),
+with a copyable [owner request](docs/owner-request.md) and a [launch checklist](docs/operations.md#launch-checklist)
+that links every proof to its command.
+`scripts/owner-checklist.sh` reports every missing value and one command per check, and its
+`--only <n>` option reports one check at a time and prints a ready `progress.md` entry when the
+check has its values set. `scripts/close-owner-check.sh <n> --proof "<what the proof printed>"`
+appends that entry and checks that `scripts/handover-status.sh` sees it; `--dry-run` prints the entry and changes nothing. `scripts/handover-status.sh`
+summarizes each check's value state and closed record and the latest recorded local drill pass;
+`--fast` checks value shapes only (no corpus review or Dataverse validator), `--closed-only` prints
+only the closed records, `--next` prints the first open check and its command, `--format json` prints the same data as one JSON object (it needs `perl`), `--today` pins the
+day used for the pass age check, and `--strict` exits 1 while a check is open, a drill has no pass
+or a pass is older than 30 days. `scripts/handover-report.sh` prints the closed and open checks and
+the local drills, its `--since <YYYY-MM-DD>` option shows only the checks closed on or after that day (a closure with no valid heading date stays shown), and its `--record` option appends the final record when handover is ready; `--since` cannot be used with `--record`.
+`scripts/second-host-preflight.sh prod.env` checks the pull values and
+registry override for check 6. Local proofs that need no owner account are in the runbook, and
+`scripts/local-owner-drill.sh` runs them together: the corpus-signing, local-registry, fake
+Dataverse and fake Stripe API drills, plus a local alert-route proof. `scripts/record-drill-pass.sh`
+appends the ready entry from a saved drill log, including the block the weekly workflow prints. A weekly scheduled workflow
+also runs the local drills and writes the ready `progress.md` entry into its run summary for a
+person to paste.
 
-- Every image names the commit it was built from, in its label and in the RAG host's first log line.
+- Every image names the commit it was built from, in its label and in the web, mcp and rag hosts' startup log lines.
   Compose cannot run git, so the deploy command is `scripts/prod-up.sh`: it resolves the checkout's
   commit, refuses when git cannot name one rather than labelling the images `unknown`, and runs
   `up -d --build` against `prod.env` (`PROD_ENV_FILE` overrides the file; any compose subcommand can be
@@ -1387,6 +1467,11 @@ certificate renewal and key rotation, with the command and the check for each.
 - `scripts/verify-images.sh` starts this file's web service from `deploy/prod.env.example` (under its own
   project name, then removes it), so a value the example forgot, or a service the current host refuses, fails
   the gate instead of a deployment.
+- `scripts/trial-preflight.sh prod.env` checks a trial env before a slow build: required values, placeholders,
+  real distinct hostnames, a real mailbox, the alert receiver, DNS and the compose resolve. It also
+  refuses an env file that is tracked by git or accessible to other users.
+  `scripts/verify-proxy.sh` runs the committed `deploy/Caddyfile` with Caddy's internal CA and two local
+  upstreams to prove both HTTPS front doors without public DNS or ACME.
 - In Production every host refuses a development database password, an empty password, or a placeholder
   from `deploy/prod.env.example` (`ProductionConfiguration`, `ProductionSecrets`). The tool server applies that
   rule from the services its stdio and HTTP transports share, and the RAG host applies the database half

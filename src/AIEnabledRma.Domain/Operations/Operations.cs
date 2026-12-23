@@ -1,8 +1,10 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Common;
+using AIEnabledRma.Domain.Observability;
 using AIEnabledRma.Domain.Rma;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Domain.Operations;
 
@@ -60,6 +62,18 @@ public sealed class ReviewItem
 
     public string? ProviderCurrencyCode { get; set; }
 
+    /// <summary>
+    /// The provider's own id for the refund or dispute behind this item. A repeat delivery with a new
+    /// event id updates this item instead of filing a duplicate.
+    /// </summary>
+    public string? ProviderId { get; set; }
+
+    /// <summary>
+    /// The provider's latest state for <see cref="ProviderId"/>, such as a dispute that closed or a
+    /// refund that succeeded.
+    /// </summary>
+    public string? ProviderState { get; set; }
+
     public decimal? ExpectedAmount { get; set; }
 
     public string? ExpectedCurrencyCode { get; set; }
@@ -98,6 +112,12 @@ public static class ReviewSources
     public const string PolicyHumanReview = "policy-human-review";
     public const string TriageLowConfidence = "triage-low-confidence";
     public const string PaymentFailed = "payment-failed";
+
+    /// <summary>A refund was recorded on a charge this host knows. Money moved back to the customer.</summary>
+    public const string PaymentRefunded = "payment-refunded";
+
+    /// <summary>The provider opened or closed a dispute on a charge. Money may be held or returned.</summary>
+    public const string PaymentDisputed = "payment-disputed";
 
     /// <summary>
     /// The provider and this database disagree about a transaction that already exists. Different
@@ -152,6 +172,11 @@ public sealed class OperatorAction
     public string? Detail { get; set; }
 
     public required bool Succeeded { get; set; }
+
+    /// <summary>The money a capture action moved, when the action moved money.</summary>
+    public decimal? Amount { get; set; }
+
+    public string? CurrencyCode { get; set; }
 }
 
 /// <summary>Where the workflow files items for human review. Must never throw into the customer's step.</summary>
@@ -163,6 +188,9 @@ public interface IReviewQueue
 public interface IOperationsRepository
 {
     Task<IReadOnlyList<ReviewItem>> OpenReviewItemsAsync(int take, CancellationToken cancellationToken);
+
+    /// <summary>How many open items wait on a person, for the queue gauge and its alert.</summary>
+    Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// The newest recorded run of one scheduled sweep, or null when it never recorded one: the row
@@ -176,6 +204,18 @@ public interface IOperationsRepository
     Task<IReadOnlyList<RmaRequest>> RequestsInStatusAsync(IReadOnlyCollection<RmaRequestStatus> statuses, int take, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken);
+
+    /// <summary>Customer messages that reached the attempt limit, newest first, for the operator.</summary>
+    Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+        int take,
+        CancellationToken cancellationToken);
+
+    /// <summary>The sum one operator has successfully captured in one currency since <paramref name="sinceUtc"/>.</summary>
+    Task<decimal> CapturedTodayAsync(
+        string operatorName,
+        string currencyCode,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken);
 
     void AddAction(OperatorAction action);
 }
@@ -193,8 +233,13 @@ public sealed class OperatorService(
     IPaymentGateway payments,
     IUnitOfWork unitOfWork,
     IClock clock,
-    ILogger<OperatorService> logger)
+    ILogger<OperatorService> logger,
+    IOptions<OperatorMoneyOptions>? moneyOptions = null,
+    ICustomerRepository? customers = null,
+    INotificationOutbox? outbox = null)
 {
+    private readonly OperatorMoneyOptions _money = moneyOptions?.Value ?? new OperatorMoneyOptions();
+
     public Task<OperatorResult> MarkReceivedAsync(Guid rmaId, string operatorName, CancellationToken cancellationToken) =>
         OnRequestAsync(rmaId, operatorName, "receive", null, async request =>
         {
@@ -209,7 +254,24 @@ public sealed class OperatorService(
 
     /// <summary>Captures the repair fee authorised at the payment step, after inspection.</summary>
     public Task<OperatorResult> CaptureAsync(Guid rmaId, string operatorName, string inspectionNote, CancellationToken cancellationToken) =>
-        OnRequestAsync(rmaId, operatorName, "capture", inspectionNote, async request =>
+        CaptureAsync(rmaId, operatorName, inspectionNote, approver: null, cancellationToken);
+
+    /// <summary>
+    /// Captures the repair fee, with a second person's approval when the amount is above the
+    /// operator's currency limit. The approver must be a different person from the operator.
+    /// </summary>
+    public Task<OperatorResult> CaptureAsync(
+        Guid rmaId,
+        string operatorName,
+        string inspectionNote,
+        string? approver,
+        CancellationToken cancellationToken)
+    {
+        var detail = string.IsNullOrWhiteSpace(approver)
+            ? inspectionNote
+            : $"{inspectionNote} (approved by {approver.Trim()})";
+
+        return OnRequestAsync(rmaId, operatorName, "capture", detail, async request =>
         {
             if (string.IsNullOrWhiteSpace(inspectionNote))
             {
@@ -226,6 +288,49 @@ public sealed class OperatorService(
                 return new OperatorResult(false, "This return has no authorised repair fee to capture.");
             }
 
+            var currency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+                ? "USD"
+                : request.CurrencyCode.Trim().ToUpperInvariant();
+            var limit = _money.CaptureLimitFor(currency);
+
+            if (request.DepositAmount > limit)
+            {
+                if (string.IsNullOrWhiteSpace(approver))
+                {
+                    return new OperatorResult(
+                        false,
+                        $"The repair fee {request.DepositAmount:0.00} {currency} is above the operator "
+                        + $"capture limit of {limit:0.00} {currency}. A second person must approve this capture, "
+                        + $"or a supervisor must raise Operations:Money:MaxCaptureAmounts:{currency}.");
+                }
+
+                if (string.Equals(approver.Trim(), operatorName.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return new OperatorResult(
+                        false,
+                        $"A capture above the operator capture limit of {limit:0.00} {currency} needs a different person to approve it.");
+                }
+
+                var approvedLimit = _money.ApprovedCaptureLimitFor(currency);
+                if (request.DepositAmount > approvedLimit)
+                {
+                    return new OperatorResult(
+                        false,
+                        $"The repair fee {request.DepositAmount:0.00} {currency} is above the approved capture limit of {approvedLimit:0.00} {currency}.");
+                }
+            }
+
+            var dayStart = new DateTimeOffset(clock.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+            var dailyLimit = _money.DailyCaptureLimitFor(currency);
+            var already = await operations.CapturedTodayAsync(operatorName, currency, dayStart, cancellationToken);
+            if (already + request.DepositAmount > dailyLimit)
+            {
+                return new OperatorResult(
+                    false,
+                    $"Capturing {request.DepositAmount:0.00} {currency} would take this operator past the daily "
+                    + $"capture limit of {dailyLimit:0.00} {currency} ({already:0.00} {currency} already captured today).");
+            }
+
             var captured = await payments.CaptureAsync(request.PaymentTransactionId, cancellationToken);
             if (captured.IsFailure)
             {
@@ -235,6 +340,7 @@ public sealed class OperatorService(
             request.Status = RmaRequestStatus.InRepair;
             return new OperatorResult(true, $"Captured {request.DepositAmount:0.00} {request.CurrencyCode}; moved to repair.");
         }, cancellationToken, moneyMoves: true);
+    }
 
     /// <summary>Voids the authorisation and cancels the return, with a reason.</summary>
     public Task<OperatorResult> VoidAsync(Guid rmaId, string operatorName, string reason, CancellationToken cancellationToken) =>
@@ -372,6 +478,12 @@ public sealed class OperatorService(
         }
 
         logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, result.Succeeded ? "ok" : "refused");
+
+        if (result.Succeeded)
+        {
+            await NotifyAsync(request, cancellationToken);
+        }
+
         return result;
     }
 
@@ -409,8 +521,17 @@ public sealed class OperatorService(
                 }
 
                 // The action row joins the same transaction as the status change: a capture that
-                // committed without its audit line would be a charge nobody can account for.
-                operations.AddAction(Action(operatorName, action, request.RmaNumber, detail, outcome.Succeeded));
+                // committed without its audit line would be a charge nobody can account for. A
+                // successful capture records its amount and currency so the daily limit can be
+                // summed from the trail rather than from a second counter that could drift.
+                operations.AddAction(Action(
+                    operatorName,
+                    action,
+                    request.RmaNumber,
+                    detail,
+                    outcome.Succeeded,
+                    action == "capture" && outcome.Succeeded ? request.DepositAmount : null,
+                    action == "capture" && outcome.Succeeded ? request.CurrencyCode : null));
             },
             cancellationToken);
 
@@ -430,10 +551,61 @@ public sealed class OperatorService(
         }
 
         logger.LogInformation("Operator {Operator} {Action} {Rma}: {Outcome}", operatorName, action, request.RmaNumber, outcome!.Succeeded ? "ok" : "refused");
-        return outcome!;
+
+        if (outcome.Succeeded)
+        {
+            await NotifyAsync(request, cancellationToken);
+        }
+
+        return outcome;
     }
 
-    private OperatorAction Action(string operatorName, string action, string target, string? detail, bool succeeded) => new()
+    /// <summary>
+    /// Stores the status message in the outbox after the change is committed. A missing customer,
+    /// an opt-out or a failure to store the message is logged and never undoes the operator's action.
+    /// </summary>
+    private async Task NotifyAsync(RmaRequest request, CancellationToken cancellationToken)
+    {
+        if (outbox is null || customers is null || request.CustomerId is not { } customerId)
+        {
+            return;
+        }
+
+        try
+        {
+            var customer = await customers.GetByIdAsync(customerId, cancellationToken);
+            if (customer is null || !customer.EmailOptIn)
+            {
+                return;
+            }
+
+            await outbox.EnqueueAsync(
+                CustomerNotifications.StatusChanged(
+                    customer.Email,
+                    customer.FirstName,
+                    request.RmaNumber,
+                    request.Status),
+                CustomerNotifications.StatusChangedKey(request.RmaNumber, request.Status),
+                cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            RmaMetrics.RecordNotificationFailure("outbox");
+            logger.LogWarning(
+                failure,
+                "Could not store the status notification for {Rma}.",
+                request.RmaNumber);
+        }
+    }
+
+    private OperatorAction Action(
+        string operatorName,
+        string action,
+        string target,
+        string? detail,
+        bool succeeded,
+        decimal? amount = null,
+        string? currencyCode = null) => new()
     {
         Id = Guid.NewGuid(),
         AtUtc = clock.UtcNow,
@@ -442,6 +614,10 @@ public sealed class OperatorService(
         Target = Truncate(target, 64),
         Detail = detail is null ? null : Truncate(detail, 2000),
         Succeeded = succeeded,
+        Amount = amount,
+        CurrencyCode = amount is null || string.IsNullOrWhiteSpace(currencyCode)
+            ? null
+            : Truncate(currencyCode.Trim().ToUpperInvariant(), 3),
     };
 
     /// <summary>What the operator reads when another writer got there first.</summary>

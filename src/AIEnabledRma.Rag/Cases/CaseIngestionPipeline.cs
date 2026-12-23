@@ -38,6 +38,12 @@ public sealed record CaseIngestionReport
 
     public int Quarantined { get; init; }
 
+    /// <summary>Prepared cases that were not approved for this publish and were not indexed.</summary>
+    public int AwaitingApproval { get; init; }
+
+    /// <summary>Approval keys that matched no prepared case in this run (for example a quarantined key).</summary>
+    public int UnknownApprovalKeys { get; init; }
+
     public IReadOnlyList<CaseReport> Cases { get; init; } = [];
 
     public KbIngestReport? Published { get; init; }
@@ -46,6 +52,7 @@ public sealed record CaseIngestionReport
 public static class CaseOutcomes
 {
     public const string Prepared = "prepared";
+    public const string AwaitingApproval = "awaiting-approval";
     public const string NotEligible = "not-eligible";
     public const string Quarantined = "quarantined";
 }
@@ -260,21 +267,67 @@ public sealed partial class CaseIngestionPipeline(
     }
 
     /// <summary>
+    /// Splits prepared cases into those an operator approved and those still awaiting approval.
+    /// Only approved documents may enter the store; a quarantined, not-eligible or unknown key is
+    /// not a prepared case, so it is counted as unknown and never published.
+    /// </summary>
+    public static CaseApprovalResult ApplyApprovals(
+        IReadOnlyList<CaseReport> reports,
+        IReadOnlyDictionary<string, KbDocumentInput> ready,
+        IReadOnlyCollection<string> approvedCaseKeys)
+    {
+        ArgumentNullException.ThrowIfNull(reports);
+        ArgumentNullException.ThrowIfNull(ready);
+        ArgumentNullException.ThrowIfNull(approvedCaseKeys);
+
+        var approvals = approvedCaseKeys
+            .Select(key => key.Trim())
+            .Where(key => key.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var approved = ready
+            .Where(pair => approvals.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+
+        var marked = reports
+            .Select(report => report.Outcome == CaseOutcomes.Prepared && !approved.ContainsKey(report.CaseKey)
+                ? report with { Outcome = CaseOutcomes.AwaitingApproval }
+                : report)
+            .ToList();
+
+        var unknown = approvals.Count(key => !ready.ContainsKey(key));
+        var awaiting = ready.Keys.Count(key => !approved.ContainsKey(key));
+
+        return new CaseApprovalResult(approved, marked, awaiting, unknown);
+    }
+
+    /// <summary>
     /// Reads cases modified since the stored watermark, prepares them and, when
-    /// <paramref name="publish"/> is set, merges them into the active <c>crm_case</c> generation.
-    /// A dry run (the default) only reports: counts per kind per case and the quarantine list.
+    /// <paramref name="publish"/> is set, merges the approved cases into the active <c>crm_case</c>
+    /// generation. A dry run (the default) only reports: counts per kind per case and the quarantine
+    /// list. Publishing needs the opaque case keys a person approved from the dry-run report; the
+    /// watermark does not move while any prepared case still awaits approval, so the next run sees
+    /// it again rather than skipping it.
     /// </summary>
     public async Task<CaseIngestionReport> RunAsync(
         ICaseSource source,
         bool publish,
         string reviewedBy,
         DateOnly today,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? approvedCaseKeys = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (publish && string.IsNullOrWhiteSpace(reviewedBy))
         {
             throw new ArgumentException("Publishing needs the name of the person who reviewed the dry-run sample.", nameof(reviewedBy));
+        }
+
+        if (publish && approvedCaseKeys is null)
+        {
+            throw new ArgumentException(
+                "Publishing needs the approved case keys from the dry-run report: pass the opaque case keys a person approved.",
+                nameof(approvedCaseKeys));
         }
 
         var watermarkText = await store.GetMetaAsync(WatermarkKey, cancellationToken);
@@ -306,9 +359,15 @@ public sealed partial class CaseIngestionPipeline(
         }
 
         var quarantined = reports.Count(r => r.Outcome == CaseOutcomes.Quarantined);
+        var approval = publish
+            ? ApplyApprovals(reports, ready, approvedCaseKeys!)
+            : new CaseApprovalResult(ready, reports, 0, 0);
+        reports = approval.Reports.ToList();
+        ready = approval.Approved.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+
         _logger.LogInformation(
-            "Case ingestion from {Source}: {Read} read, {Prepared} prepared, {Quarantined} quarantined, publish={Publish}.",
-            source.Name, read, ready.Count, quarantined, publish);
+            "Case ingestion from {Source}: {Read} read, {Prepared} prepared, {Awaiting} awaiting approval, {Quarantined} quarantined, publish={Publish}.",
+            source.Name, read, ready.Count, approval.AwaitingApproval, quarantined, publish);
 
         KbIngestReport? published = null;
         if (publish)
@@ -321,7 +380,10 @@ public sealed partial class CaseIngestionPipeline(
                 .ToList();
 
             published = await store.IngestAsync(KbKinds.CrmCase, merged, cancellationToken);
-            if (published.Activated && newest is { } stamp)
+
+            // An unapproved prepared case must be offered again: moving the watermark past it would
+            // drop it from the next run without ever indexing it.
+            if (published.Activated && approval.AwaitingApproval == 0 && newest is { } stamp)
             {
                 await store.SetMetaAsync(WatermarkKey, stamp.ToString("O", CultureInfo.InvariantCulture), cancellationToken);
             }
@@ -334,6 +396,8 @@ public sealed partial class CaseIngestionPipeline(
             NotEligible = reports.Count(r => r.Outcome == CaseOutcomes.NotEligible),
             Prepared = ready.Count,
             Quarantined = quarantined,
+            AwaitingApproval = approval.AwaitingApproval,
+            UnknownApprovalKeys = approval.UnknownApprovalKeys,
             Cases = reports,
             Published = published,
         };
@@ -371,3 +435,10 @@ public sealed partial class CaseIngestionPipeline(
     private static string Hash(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }
+
+/// <summary>What approval did to one publish run: the documents that may enter the store and the report.</summary>
+public sealed record CaseApprovalResult(
+    IReadOnlyDictionary<string, KbDocumentInput> Approved,
+    IReadOnlyList<CaseReport> Reports,
+    int AwaitingApproval,
+    int UnknownApprovalKeys);

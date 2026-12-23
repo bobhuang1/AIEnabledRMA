@@ -58,6 +58,30 @@ public static class RmaMetrics
         "{attempt}",
         "Payment attempts that did not complete, by the stage that refused them.");
 
+    /// <summary>The shared rate-limit counter could not reach the database and counted locally.</summary>
+    public static readonly Counter<long> RateLimitFallbacks = Meter.CreateCounter<long>(
+        "rma.rate_limit.fallbacks",
+        "{request}",
+        "Requests counted in-process because the shared rate-limit store could not answer.");
+
+    /// <summary>Customer notifications that could not be sent, by where they failed.</summary>
+    public static readonly Counter<long> NotificationFailures = Meter.CreateCounter<long>(
+        "rma.notifications.failures",
+        "{message}",
+        "Customer notifications that could not be sent, by the stage that failed.");
+
+    /// <summary>The number of open items waiting for an operator, set by the hosted probe.</summary>
+    public static readonly Gauge<long> ReviewQueueOpen = Meter.CreateGauge<long>(
+        "rma.review.queue.open",
+        "{item}",
+        "Open human-review items waiting for an operator.");
+
+    /// <summary>The number of knowledge articles past their next review date, set by the hosted probe.</summary>
+    public static readonly Gauge<long> KnowledgeReviewOverdue = Meter.CreateGauge<long>(
+        "rma.knowledge.review.overdue",
+        "{article}",
+        "Knowledge articles whose next review date has passed.");
+
     /// <summary>The model call succeeded; the duration histogram's label.</summary>
     public const string ChatOk = "ok";
 
@@ -84,14 +108,26 @@ public static class RmaMetrics
         "{token}",
         "Tokens the provider reported, by direction and provider.");
 
+    /// <summary>
+    /// The bucket boundaries for the model-wait histogram. Kept here so the scraper renders the same
+    /// boundaries the instrument records, including the buckets past the thirty-second timeout.
+    /// </summary>
+    public static readonly double[] ChatDurationBucketBoundaries = [0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60];
+
     public static readonly Histogram<double> ChatDuration = Meter.CreateHistogram<double>(
         "rma.chat.duration",
         "s",
         "Time the model call took, by provider and result.",
         advice: new InstrumentAdvice<double>
         {
-            HistogramBucketBoundaries = [0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60],
+            HistogramBucketBoundaries = ChatDurationBucketBoundaries,
         });
+
+    /// <summary>The boundaries a histogram instrument was declared with, so a scraper can render it.</summary>
+    public static IReadOnlyList<double> BucketBoundariesFor(string instrumentName) =>
+        string.Equals(instrumentName, ChatDuration.Name, StringComparison.Ordinal)
+            ? ChatDurationBucketBoundaries
+            : [];
 
     /// <summary>
     /// Counts one triage result by the class the workflow acts on. <paramref name="reviewThreshold"/>
@@ -153,6 +189,21 @@ public static class RmaMetrics
     public static void RecordPaymentFailure(string stage) =>
         PaymentFailures.Add(1, new KeyValuePair<string, object?>("stage", stage));
 
+    /// <summary>Sets the open human-review queue depth read by the backlog alert.</summary>
+    public static void RecordReviewQueueOpen(int count) =>
+        ReviewQueueOpen.Record(Math.Max(0, count));
+
+    /// <summary>Sets the overdue knowledge-review article count read by the review alert.</summary>
+    public static void RecordKnowledgeReviewOverdue(int count) =>
+        KnowledgeReviewOverdue.Record(Math.Max(0, count));
+
+    /// <summary>Counts one request that fell back to the in-process rate-limit counter.</summary>
+    public static void RecordRateLimitFallback() => RateLimitFallbacks.Add(1);
+
+    /// <summary>Counts one customer notification that failed, by the stage that failed.</summary>
+    public static void RecordNotificationFailure(string stage) =>
+        NotificationFailures.Add(1, new KeyValuePair<string, object?>("stage", stage));
+
     /// <summary>Records one model call: how long it took, and what the provider said it used.</summary>
     /// <remarks>
     /// <paramref name="completion"/> is null when the call threw, which is the case the wait is most
@@ -186,6 +237,9 @@ public static class RmaMetrics
     /// <summary>Every reason the vector store can leave retrieval to the lexical index.</summary>
     public static readonly string[] RetrievalFallbackReasons = ["embedding", "model-mismatch", "store"];
 
+    /// <summary>Every stage that can fail a customer notification.</summary>
+    public static readonly string[] NotificationStages = ["outbox", "smtp"];
+
     /// <summary>
     /// Emits one zero for every series this meter has, so the first scrape of a new host reports
     /// the counters as 0 rather than leaving them out: a missing series and a series at zero are
@@ -207,6 +261,13 @@ public static class RmaMetrics
         foreach (var stage in PaymentStages)
         {
             PaymentFailures.Add(0, new KeyValuePair<string, object?>("stage", stage));
+        }
+
+        RateLimitFallbacks.Add(0);
+
+        foreach (var stage in NotificationStages)
+        {
+            NotificationFailures.Add(0, new KeyValuePair<string, object?>("stage", stage));
         }
     }
 }

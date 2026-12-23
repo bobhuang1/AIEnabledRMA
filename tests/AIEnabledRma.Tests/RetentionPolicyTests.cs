@@ -19,6 +19,8 @@ public sealed class RetentionPolicyTests
         Assert.Equal(TimeSpan.FromDays(730), policy.OperatorActions);
         Assert.Equal(TimeSpan.FromDays(90), policy.ResolvedReviewItems);
         Assert.Equal(TimeSpan.FromDays(90), policy.WebhookEvents);
+        Assert.Equal(TimeSpan.FromDays(365), policy.TriageRefusals);
+        Assert.Equal(TimeSpan.FromDays(2555), policy.BusinessRecords);
     }
 
     /// <summary>
@@ -49,6 +51,7 @@ public sealed class RetentionPolicyTests
             ResolvedReviewItems = TimeSpan.FromDays(30),
             WebhookEvents = TimeSpan.FromDays(40),
             TriageRefusals = TimeSpan.FromDays(50),
+            BusinessRecords = TimeSpan.FromDays(60),
         };
 
         Assert.Equal(now.AddDays(-10), policy.McpToolCallsBefore(now));
@@ -56,6 +59,7 @@ public sealed class RetentionPolicyTests
         Assert.Equal(now.AddDays(-30), policy.ResolvedReviewItemsBefore(now));
         Assert.Equal(now.AddDays(-40), policy.WebhookEventsBefore(now));
         Assert.Equal(now.AddDays(-50), policy.TriageRefusalsBefore(now));
+        Assert.Equal(now.AddDays(-60), policy.BusinessRecordsBefore(now));
     }
 
     [Theory]
@@ -70,6 +74,7 @@ public sealed class RetentionPolicyTests
             ResolvedReviewItems = TimeSpan.FromDays(90),
             WebhookEvents = TimeSpan.FromDays(90),
             TriageRefusals = TimeSpan.FromDays(365),
+            BusinessRecords = TimeSpan.FromDays(2555),
         };
 
         var refused = Assert.Throws<InvalidOperationException>(policy.EnsureUsable);
@@ -95,6 +100,7 @@ public sealed class RetentionPolicyTests
     [InlineData(nameof(RetentionPolicy.ResolvedReviewItems))]
     [InlineData(nameof(RetentionPolicy.WebhookEvents))]
     [InlineData(nameof(RetentionPolicy.TriageRefusals))]
+    [InlineData(nameof(RetentionPolicy.BusinessRecords))]
     public void Every_window_is_refused_when_it_is_zero_or_negative(string window)
     {
         static RetentionPolicy WithWindow(string window, TimeSpan span) => window switch
@@ -104,6 +110,7 @@ public sealed class RetentionPolicyTests
             nameof(RetentionPolicy.ResolvedReviewItems) => RetentionPolicy.Default with { ResolvedReviewItems = span },
             nameof(RetentionPolicy.WebhookEvents) => RetentionPolicy.Default with { WebhookEvents = span },
             nameof(RetentionPolicy.TriageRefusals) => RetentionPolicy.Default with { TriageRefusals = span },
+            nameof(RetentionPolicy.BusinessRecords) => RetentionPolicy.Default with { BusinessRecords = span },
             _ => throw new ArgumentOutOfRangeException(nameof(window), window, "no such retention window"),
         };
 
@@ -124,11 +131,12 @@ public sealed class RetentionPolicyTests
             | RetentionTargets.OperatorActions
             | RetentionTargets.ReviewItems
             | RetentionTargets.WebhookEvents
-            | RetentionTargets.TriageRefusals;
+            | RetentionTargets.TriageRefusals
+            | RetentionTargets.BusinessRecords;
 
         Assert.Equal(RetentionTargets.All, everyTable);
         Assert.Equal(
-            5,
+            6,
             Enum.GetValues<RetentionTargets>()
                 .Count(target => target is not RetentionTargets.None and not RetentionTargets.All));
     }

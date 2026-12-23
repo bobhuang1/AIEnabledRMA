@@ -66,6 +66,12 @@ public sealed class McpHttpOptions
     public string Path { get; set; } = "/mcp";
 
     /// <summary>
+    /// IP addresses of reverse proxies whose forwarded headers are believed. Empty means the
+    /// headers are ignored, so a caller cannot choose the scheme or host in the discovery URLs.
+    /// </summary>
+    public string[] TrustedProxies { get; set; } = [];
+
+    /// <summary>
     /// Throws when the transport cannot be served safely. Called at startup, so a deployment that
     /// forgot the issuer or the allow-list fails where someone notices, rather than serving tools
     /// to whatever can reach the port.
@@ -149,5 +155,27 @@ public sealed class McpHttpOptions
             throw new InvalidOperationException(
                 $"{SectionName}:Path must start with '/', and it is '{Path}'.");
         }
+
+        _ = TrustedProxyAddresses();
+    }
+
+    /// <summary>The trusted proxies as parsed addresses; throws on an entry that is not one.</summary>
+    public IReadOnlyList<System.Net.IPAddress> TrustedProxyAddresses()
+    {
+        var addresses = new List<System.Net.IPAddress>();
+
+        foreach (var entry in TrustedProxies.Where(entry => !string.IsNullOrWhiteSpace(entry)))
+        {
+            if (!System.Net.IPAddress.TryParse(entry.Trim(), out var address))
+            {
+                throw new InvalidOperationException(
+                    $"{SectionName}:TrustedProxies contains '{entry}', which is not an IP address. "
+                    + "List each proxy address explicitly.");
+            }
+
+            addresses.Add(address);
+        }
+
+        return addresses;
     }
 }

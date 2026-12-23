@@ -2,8 +2,10 @@
 id: kb-0003
 title: Unit will not power on
 category: power
+owner: docs-team
 reviewed_by: docs-team
 reviewed_at: 2026-09-29
+next_review: 2027-09-29
 product_scope: ["*"]
 keywords: [power on, wont turn on, dead, no power, boot, start up, shutdown, hard reset]
 related: [kb-0001, kb-0004]

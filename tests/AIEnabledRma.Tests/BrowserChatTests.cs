@@ -22,9 +22,11 @@ namespace AIEnabledRma.Tests;
 /// in the SDK container, which has no browser, so there it skips; a workstation with Edge or Chrome
 /// runs it.
 ///
-/// The Elements card form is not in the tree (decision D5: the Stripe account, and a CSP change for
-/// <c>js.stripe.com</c>), so there is no card form to drive yet. The problem step is the customer page
-/// that does talk to the assistant, and it is the one this test proves.
+/// The Stripe Elements card form is in the tree behind <c>Payments:Provider=stripe</c> and
+/// <c>Payments:Stripe:PublishableKey</c>. The browser test proves it without a Stripe account by
+/// serving a local <c>js.stripe.com</c> stub and a local Stripe PaymentIntents stub, so the card
+/// form's own script, the hidden field it fills and the server's gateway call are all exercised.
+/// The live Stripe test-mode run still waits on the owner's account and keys.
 /// </remarks>
 public sealed class BrowserChatTests : IAsyncLifetime
 {
@@ -53,6 +55,36 @@ public sealed class BrowserChatTests : IAsyncLifetime
     private const string UnresolvedStatement = "The screen stays black although the fan is running.";
 
     private const string Address = "Unit 4, Kingsway Court, Leeds LS1 2AB";
+
+    /// <summary>
+    /// A local stand-in for Stripe.js. It defines just the API the page uses: Stripe(key),
+    /// elements().create('card').mount(selector), and createPaymentMethod resolving with a
+    /// PaymentMethod id. The page's own payment-elements.js is what runs against it.
+    /// </summary>
+    private const string StripeStubScript = """
+        window.__stripeStub = { key: null, mounted: null };
+        window.Stripe = function (key) {
+            window.__stripeStub.key = key;
+            return {
+                elements: function () {
+                    return {
+                        create: function () {
+                            return {
+                                mount: function (selector) {
+                                    window.__stripeStub.mounted = selector;
+                                    var host = document.querySelector(selector);
+                                    if (host) { host.textContent = 'Local Stripe stub card field'; }
+                                }
+                            };
+                        }
+                    };
+                },
+                createPaymentMethod: function () {
+                    return Promise.resolve({ paymentMethod: { id: 'pm_local_stub_card' } });
+                }
+            };
+        };
+        """;
 
     private static readonly DateOnly SeedAnchor = DateOnly.FromDateTime(DateTime.UtcNow);
 
@@ -168,10 +200,256 @@ public sealed class BrowserChatTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// The Stripe Elements form in a browser, with no Stripe account and no network. The page loads
+    /// the real <c>payment-elements.js</c>; only <c>js.stripe.com</c> is answered by a local stub
+    /// that mounts a card field and returns a PaymentMethod id. The server then calls a local
+    /// PaymentIntents stub, so the test proves the whole card path up to the review page.
+    /// </summary>
+    [Fact(Timeout = 300_000)]
+    public async Task The_stripe_elements_form_posts_the_payment_method_to_the_local_stripe_stub()
+    {
+        string? stripeAuthorization = null;
+        string? stripeBody = null;
+
+        await using var stripeApi = new TestHttpServer(request =>
+        {
+            if (request.Method == "POST" && request.Path == "/v1/payment_intents")
+            {
+                stripeAuthorization = request.Header("Authorization");
+                stripeBody = request.Body;
+
+                return TestHttpResponse.Json(
+                    """{"id":"pi_local_stub","status":"requires_capture","amount":6900,"currency":"usd","metadata":{"purpose":"Deposit"}}""");
+            }
+
+            return TestHttpResponse.Json("""{"error":{"message":"unexpected request"}}""", 404);
+        });
+
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Payments__Provider"] = "stripe",
+            ["Payments__Stripe__SecretKey"] = "sk_test_local_stub",
+            ["Payments__Stripe__WebhookSecret"] = "whsec_local_stub",
+            ["Payments__Stripe__PublishableKey"] = "pk_test_local_stub",
+            ["Payments__Stripe__BaseUrl"] = stripeApi.Url + "/",
+        };
+
+        await using var session = await OpenAsync(TestContext.Current.CancellationToken, environment);
+        var page = session.Page;
+
+        await page.RouteAsync("https://js.stripe.com/**", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            Status = 200,
+            ContentType = "application/javascript",
+            Body = StripeStubScript,
+        }));
+
+        await BeginAsync(page, PaidRepairSerial);
+
+        await page.FillAsync("textarea[name='Statement']", UnresolvedStatement);
+        await SubmitAsync(page);
+        await WaitForTextAsync(page, "Describe the problem");
+
+        await page.FillAsync("textarea[name='Lines[0].Description']", "Screen stays black although the fan is running.");
+        await page.FillAsync("input[name='Lines[0].WhatCustomerTried']", "Reseated the cable and tried a second outlet.");
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Where should we send the replacement?");
+        await page.FillAsync("input[name='FreeTextAddress']", Address);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "One more step");
+        Assert.Contains("/RmaWizard/Payment/", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        // The real page script loaded js.stripe.com through the route stub and mounted the card
+        // field into the page's own container.
+        await WaitForTextAsync(page, "Local Stripe stub card field");
+        Assert.Equal("pk_test_local_stub", await page.EvaluateAsync<string>("window.__stripeStub.key"));
+        Assert.Equal("#card-element", await page.EvaluateAsync<string>("window.__stripeStub.mounted"));
+        Assert.True(await page.EvaluateAsync<bool>("document.querySelector(\"input[name='PaymentMethodToken']\").type === 'hidden'"));
+
+        await SubmitAsync(page);
+
+        // The stub's PaymentMethod id went through the hidden field to the gateway, and the review
+        // page shows the charge the return will take.
+        await WaitForTextAsync(page, "Check this over");
+        Assert.Contains("69.00 USD", await page.InnerTextAsync("body"), StringComparison.Ordinal);
+
+        Assert.Equal("Bearer sk_test_local_stub", stripeAuthorization);
+        Assert.NotNull(stripeBody);
+        Assert.Contains("payment_method=pm_local_stub_card", stripeBody, StringComparison.Ordinal);
+        Assert.Contains("capture_method=manual", stripeBody, StringComparison.Ordinal);
+        Assert.Contains("amount=6900", stripeBody, StringComparison.Ordinal);
+        Assert.Empty(session.Errors);
+    }
+
+    /// <summary>
+    /// Walks the paid path in the browser and audits every rendered page against the accessibility
+    /// baseline: language, title, one visible h1, no skipped heading level, accessible names on
+    /// controls, links and buttons, captioned tables, alt text on images, no positive tabindex and
+    /// no duplicate ids.
+    /// </summary>
+    [Fact(Timeout = 300_000)]
+    public async Task Every_wizard_page_meets_the_accessibility_baseline_in_the_browser()
+    {
+        await using var session = await OpenAsync(TestContext.Current.CancellationToken);
+        var page = session.Page;
+
+        await page.GotoAsync("/RmaWizard/Start");
+        await AuditAccessibilityAsync(page, "Start");
+
+        await page.FillAsync("input[name='Customer']", CustomerEmail);
+        await page.FillAsync("textarea[name='Identifiers']", PaidRepairSerial);
+        await SubmitAsync(page);
+
+        await page.WaitForSelectorAsync("input[name='customerId']");
+        await AuditAccessibilityAsync(page, "ChooseCustomer");
+
+        await page.CheckAsync("input[name='customerId']");
+        await page.ClickAsync("button:has-text('Use this account')");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+        await WaitForTextAsync(page, "What is going wrong?");
+        await AuditAccessibilityAsync(page, "Triage");
+
+        await page.FillAsync("textarea[name='Statement']", UnresolvedStatement);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Describe the problem");
+        await AuditAccessibilityAsync(page, "Problems");
+
+        await page.FillAsync("textarea[name='Lines[0].Description']", "Screen stays black although the fan is running.");
+        await page.FillAsync("input[name='Lines[0].WhatCustomerTried']", "Reseated the cable and tried a second outlet.");
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Where should we send the replacement?");
+        await AuditAccessibilityAsync(page, "Shipping");
+
+        await page.FillAsync("input[name='FreeTextAddress']", Address);
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "One more step");
+        await AuditAccessibilityAsync(page, "Payment");
+
+        await page.FillAsync("input[name='PaymentMethodToken']", "tok_test");
+        await SubmitAsync(page);
+
+        await WaitForTextAsync(page, "Check this over");
+        await AuditAccessibilityAsync(page, "Confirm");
+
+        await SubmitAsync(page);
+        await WaitForTextAsync(page, "Your return is confirmed");
+        await AuditAccessibilityAsync(page, "Outcome");
+
+        Assert.Empty(session.Errors);
+    }
+
+    private static async Task AuditAccessibilityAsync(IPage page, string step)
+    {
+        var issues = await page.EvaluateAsync<string[]>("""
+            () => {
+            const issues = [];
+            const root = document.documentElement;
+
+            if (!root.getAttribute('lang')) issues.push('html has no lang attribute');
+            if (!document.title.trim()) issues.push('document has no title');
+
+            const visible = el => {
+                const style = getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            };
+
+            const h1s = [...document.querySelectorAll('h1')].filter(visible);
+            if (h1s.length !== 1) issues.push(`expected one visible h1, found ${h1s.length}`);
+
+            const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(visible);
+            let previous = 0;
+            for (const heading of headings) {
+                const level = Number(heading.tagName.slice(1));
+                if (previous > 0 && level > previous + 1) {
+                    issues.push(`heading level skipped from h${previous} to h${level}: ${heading.textContent.trim().slice(0, 40)}`);
+                }
+                previous = level;
+            }
+
+            const accessibleName = el => {
+                if (el.getAttribute('aria-label')) return el.getAttribute('aria-label').trim();
+                const labelledBy = el.getAttribute('aria-labelledby');
+                if (labelledBy) {
+                    const text = labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+                    if (text) return text;
+                }
+                if (el.labels && el.labels.length > 0) {
+                    const text = [...el.labels].map(label => label.textContent ?? '').join(' ').trim();
+                    if (text) return text;
+                }
+                return (el.textContent ?? '').trim() || (el.getAttribute('title') ?? '').trim();
+            };
+
+            for (const control of document.querySelectorAll('input:not([type="hidden"]), select, textarea')) {
+                if (visible(control) && !accessibleName(control)) {
+                    issues.push(`form control has no accessible name: ${control.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const button of document.querySelectorAll('button')) {
+                if (visible(button) && !accessibleName(button)) {
+                    issues.push(`button has no accessible name: ${button.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const link of document.querySelectorAll('a[href]')) {
+                if (visible(link) && !accessibleName(link)) {
+                    issues.push(`link has no accessible name: ${link.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const table of document.querySelectorAll('table')) {
+                const caption = table.querySelector('caption')?.textContent?.trim();
+                const label = table.getAttribute('aria-label')?.trim();
+                const labelledBy = table.getAttribute('aria-labelledby')?.trim();
+                if (!caption && !label && !labelledBy) {
+                    issues.push(`table has no caption or aria-label: ${table.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            for (const image of document.querySelectorAll('img')) {
+                if (!image.hasAttribute('alt')) issues.push(`image has no alt attribute: ${image.outerHTML.slice(0, 80)}`);
+            }
+
+            for (const element of document.querySelectorAll('[tabindex]')) {
+                if (Number(element.getAttribute('tabindex')) > 0) {
+                    issues.push(`positive tabindex on element: ${element.outerHTML.slice(0, 80)}`);
+                }
+            }
+
+            const ids = new Map();
+            for (const element of document.querySelectorAll('[id]')) {
+                const id = element.id;
+                if (!id) continue;
+                ids.set(id, (ids.get(id) ?? 0) + 1);
+            }
+            for (const [id, count] of ids) {
+                if (count > 1) issues.push(`duplicate id: ${id} (${count} times)`);
+            }
+
+            return issues;
+            }
+            """);
+
+        Assert.True(
+            issues.Length == 0,
+            $"{step} at {page.Url} has accessibility issues:{Environment.NewLine}{string.Join(Environment.NewLine, issues)}");
+    }
+
+    /// <summary>
     /// The host and a browser, or a skip. The browser is checked first, so a machine without one does
     /// not start a database connection and a host it cannot use.
     /// </summary>
-    private async Task<BrowserSession> OpenAsync(CancellationToken cancellationToken)
+    private async Task<BrowserSession> OpenAsync(
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var browserPath = InstalledBrowser();
 
@@ -182,7 +460,7 @@ public sealed class BrowserChatTests : IAsyncLifetime
                 + "The browser test needs one; the smoke script covers the same host without JavaScript.");
         }
 
-        _host = new WebHost(_database.ConnectionString);
+        _host = new WebHost(_database.ConnectionString, environment);
         await _host.StartAsync(cancellationToken);
 
         return await BrowserSession.OpenAsync(browserPath, _host.BaseUrl);
@@ -374,7 +652,9 @@ public sealed class BrowserChatTests : IAsyncLifetime
     /// test. A child process rather than <c>WebApplicationFactory</c> because the factory's server is
     /// in memory: a browser can only reach a socket.
     /// </summary>
-    private sealed class WebHost(string connectionString) : IAsyncDisposable
+    private sealed class WebHost(
+        string connectionString,
+        IReadOnlyDictionary<string, string>? environment = null) : IAsyncDisposable
     {
         private readonly List<string> _log = [];
         private Process? _process;
@@ -418,6 +698,14 @@ public sealed class BrowserChatTests : IAsyncLifetime
             start.Environment["Rag__KnowledgeBasePath"] = Path.Combine(repository, "knowledge-base");
             start.Environment["Rag__KnowledgeBase__RequireReview"] = "true";
             start.Environment["Logging__LogLevel__Default"] = "Warning";
+
+            if (environment is not null)
+            {
+                foreach (var (key, value) in environment)
+                {
+                    start.Environment[key] = value;
+                }
+            }
 
             _process = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
 

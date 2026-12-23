@@ -1,0 +1,23 @@
+# Optional override for a host that pulls images from a registry instead of building them.
+#
+# Push the images first with scripts/push-images.sh, then set RMA_IMAGE_REGISTRY and RMA_IMAGE_TAG
+# in prod.env and run compose with both files:
+#
+#   docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env pull
+#   docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env \
+#     --profile ops run --rm migrate migrate
+#   docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env \
+#     up -d --no-build --wait
+#
+# The image names match scripts/push-images.sh: rma-web, rma-mcp, rma-rag and rma-dbadmin.
+services:
+  web:
+    image: ${RMA_IMAGE_REGISTRY:?set RMA_IMAGE_REGISTRY}/rma-web:${RMA_IMAGE_TAG:?set RMA_IMAGE_TAG}
+  mcp:
+    image: ${RMA_IMAGE_REGISTRY:?set RMA_IMAGE_REGISTRY}/rma-mcp:${RMA_IMAGE_TAG:?set RMA_IMAGE_TAG}
+  rag:
+    image: ${RMA_IMAGE_REGISTRY:?set RMA_IMAGE_REGISTRY}/rma-rag:${RMA_IMAGE_TAG:?set RMA_IMAGE_TAG}
+  migrate:
+    image: ${RMA_IMAGE_REGISTRY:?set RMA_IMAGE_REGISTRY}/rma-dbadmin:${RMA_IMAGE_TAG:?set RMA_IMAGE_TAG}
+  reconcile-payments:
+    image: ${RMA_IMAGE_REGISTRY:?set RMA_IMAGE_REGISTRY}/rma-dbadmin:${RMA_IMAGE_TAG:?set RMA_IMAGE_TAG}

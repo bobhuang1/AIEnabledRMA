@@ -1,5 +1,6 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Triage;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,9 +40,9 @@ public sealed class RetentionPruneTests : IAsyncLifetime
             Assert.False(report.Applied);
             Assert.Equal(RetentionTargets.All, report.Tables.Select(table => table.Target).Aggregate((left, right) => left | right));
 
-            // One old row per table; the review queue's other two items are not eligible.
+            // One old row per table; the review queue's other two items and the open return are not eligible.
             Assert.All(report.Tables, table => Assert.Equal(1, table.Rows));
-            Assert.Equal(5, report.TotalRows);
+            Assert.Equal(6, report.TotalRows);
         }
 
         // The point of the default: the report is a proposal, and nothing it counted is gone.
@@ -51,6 +52,7 @@ public sealed class RetentionPruneTests : IAsyncLifetime
         Assert.Equal(2, await check.WebhookEvents.CountAsync(cancellationToken));
         Assert.Equal(3, await check.ReviewItems.CountAsync(cancellationToken));
         Assert.Equal(2, await check.TriageRefusals.CountAsync(cancellationToken));
+        Assert.Equal(3, await check.RmaRequests.CountAsync(cancellationToken));
     }
 
     [Fact]
@@ -65,7 +67,7 @@ public sealed class RetentionPruneTests : IAsyncLifetime
                 db, RetentionPolicy.Default, Now, apply: true, cancellationToken: cancellationToken);
 
             Assert.True(report.Applied);
-            Assert.Equal(5, report.TotalRows);
+            Assert.Equal(6, report.TotalRows);
         }
 
         await using (var check = _database.CreateContext())
@@ -94,6 +96,12 @@ public sealed class RetentionPruneTests : IAsyncLifetime
             Assert.Equal(
                 new[] { "open-old", "resolved-fresh" },
                 await check.ReviewItems.AsNoTracking().OrderBy(item => item.Reason).Select(item => item.Reason).ToListAsync(cancellationToken));
+
+            // The closed return past seven years is gone; the cancelled one inside the window and
+            // the still-open return older than every window both stay, because an open return is work.
+            Assert.Equal(
+                new[] { "RMA-FRESH-TERMINAL", "RMA-OPEN-OLD" },
+                await check.RmaRequests.AsNoTracking().OrderBy(request => request.RmaNumber).Select(request => request.RmaNumber).ToListAsync(cancellationToken));
         }
 
         await using (var second = _database.CreateContext())
@@ -226,6 +234,11 @@ public sealed class RetentionPruneTests : IAsyncLifetime
             Review("resolved-fresh", createdDaysAgo: 400, resolvedDaysAgo: 89),
             Review("open-old", createdDaysAgo: 400, resolvedDaysAgo: null));
 
+        db.RmaRequests.AddRange(
+            Request("RMA-OLD-TERMINAL", RmaRequestStatus.Closed, Now.AddDays(-2556)),
+            Request("RMA-FRESH-TERMINAL", RmaRequestStatus.Cancelled, Now.AddDays(-2554)),
+            Request("RMA-OPEN-OLD", RmaRequestStatus.AwaitingShipment, Now.AddDays(-3000)));
+
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -254,6 +267,15 @@ public sealed class RetentionPruneTests : IAsyncLifetime
         AtUtc = atUtc,
         Reason = reason,
         Statement = "a question the corpus could not answer",
+    };
+
+    private static RmaRequest Request(string number, RmaRequestStatus status, DateTimeOffset updatedAtUtc) => new()
+    {
+        Id = Guid.NewGuid(),
+        RmaNumber = number,
+        Status = status,
+        CreatedAtUtc = updatedAtUtc,
+        UpdatedAtUtc = updatedAtUtc,
     };
 
     private static ReviewItem Review(string reason, int createdDaysAgo, int? resolvedDaysAgo) => new()

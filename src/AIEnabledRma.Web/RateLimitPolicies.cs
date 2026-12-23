@@ -29,4 +29,16 @@ public static class RateLimitPolicies
     /// retry after a declined card, while a script gets one burst and then nothing.
     /// </remarks>
     public const string WizardWrites = "wizard-writes";
+
+    /// <summary>
+    /// The anonymous Stripe webhook. Signature verification is the real gate, but an unauthenticated
+    /// POST still costs a body read and a signature check, so it gets its own per-address budget.
+    /// </summary>
+    public const string StripeWebhook = "stripe-webhook";
+
+    /// <summary>
+    /// The readiness probe. The proxy polls it every 15 seconds, so the budget is far above what a
+    /// healthy proxy needs and still bounds a caller that hammers the database check.
+    /// </summary>
+    public const string HealthReady = "health-ready";
 }

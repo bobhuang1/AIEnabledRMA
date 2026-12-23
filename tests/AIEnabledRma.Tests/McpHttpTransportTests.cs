@@ -48,7 +48,8 @@ public sealed class McpHttpTransportTests
     private static async Task<WebApplication> BuildHostAsync(
         Action<IServiceCollection>? configureServices = null,
         string? connectionString = null,
-        bool overrideValidation = true)
+        bool overrideValidation = true,
+        string[]? extraSettings = null)
     {
         List<string> settings =
         [
@@ -69,6 +70,11 @@ public sealed class McpHttpTransportTests
         if (connectionString is not null)
         {
             settings.Add($"--ConnectionStrings:Rma={connectionString}");
+        }
+
+        if (extraSettings is not null)
+        {
+            settings.AddRange(extraSettings);
         }
 
         var app = McpHttpHost.Build(
@@ -132,6 +138,7 @@ public sealed class McpHttpTransportTests
         string audience = Audience,
         string? scope = ReadScope,
         string? clientId = ClientId,
+        string? azp = null,
         DateTime? expires = null)
     {
         var claims = new List<Claim> { new("sub", "agent-1") };
@@ -144,6 +151,11 @@ public sealed class McpHttpTransportTests
         if (clientId is not null)
         {
             claims.Add(new Claim("client_id", clientId));
+        }
+
+        if (azp is not null)
+        {
+            claims.Add(new Claim("azp", azp));
         }
 
         // An expiry handed in is how the expired case is minted: the transport allows one minute of
@@ -486,6 +498,114 @@ public sealed class McpHttpTransportTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task A_token_whose_azp_names_an_allowed_client_is_admitted()
+    {
+        using var app = await BuildHostAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.SendAsync(
+            Initialize(Token(clientId: "another-service-in-the-realm", azp: ClientId)),
+            TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_whose_client_id_names_an_allowed_client_is_admitted_even_with_another_azp()
+    {
+        using var app = await BuildHostAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.SendAsync(
+            Initialize(Token(clientId: ClientId, azp: "another-service-in-the-realm")),
+            TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_whose_client_id_and_azp_are_both_unlisted_is_forbidden()
+    {
+        using var app = await BuildHostAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.SendAsync(
+            Initialize(Token(clientId: "another-service", azp: "another-service-too")),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Discovery_urls_use_the_https_scheme_and_host_reported_by_a_trusted_proxy()
+    {
+        using var app = await BuildHostAsync(
+            services => services.AddSingleton<IStartupFilter>(new PeerAddressStartupFilter(IPAddress.Loopback)),
+            extraSettings: [$"--{McpHttpOptions.SectionName}:TrustedProxies:0=127.0.0.1"]);
+        using var client = app.GetTestClient();
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "/.well-known/oauth-protected-resource/mcp");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-Host", "mcp.example.com");
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "https://mcp.example.com/mcp",
+            document.RootElement.GetProperty("resource").GetString());
+    }
+
+    [Fact]
+    public async Task The_401_challenge_uses_the_https_url_reported_by_a_trusted_proxy()
+    {
+        using var app = await BuildHostAsync(
+            services => services.AddSingleton<IStartupFilter>(new PeerAddressStartupFilter(IPAddress.Loopback)),
+            extraSettings: [$"--{McpHttpOptions.SectionName}:TrustedProxies:0=127.0.0.1"]);
+        using var client = app.GetTestClient();
+
+        using var request = Initialize(token: null);
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-Host", "mcp.example.com");
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains(
+            "resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource/mcp\"",
+            response.Headers.WwwAuthenticate.ToString(),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_untrusted_caller_cannot_spoof_the_discovery_scheme_or_host()
+    {
+        using var app = await BuildHostAsync();
+        using var client = app.GetTestClient();
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "/.well-known/oauth-protected-resource/mcp");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-Host", "evil.example");
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("http://localhost/mcp", document.RootElement.GetProperty("resource").GetString());
+    }
+
     /// <summary>
     /// D3 on the wire: one tool, one customer, two tokens that differ only in the support scope.
     /// </summary>
@@ -813,6 +933,13 @@ public sealed class McpHttpTransportTests
                 McpSetting("AllowedClientIds:0", ClientId),
                 McpSetting("Path", "mcp")),
             "Path must start with '/'"
+        },
+        {
+            "a trusted proxy that is not an IP address",
+            Production(
+                McpSetting("AllowedClientIds:0", ClientId),
+                McpSetting("TrustedProxies:0", "10.0.0.0/8")),
+            "TrustedProxies"
         },
     };
 

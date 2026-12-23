@@ -18,7 +18,7 @@ namespace AIEnabledRma.Tests;
 /// </remarks>
 public sealed class PrometheusAlertTests
 {
-    private const string ConfigPath = "deploy/prometheus/prometheus.yml";
+    private const string ConfigPath = "deploy/prometheus/prometheus.yml.tmpl";
     private const string RulesPath = "deploy/prometheus/rules.yml";
     private const string RuleTestsPath = "deploy/prometheus/rules_test.yml";
     private const string MetricsSourcePath = "src/AIEnabledRma.Domain/Observability/RmaMetrics.cs";
@@ -41,28 +41,66 @@ public sealed class PrometheusAlertTests
 
         Assert.NotEmpty(named);
 
-        // The three instruments, each by its own name, so a rules file that lost one is a failure
+        // The five counters, each by its own name, so a rules file that lost one is a failure
         // rather than a shorter list.
         foreach (var counter in new[]
                  {
                      "rma.triage.outcomes",
                      "rma.retrieval.fallbacks",
                      "rma.payments.failures",
+                     "rma.notifications.failures",
+                     "rma.rate_limit.fallbacks",
                  })
         {
             Assert.Contains($"\"{counter}\"", metrics, StringComparison.Ordinal);
             Assert.Contains(counter.Replace('.', '_') + "_total", named);
         }
 
+        // The declared counters, mapped the way the exposition format names them: dots become
+        // underscores and a counter gains `_total`. Underscores that are part of the instrument
+        // name, as in `rma.rate_limit.fallbacks`, stay as they are.
+        var declared = Regex.Matches(
+                metrics,
+                @"Meter\.CreateCounter<[^>]+>\(\s*""([^""]+)""",
+                RegexOptions.CultureInvariant)
+            .Select(match => match.Groups[1].Value.Replace('.', '_') + "_total")
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(declared);
+
         foreach (var name in named)
         {
-            // rma_triage_outcomes_total -> rma.triage.outcomes, the instrument name as declared.
-            var instrument = name[..^"_total".Length].Replace('_', '.');
-
             Assert.True(
-                metrics.Contains($"\"{instrument}\"", StringComparison.Ordinal),
-                $"{RulesPath} alerts on {name}, and no instrument named {instrument} exists in {MetricsSourcePath}.");
+                declared.Contains(name),
+                $"{RulesPath} alerts on {name}, and no counter with that exposition name is declared in {MetricsSourcePath} (known: {string.Join(", ", declared)}).");
         }
+    }
+
+    /// <summary>
+    /// The review-queue rule reads a gauge rather than a counter, so its name carries no
+    /// <c>_total</c> suffix. The instrument has to exist in <c>RmaMetrics</c> and be declared as a
+    /// gauge, because a rule over a name nothing emits stays silent for ever.
+    /// </summary>
+    [Fact]
+    public void The_review_queue_rule_reads_the_gauge_the_host_declares()
+    {
+        var metrics = RepositoryFile(MetricsSourcePath);
+        var rules = RepositoryFile(RulesPath);
+
+        Assert.Contains("rma_review_queue_open > 10", rules, StringComparison.Ordinal);
+        Assert.Contains("Gauge<long> ReviewQueueOpen", metrics, StringComparison.Ordinal);
+        Assert.Contains("\"rma.review.queue.open\"", metrics, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_overdue_knowledge_review_rule_reads_the_gauge_the_host_declares()
+    {
+        var metrics = RepositoryFile(MetricsSourcePath);
+        var rules = RepositoryFile(RulesPath);
+
+        Assert.Contains("rma_knowledge_review_overdue > 0", rules, StringComparison.Ordinal);
+        Assert.Contains("Gauge<long> KnowledgeReviewOverdue", metrics, StringComparison.Ordinal);
+        Assert.Contains("\"rma.knowledge.review.overdue\"", metrics, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -81,7 +119,12 @@ public sealed class PrometheusAlertTests
         {
             ["outcome"] = ParseArray(metrics, "Outcomes", constants),
             ["reason"] = ParseArray(metrics, "RetrievalFallbackReasons", constants),
-            ["stage"] = ParseArray(metrics, "PaymentStages", constants),
+            // `stage` is shared by the payment counter and the notification counter.
+            ["stage"] =
+            [
+                .. ParseArray(metrics, "PaymentStages", constants),
+                .. ParseArray(metrics, "NotificationStages", constants),
+            ],
         };
 
         Assert.All(emitted.Values, values => Assert.NotEmpty(values));
@@ -107,8 +150,8 @@ public sealed class PrometheusAlertTests
         // Each of the three labels is used, either as a selector or as the label a rule groups by: the
         // retrieval reason is alerted per reason (`sum by (reason)`), because every reason is a
         // fallback and the name of it is what says which one broke. A rules file that lost the
-        // payment stage, or the retrieval reason, would still name a metric and alert on all of it at
-        // once.
+        // payment stage, the notification stage or the retrieval reason would still name a metric
+        // and alert on all of it at once.
         var grouped = Regex.Matches(Rules(), @"\bby \(([^)]+)\)")
             .SelectMany(match => match.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries))
             .Distinct(StringComparer.Ordinal)
@@ -144,6 +187,14 @@ public sealed class PrometheusAlertTests
         // fail the certificate check on a deployment that is working.
         Assert.Contains("scheme: https", config, StringComparison.Ordinal);
         Assert.Contains("rma-web", config, StringComparison.Ordinal);
+
+        // The target is a placeholder, not a committed host: the renderer fills it from RMA_WEB_HOST,
+        // which is the name the proxy's certificate is issued for.
+        Assert.Contains("- targets: - ${RMA_WEB_HOST}:443", config, StringComparison.Ordinal);
+        Assert.DoesNotContain("returns.example.com", config, StringComparison.Ordinal);
+        Assert.True(
+            File.Exists(Path.Combine(RepositoryRoot(), "scripts", "render-prometheus-config.sh")),
+            "the scrape configuration template has no renderer.");
 
         // The rules file it loads is the one in this directory, so an edit here is an edit that is
         // read: a rule_files entry pointing at a name nothing ships evaluates nothing.
@@ -193,9 +244,11 @@ public sealed class PrometheusAlertTests
 
         var alerts = Alerts();
 
-        // One rule per counter, plus one for the model's own wait, so a rule that stops existing is a
-        // missing alert and not a shorter file: triage, retrieval, payment, slow provider.
-        Assert.Equal(4, alerts.Count);
+        // One rule per counter, one for the model's own wait and one each for the review-queue and
+        // overdue knowledge-review gauges, so a rule that stops existing is a missing alert and not
+        // a shorter file: triage, retrieval, payment, notification, rate-limit fallback, slow
+        // provider, review backlog, overdue review.
+        Assert.Equal(8, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {

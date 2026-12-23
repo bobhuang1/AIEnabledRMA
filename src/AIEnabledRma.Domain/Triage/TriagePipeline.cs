@@ -577,7 +577,12 @@ public sealed partial class TriagePipeline(
         {
             messages.Add(new ChatMessage
             {
-                Role = turn.Role == TriageRole.Customer ? "user" : "assistant",
+                Role = turn.Role switch
+                {
+                    TriageRole.Customer => "user",
+                    TriageRole.System => "system",
+                    _ => "assistant",
+                },
                 Content = turn.Content,
             });
         }
@@ -722,6 +727,7 @@ public sealed partial class TriagePipeline(
 
         var confidence = Math.Clamp(verdict.Confidence, 0d, 1d);
         var summary = Truncate(StripControlCharacters(verdict.Summary), _options.MaxSummaryLength);
+        var category = NormalizeProblemCategory(verdict.ProblemCategoryCode, correlationId);
 
         // A resolved verdict must be attributable: no verified steps means we have no evidence,
         // so it cannot be allowed to close the request.
@@ -739,7 +745,7 @@ public sealed partial class TriagePipeline(
                 Summary = summary.Length == 0
                     ? "I could not confirm the fault is resolved. Please continue with the return."
                     : summary,
-                ProblemCategoryCode = verdict.ProblemCategoryCode,
+                ProblemCategoryCode = category,
                 Steps = steps,
                 ArticleIds = verifiedIds,
                 OutOfScope = false,
@@ -751,11 +757,49 @@ public sealed partial class TriagePipeline(
             Resolved = verdict.Resolved,
             Confidence = confidence,
             Summary = summary,
-            ProblemCategoryCode = verdict.ProblemCategoryCode,
+            ProblemCategoryCode = category,
             Steps = steps,
             ArticleIds = verifiedIds,
             OutOfScope = false,
         };
+    }
+
+    /// <summary>
+    /// Keeps only a bounded category the deployment accepts. Model text can contain control
+    /// characters or an invented code, and either would fail the column check or store a value no
+    /// report can group. The comparison ignores case so a model's capitalisation does not matter,
+    /// while the stored value uses the deployment's own spelling.
+    /// </summary>
+    private string? NormalizeProblemCategory(string? raw, string? correlationId)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = new string(raw.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (cleaned.Length == 0 || cleaned.Length > 64)
+        {
+            logger.LogWarning(
+                "Dropped a problem category that was empty after cleaning or longer than 64 characters. "
+                + "Correlation {CorrelationId}.",
+                correlationId);
+            return null;
+        }
+
+        var allowed = _options.AllowedProblemCategories
+            .FirstOrDefault(code => string.Equals(code, cleaned, StringComparison.OrdinalIgnoreCase));
+
+        if (allowed is null)
+        {
+            logger.LogWarning(
+                "Dropped a problem category that is not in the configured allowlist. "
+                + "Correlation {CorrelationId}.",
+                correlationId);
+            return null;
+        }
+
+        return allowed;
     }
 
     /// <summary>
@@ -852,4 +896,21 @@ public sealed class TriagePipelineOptions
     public decimal Temperature { get; set; } = 0.1m;
 
     public int MaxOutputTokens { get; set; } = 900;
+
+    /// <summary>
+    /// Problem category codes the model may store. Defaults to the categories the shipped corpus
+    /// uses; a deployment with other categories overrides this list. Anything else is dropped to
+    /// null rather than written to the line.
+    /// </summary>
+    public List<string> AllowedProblemCategories { get; set; } =
+    [
+        "connectivity",
+        "display",
+        "merchandise",
+        "physical",
+        "power",
+        "process",
+        "scanning",
+        "software",
+    ];
 }

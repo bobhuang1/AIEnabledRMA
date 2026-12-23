@@ -25,6 +25,13 @@ public sealed class StripeOptions
     public string? WebhookSecret { get; set; }
 
     /// <summary>
+    /// The previous signing secret, accepted while a webhook secret rotates. Set this to the old
+    /// secret, update the endpoint to the new one, then remove the old value after Stripe stops
+    /// signing with it. Both secrets are never required: an empty value is ignored.
+    /// </summary>
+    public string? WebhookPreviousSecret { get; set; }
+
+    /// <summary>
     /// Public key for the Stripe Elements card form (<c>pk_test_...</c> or <c>pk_live_...</c>). The
     /// payment page shows the card form only when the gateway is Stripe and this key is configured.
     /// </summary>
@@ -59,6 +66,8 @@ public sealed class StripePaymentGateway(
         "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
     };
 
+    private const string UnreadableResponse = "The payment provider returned an unreadable response.";
+
     public string ProviderName => "stripe";
 
     public Task<bool> IsPaymentRequiredAsync(PaymentRequestContext context, CancellationToken cancellationToken) =>
@@ -92,7 +101,9 @@ public sealed class StripePaymentGateway(
             new("metadata[purpose]", request.Purpose.ToString()),
         };
 
-        var key = $"rma:{request.RmaNumber}:authorize:{request.Purpose}:{minor}:{request.Amount.CurrencyCode}";
+        // The payment method is part of the key. A customer whose card was declined must be able
+        // to retry with another card; without it, Stripe replays the first failure for a day.
+        var key = $"rma:{request.RmaNumber}:authorize:{request.Purpose}:{minor}:{request.Amount.CurrencyCode}:{PaymentMethodFingerprint(request.PaymentMethodToken)}";
         var (ok, body, error) = await PostAsync("v1/payment_intents", form, key, cancellationToken);
         if (!ok)
         {
@@ -101,21 +112,45 @@ public sealed class StripePaymentGateway(
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
         using var owned = body!;
-        var intent = owned.RootElement;
-        var id = intent.GetProperty("id").GetString()!;
-        var status = intent.GetProperty("status").GetString();
 
-        switch (status)
+        try
         {
-            case "requires_capture":
-                return Result<PaymentReceipt>.Success(Receipt(id, request, PaymentStatus.Authorized));
-            case "succeeded":
-                return Result<PaymentReceipt>.Success(Receipt(id, request, PaymentStatus.Captured));
-            default:
-                // requires_action (3-D Secure) and the rest: not something this flow can finish.
-                logger.LogWarning("Stripe PaymentIntent {Id} for {Rma} ended in {Status}; cancelling.", id, request.RmaNumber, status);
-                await PostAsync($"v1/payment_intents/{Uri.EscapeDataString(id)}/cancel", [], $"cancel:{id}", cancellationToken);
-                return Failed("declined", "payment_not_completed", $"The payment needs further action ({status}). A specialist will contact you.");
+            var intent = owned.RootElement;
+            if (!intent.TryGetProperty("id", out var idElement)
+                || idElement.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(idElement.GetString()))
+            {
+                return Failed("authorize", "stripe_error", UnreadableResponse);
+            }
+
+            var id = idElement.GetString()!;
+            var status = intent.TryGetProperty("status", out var statusElement)
+                && statusElement.ValueKind == JsonValueKind.String
+                    ? statusElement.GetString()
+                    : null;
+
+            if (string.IsNullOrWhiteSpace(status))
+            {
+                return Failed("authorize", "stripe_error", UnreadableResponse);
+            }
+
+            switch (status)
+            {
+                case "requires_capture":
+                    return Result<PaymentReceipt>.Success(Receipt(id, request, PaymentStatus.Authorized));
+                case "succeeded":
+                    return Result<PaymentReceipt>.Success(Receipt(id, request, PaymentStatus.Captured));
+                default:
+                    // requires_action (3-D Secure) and the rest: not something this flow can finish.
+                    logger.LogWarning("Stripe PaymentIntent {Id} for {Rma} ended in {Status}; cancelling.", id, request.RmaNumber, status);
+                    await PostAsync($"v1/payment_intents/{Uri.EscapeDataString(id)}/cancel", [], $"cancel:{id}", cancellationToken);
+                    return Failed("declined", "payment_not_completed", $"The payment needs further action ({status}). A specialist will contact you.");
+            }
+        }
+        catch (Exception ex) when (IsMalformedBody(ex))
+        {
+            logger.LogWarning(ex, "Stripe authorize returned an unreadable response.");
+            return Failed("authorize", "stripe_error", UnreadableResponse);
         }
     }
 
@@ -132,18 +167,32 @@ public sealed class StripePaymentGateway(
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
         using var owned = body!;
-        var intent = owned.RootElement;
-        var currency = intent.GetProperty("currency").GetString()!.ToUpperInvariant();
-        var amount = FromMinorUnits(intent.GetProperty("amount_received").GetInt64(), currency);
 
-        return Result<PaymentReceipt>.Success(new PaymentReceipt
+        try
         {
-            TransactionId = authorizationId,
-            Purpose = PurposeOf(intent),
-            Amount = amount,
-            Status = PaymentStatus.Captured,
-            CreatedAtUtc = DateTimeOffset.UtcNow,
-        });
+            var intent = owned.RootElement;
+            var currency = intent.GetProperty("currency").GetString();
+            if (string.IsNullOrWhiteSpace(currency))
+            {
+                return Failed("capture", "stripe_error", UnreadableResponse);
+            }
+
+            var amount = FromMinorUnits(intent.GetProperty("amount_received").GetInt64(), currency.ToUpperInvariant());
+
+            return Result<PaymentReceipt>.Success(new PaymentReceipt
+            {
+                TransactionId = authorizationId,
+                Purpose = PurposeOf(intent),
+                Amount = amount,
+                Status = PaymentStatus.Captured,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+            });
+        }
+        catch (Exception ex) when (IsMalformedBody(ex))
+        {
+            logger.LogWarning(ex, "Stripe capture returned an unreadable response.");
+            return Failed("capture", "stripe_error", UnreadableResponse);
+        }
     }
 
     /// <summary>
@@ -163,25 +212,39 @@ public sealed class StripePaymentGateway(
 
         // The parsed document holds pooled buffers; disposing it returns them now, not at the next GC.
         using var owned = body!;
-        var intent = owned.RootElement;
-        var currency = intent.GetProperty("currency").GetString()!.ToUpperInvariant();
 
-        return Result<PaymentReceipt>.Success(new PaymentReceipt
+        try
         {
-            TransactionId = transactionId,
-            Purpose = PurposeOf(intent),
-            Amount = FromMinorUnits(intent.GetProperty("amount").GetInt64(), currency),
-            Status = intent.GetProperty("status").GetString() switch
+            var intent = owned.RootElement;
+            var currency = intent.GetProperty("currency").GetString();
+            var status = intent.GetProperty("status").GetString();
+            if (string.IsNullOrWhiteSpace(currency) || string.IsNullOrWhiteSpace(status))
             {
-                "succeeded" => PaymentStatus.Captured,
-                "requires_capture" => PaymentStatus.Authorized,
-                "canceled" => PaymentStatus.Voided,
-                // requires_action, processing, requires_payment_method: an intent that will not
-                // settle on its own, which reconciliation reports rather than repairs.
-                _ => PaymentStatus.Failed,
-            },
-            CreatedAtUtc = DateTimeOffset.UtcNow,
-        });
+                return Failed("lookup", "stripe_error", UnreadableResponse);
+            }
+
+            return Result<PaymentReceipt>.Success(new PaymentReceipt
+            {
+                TransactionId = transactionId,
+                Purpose = PurposeOf(intent),
+                Amount = FromMinorUnits(intent.GetProperty("amount").GetInt64(), currency.ToUpperInvariant()),
+                Status = status switch
+                {
+                    "succeeded" => PaymentStatus.Captured,
+                    "requires_capture" => PaymentStatus.Authorized,
+                    "canceled" => PaymentStatus.Voided,
+                    // requires_action, processing, requires_payment_method: an intent that will not
+                    // settle on its own, which reconciliation reports rather than repairs.
+                    _ => PaymentStatus.Failed,
+                },
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+            });
+        }
+        catch (Exception ex) when (IsMalformedBody(ex))
+        {
+            logger.LogWarning(ex, "Stripe lookup returned an unreadable response.");
+            return Failed("lookup", "stripe_error", UnreadableResponse);
+        }
     }
 
     public async Task<Result> VoidAsync(string authorizationId, CancellationToken cancellationToken)
@@ -236,23 +299,22 @@ public sealed class StripePaymentGateway(
         CreatedAtUtc = DateTimeOffset.UtcNow,
     };
 
+    private static string PaymentMethodFingerprint(string paymentMethodToken)
+    {
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(paymentMethodToken.Trim()));
+        return Convert.ToHexStringLower(digest.AsSpan(0, 8));
+    }
+
+    private static bool IsMalformedBody(Exception exception) =>
+        exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException;
+
     private async Task<(bool Ok, JsonDocument? Body, string Error)> GetJsonAsync(
         string path,
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.SecretKey);
-
-        using var response = await http.SendAsync(request, cancellationToken);
-        var text = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        if (response.IsSuccessStatusCode)
-        {
-            return (true, JsonDocument.Parse(text), string.Empty);
-        }
-
-        logger.LogWarning("Stripe {Path} failed with {Status}.", path, (int)response.StatusCode);
-        return (false, null, ErrorMessage(text));
+        return await SendAsync(request, path, cancellationToken);
     }
 
     private async Task<(bool Ok, JsonDocument? Body, string Error)> PostAsync(
@@ -264,17 +326,50 @@ public sealed class StripePaymentGateway(
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new FormUrlEncodedContent(form) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.SecretKey);
         request.Headers.Add("Idempotency-Key", idempotencyKey);
+        return await SendAsync(request, path, cancellationToken);
+    }
 
-        using var response = await http.SendAsync(request, cancellationToken);
-        var text = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        if (response.IsSuccessStatusCode)
+    /// <summary>
+    /// One HTTP call with its transport and parse failures turned into a refusal. A network fault
+    /// or a malformed body is a payment that did not complete, not a server error for the caller.
+    /// Caller cancellation still propagates as cancellation.
+    /// </summary>
+    private async Task<(bool Ok, JsonDocument? Body, string Error)> SendAsync(
+        HttpRequestMessage request,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        try
         {
-            return (true, JsonDocument.Parse(text), string.Empty);
-        }
+            using var response = await http.SendAsync(request, cancellationToken);
+            var text = await response.Content.ReadAsStringAsync(cancellationToken);
 
-        logger.LogWarning("Stripe {Path} failed with {Status}.", path, (int)response.StatusCode);
-        return (false, null, ErrorMessage(text));
+            if (response.IsSuccessStatusCode)
+            {
+                try
+                {
+                    return (true, JsonDocument.Parse(text), string.Empty);
+                }
+                catch (JsonException ex)
+                {
+                    logger.LogWarning(ex, "Stripe {Path} returned an unreadable response.", path);
+                    return (false, null, UnreadableResponse);
+                }
+            }
+
+            logger.LogWarning("Stripe {Path} failed with {Status}.", path, (int)response.StatusCode);
+            return (false, null, ErrorMessage(text));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Stripe {Path} timed out.", path);
+            return (false, null, "The payment provider timed out.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            logger.LogWarning(ex, "Stripe {Path} could not be reached.", path);
+            return (false, null, "The payment provider could not be reached.");
+        }
     }
 
     /// <summary>
@@ -301,6 +396,23 @@ public sealed class StripePaymentGateway(
 /// <summary>Verifies the <c>Stripe-Signature</c> header of a webhook delivery.</summary>
 public static class StripeWebhookSignature
 {
+    /// <summary>
+    /// True when any configured secret verifies the signature, so a rotation can accept the old
+    /// secret and the new one at the same time.
+    /// </summary>
+    public static bool IsValid(
+        string payload,
+        string? header,
+        IEnumerable<string?> secrets,
+        DateTimeOffset now,
+        int toleranceSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+
+        return secrets.Any(secret => !string.IsNullOrWhiteSpace(secret)
+            && IsValid(payload, header, secret, now, toleranceSeconds));
+    }
+
     /// <summary>
     /// True when one of the header's <c>v1</c> signatures is the HMAC-SHA256 of
     /// <c>{t}.{payload}</c> under <paramref name="secret"/>, and <c>t</c> is within the tolerance.

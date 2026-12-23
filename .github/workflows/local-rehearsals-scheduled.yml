@@ -1,0 +1,67 @@
+name: local-rehearsals-scheduled
+
+# The local rehearsals that need no owner account used to run only by hand. A path that breaks
+# from outside the repository — a republished base image, a compose change, a new required env
+# value — does not wait for someone to remember the script. This weekly schedule runs the proxy,
+# webhook, corpus signing, key-rotation, local-registry, fake-Dataverse and fake-Stripe-API drills
+# through the same command the runbook gives, with the heavy pack and restore drills left out
+# because ci.yml and restore-drill-scheduled already run them.
+
+on:
+  schedule:
+    # Wednesdays at 05:17 UTC. Off the hour like the other nightly jobs, and weekly because each
+    # run builds images and starts several throwaway packs. The watchdog in scripts/nightly-alert.sh
+    # allows 192 hours (8 days): one weekly run plus one day of slack.
+    - cron: "17 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Not cancelled by its own successor: a run stopped halfway leaves containers behind and answers
+  # nothing. Queue, do not cancel.
+  group: local-rehearsals-scheduled
+  cancel-in-progress: false
+
+jobs:
+  local-rehearsals:
+    runs-on: ubuntu-latest
+    # Local run on 2026-12-22 with --skip-pack --skip-restore: 954 s (15 min 54 s), so 45 minutes
+    # leaves room for a cold image build on the runner.
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the local rehearsals that need no owner account
+        run: ./scripts/local-owner-drill.sh --skip-pack --skip-restore | tee drill.log
+
+      - name: Record the outcome on the run page
+        if: always()
+        run: |
+          {
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "## Local owner drills passed"
+              echo
+              echo "The proxy, local webhook receiver, alert route, corpus signing, key rotation,"
+              echo "local registry, fake Dataverse and fake Stripe API rehearsals passed without an"
+              echo "owner account."
+              if [ -s drill.log ]; then
+                echo
+                echo "Paste this entry into \`progress.md\` so \`scripts/handover-status.sh\` records the"
+                echo "pass, or copy the lines inside the block, without the fence lines, into \`drill.log\` and run \`scripts/record-drill-pass.sh\`."
+                echo "A person must paste or run it: the workflow has only read permission and never"
+                echo "changes the repository."
+                echo
+                echo '```markdown'
+                sed -n '/^all requested local owner drill checks passed$/,$p' drill.log
+                echo '```'
+              fi
+            else
+              echo "## Local owner drills failed"
+              echo
+              echo "A local drill that needs no owner account failed. The failing step above names the"
+              echo "part that broke."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

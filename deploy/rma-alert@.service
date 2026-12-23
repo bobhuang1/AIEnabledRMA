@@ -1,0 +1,25 @@
+# Failure alert template for RMA systemd units.
+#
+# A unit declares `OnFailure=rma-alert@%n.service`; systemd starts this template with the failed
+# unit's name as the instance. It posts an Alertmanager-shaped payload to the receiver URL in
+# /etc/aienabledrma/alert.env, so the same webhook that receives Prometheus alerts also receives a
+# backup failure or a stale-backup alert.
+#
+# Install beside the backup units:
+#   sudo cp deploy/rma-alert@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   install -o root -g root -m 600 /dev/null /etc/aienabledrma/alert.env
+#   # put RMA_ALERT_WEBHOOK_URL=... in that file
+
+[Unit]
+Description=Send an RMA operations alert for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/aienabledrma
+# Optional so the unit can start and report its own misspelling when the file is absent.
+EnvironmentFile=-/etc/aienabledrma/alert.env
+ExecStart=/usr/bin/bash /srv/aienabledrma/scripts/alert-webhook.sh %i
+User=rma

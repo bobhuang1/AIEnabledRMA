@@ -40,9 +40,12 @@ hostpath() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
 }
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
 promtool() {
     MSYS2_ARG_CONV_EXCL='*' docker run --rm \
-        -v "$(hostpath "$PWD/deploy/prometheus"):/etc/prometheus:ro" \
+        -v "$(hostpath "$work"):/etc/prometheus:ro" \
         --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" "$@"
 }
 
@@ -54,11 +57,30 @@ amtool() {
         --entrypoint /bin/amtool "$ALERTMANAGER_IMAGE" "$@"
 }
 
+# The scrape configuration is a template too: render it with a synthetic host the way a deployment
+# does, and check the result and the rules beside it from one mounted directory.
+RMA_WEB_HOST="returns.rma-rehearsal.net" \
+    bash ./scripts/render-prometheus-config.sh "$work/prometheus.yml" >/dev/null
+cp deploy/prometheus/rules.yml deploy/prometheus/rules_test.yml "$work/"
+
 promtool check config /etc/prometheus/prometheus.yml
 promtool test rules /etc/prometheus/rules_test.yml
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# The scrape renderer refuses an empty host and a published example, for the same reason the alert
+# receiver renderer does.
+for bad_host in "" "returns.example.com" "returns.example"; do
+    if RMA_WEB_HOST="$bad_host" \
+        bash ./scripts/render-prometheus-config.sh "$work/bad-prometheus.yml" >/dev/null 2>&1; then
+        printf 'FAIL  the scrape renderer accepted RMA_WEB_HOST=%s\n' "$bad_host" >&2
+        exit 1
+    fi
+
+done
+
+if ! grep -qF '${RMA_WEB_HOST}' deploy/prometheus/prometheus.yml.tmpl; then
+    printf 'FAIL  deploy/prometheus/prometheus.yml.tmpl no longer holds ${RMA_WEB_HOST}\n' >&2
+    exit 1
+fi
 
 # One rendered file, from a synthetic receiver: the template is what is being checked, not an
 # operator's address. The address is a `.test` name, which no resolver answers.

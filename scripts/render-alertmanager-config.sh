@@ -46,17 +46,22 @@ case "$url" in
     *) fail "RMA_ALERT_WEBHOOK_URL must start with https://, and it is '$url'." ;;
 esac
 
-# The hosts in deploy/prod.env.example are published in this repository, so an alert sent to one of
-# them reaches whoever registered the name, not the operator.
-case "$url" in
-    *example.com*|*example.invalid*|*rehearsal.invalid*|*replace-me*|*placeholder*)
+url_host=${url#https://}
+url_host=${url_host%%/*}
+url_host=${url_host#*@}
+url_host=${url_host%%:*}
+[ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host: '$url'."
+
+# The hosts in deploy/prod.env.example are published in this repository (RFC 2606), so an alert sent
+# to one of them reaches whoever registered the name, not the operator.
+lower_host=${url_host,,}
+case "$lower_host" in
+    example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*rehearsal.invalid|*replace-me*|*replace-with-*|*placeholder*)
         fail "RMA_ALERT_WEBHOOK_URL names a published example ('$url'). Use the receiver's real address."
         ;;
 esac
 
-host=${url#https://}
-host=${host%%/*}
-[ -n "$host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host: '$url'."
+host=$url_host
 
 out=${1:-"$REPO_ROOT/artifacts/alertmanager.yml"}
 mkdir -p "$(dirname "$out")"

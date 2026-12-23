@@ -43,6 +43,12 @@ public sealed class RmaDbContext(DbContextOptions<RmaDbContext> options) : DbCon
 
     public DbSet<TriageRefusal> TriageRefusals => Set<TriageRefusal>();
 
+    public DbSet<WizardOffer> WizardOffers => Set<WizardOffer>();
+
+    public DbSet<RateLimitWindow> RateLimitWindows => Set<RateLimitWindow>();
+
+    public DbSet<NotificationOutboxMessage> NotificationOutbox => Set<NotificationOutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // snake_case naming is applied by UseSnakeCaseNamingConvention() on the options
@@ -233,6 +239,7 @@ public sealed class RmaLineConfiguration : IEntityTypeConfiguration<RmaLine>
         builder.ToTable("rma_lines");
         builder.HasKey(l => l.Id);
         builder.Property(l => l.ProblemCategoryCode).HasMaxLength(64);
+        builder.Property(l => l.RequiresPayment).HasDefaultValue(false);
         builder.Property(l => l.ProblemDescription).HasMaxLength(4000).IsRequired();
         builder.Property(l => l.WhatCustomerTried).HasMaxLength(4000);
         builder.Property(l => l.RecommendedStepsJson).HasMaxLength(4000);
@@ -368,6 +375,8 @@ public sealed class ReviewItemConfiguration : IEntityTypeConfiguration<ReviewIte
         // has no money and an item filed before these columns existed must still load.
         builder.Property(r => r.ProviderAmount).HasPrecision(18, 2);
         builder.Property(r => r.ProviderCurrencyCode).HasMaxLength(3);
+        builder.Property(r => r.ProviderId).HasMaxLength(128);
+        builder.Property(r => r.ProviderState).HasMaxLength(32);
         builder.Property(r => r.ExpectedAmount).HasPrecision(18, 2);
         builder.Property(r => r.ExpectedCurrencyCode).HasMaxLength(3);
         builder.Property(r => r.ResolvedBy).HasMaxLength(256);
@@ -379,6 +388,9 @@ public sealed class ReviewItemConfiguration : IEntityTypeConfiguration<ReviewIte
         builder.Property(r => r.RowVersion).IsRowVersion();
 
         builder.HasIndex(r => new { r.Status, r.CreatedAtUtc }).HasDatabaseName("ix_review_items_status_created");
+        // One row per provider refund or dispute: two events about the same object cannot become two
+        // review items. PostgreSQL allows any number of NULLs, so other review items are unaffected.
+        builder.HasIndex(r => r.ProviderId).IsUnique().HasDatabaseName("ux_review_items_provider_id");
     }
 }
 
@@ -392,7 +404,55 @@ public sealed class OperatorActionConfiguration : IEntityTypeConfiguration<Opera
         builder.Property(a => a.Action).HasMaxLength(32).IsRequired();
         builder.Property(a => a.Target).HasMaxLength(64).IsRequired();
         builder.Property(a => a.Detail).HasMaxLength(2000);
+        builder.Property(a => a.Amount).HasPrecision(18, 2);
+        builder.Property(a => a.CurrencyCode).HasMaxLength(3);
         builder.HasIndex(a => a.AtUtc).HasDatabaseName("ix_operator_actions_at");
+    }
+}
+
+public sealed class WizardOfferConfiguration : IEntityTypeConfiguration<WizardOffer>
+{
+    public void Configure(EntityTypeBuilder<WizardOffer> builder)
+    {
+        builder.ToTable("wizard_offers");
+        builder.HasKey(offer => offer.Key);
+        builder.Property(offer => offer.Key).HasMaxLength(64).IsRequired();
+        builder.Property(offer => offer.Payload).IsRequired();
+        builder.HasIndex(offer => offer.ExpiresAtUtc).HasDatabaseName("ix_wizard_offers_expires");
+    }
+}
+
+public sealed class RateLimitWindowConfiguration : IEntityTypeConfiguration<RateLimitWindow>
+{
+    public void Configure(EntityTypeBuilder<RateLimitWindow> builder)
+    {
+        builder.ToTable("rate_limit_windows");
+        builder.HasKey(window => window.Key);
+        builder.Property(window => window.Key).HasMaxLength(256).IsRequired();
+        builder.HasIndex(window => window.WindowStartUtc).HasDatabaseName("ix_rate_limit_windows_start");
+    }
+}
+
+public sealed class NotificationOutboxMessageConfiguration : IEntityTypeConfiguration<NotificationOutboxMessage>
+{
+    public void Configure(EntityTypeBuilder<NotificationOutboxMessage> builder)
+    {
+        builder.ToTable("notification_outbox");
+        builder.HasKey(message => message.Id);
+        builder.Property(message => message.DedupeKey).HasMaxLength(200).IsRequired();
+        builder.Property(message => message.RecipientEmail).HasMaxLength(320).IsRequired();
+        builder.Property(message => message.RecipientName).HasMaxLength(256).IsRequired();
+        builder.Property(message => message.Subject).HasMaxLength(512).IsRequired();
+        builder.Property(message => message.Body).IsRequired();
+        builder.Property(message => message.Status).HasMaxLength(16).IsRequired();
+        builder.Property(message => message.LastError).HasMaxLength(1000);
+
+        // One key per logical message: a retried request or repeated action hits the conflict and
+        // stores no second copy. The due index serves the sender's pending-rows query, and the
+        // status-and-created index serves the operator's failed-message list.
+        builder.HasIndex(message => message.DedupeKey).IsUnique().HasDatabaseName("ux_notification_outbox_dedupe");
+        builder.HasIndex(message => new { message.Status, message.NextAttemptAtUtc }).HasDatabaseName("ix_notification_outbox_due");
+        builder.HasIndex(message => new { message.Status, message.CreatedAtUtc }).HasDatabaseName("ix_notification_outbox_status_created");
     }
 }
 

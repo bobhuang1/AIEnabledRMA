@@ -1,4 +1,4 @@
-# The default gitleaks rules, plus two allowances:
+# The default gitleaks rules, plus four allowances:
 #
 # 1. The README names the configuration keys a deployment sets (`OperatorAuth:Authority`, `ClientId`,
 #    `ClientSecret`, `DevSignIn`), and the generic-api-key rule reads the key name as a credential.
@@ -9,6 +9,14 @@
 #    secret, and the file now carries a value the host refuses by name. The commit that added it is
 #    still in the history the scan reads, so the exact string is allowed by path rather than the
 #    scan being told to skip the file: a real key pasted into that file still fails, because it will
+#    not be this string.
+#
+# 3. `TrialPreflightTests.cs` writes synthetic Stripe and audit values into a temporary env file
+#    for the trial preflight check. The exact test strings are allowed in that file; a real
+#    credential pasted there still fails, because it will not be one of these values.
+#
+# 4. `WebWizardTests.cs` sets a placeholder Stripe secret key for a rate-limit test. The exact
+#    placeholder is allowed in that file; a real key pasted there still fails, because it will
 #    not be this string.
 #
 # The allowances are regexes rather than path exclusions for that reason.
@@ -26,3 +34,19 @@ description = "The example settings file's old base64 placeholder for MCP_AUDIT_
 regexTarget = "match"
 paths = ['''^deploy/prod\.env\.example$''']
 regexes = ['''cmVwbGFjZS13aXRoLTMyLXJhbmRvbS1ieXRlcy1wbGFjZWhvbGRlcg==''']
+
+[[allowlists]]
+description = "TrialPreflightTests uses synthetic values that only need to pass the preflight shape checks."
+regexTarget = "match"
+paths = ['''^tests/AIEnabledRma\.Tests/TrialPreflightTests\.cs$''']
+regexes = [
+    '''bG9uZy1yYW5kb20ta2V5LWZvci10cmlhbC0xMjM0NTY3ODkw''',
+    '''whsec_trial_key_123''',
+    '''pk_test_trial_key_123''',
+]
+
+[[allowlists]]
+description = "WebWizardTests uses a placeholder Stripe secret key for a rate-limit test."
+regexTarget = "match"
+paths = ['''^tests/AIEnabledRma\.Tests/WebWizardTests\.cs$''']
+regexes = ['''sk_test_placeholder''']

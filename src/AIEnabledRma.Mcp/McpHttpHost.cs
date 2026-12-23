@@ -1,7 +1,9 @@
+using System.Net;
 using AIEnabledRma.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.AspNetCore;
 
@@ -69,6 +71,15 @@ public static class McpHttpHost
         // this transport, so this is the line an operator reads instead of inspecting the image.
         app.Logger.LogInformation("AIEnabledRma.Mcp revision {Revision}", BuildRevision.Value);
 
+        // Behind the TLS proxy the request arrives as plain http addressed to the container. The
+        // discovery document and the 401 challenge name the host a client reached, so a trusted
+        // proxy's X-Forwarded-Proto and X-Forwarded-Host are believed; nobody else's are.
+        var trustedProxies = http.TrustedProxyAddresses();
+        if (trustedProxies.Count > 0)
+        {
+            app.UseForwardedHeaders(ForwardedHeadersFor(trustedProxies));
+        }
+
         // First, so a preflight from an allowed origin is answered here rather than falling through
         // to the check below, which sees an OPTIONS request with no token and no route to run.
         app.UseCors(CorsPolicyName);
@@ -126,5 +137,27 @@ public static class McpHttpHost
         var app = Build(args);
 
         await app.RunAsync();
+    }
+
+    private static ForwardedHeadersOptions ForwardedHeadersFor(IReadOnlyList<IPAddress> trustedProxies)
+    {
+        var options = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor
+                | ForwardedHeaders.XForwardedProto
+                | ForwardedHeaders.XForwardedHost,
+        };
+
+        // The framework trusts loopback by default. Cleared, "not configured" means "no
+        // forwarded headers", not "a process on this machine may choose the public host".
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+
+        foreach (var address in trustedProxies)
+        {
+            options.KnownProxies.Add(address);
+        }
+
+        return options;
     }
 }

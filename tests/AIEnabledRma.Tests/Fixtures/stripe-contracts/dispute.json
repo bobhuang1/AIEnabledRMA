@@ -1,0 +1,23 @@
+{
+  "id": "evt_contract_dispute",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1766050180,
+  "livemode": false,
+  "type": "charge.dispute.created",
+  "data": {
+    "object": {
+      "id": "dp_contract_dispute",
+      "object": "dispute",
+      "amount": 6900,
+      "currency": "usd",
+      "reason": "fraudulent",
+      "status": "needs_response",
+      "charge": "ch_contract_refund",
+      "payment_intent": "pi_contract_refund",
+      "metadata": {
+        "rma_number": "RMA-2026-00044"
+      }
+    }
+  }
+}

@@ -2,13 +2,13 @@ using System.Text.Json;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Customers;
+using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
 using AIEnabledRma.Web.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 
 namespace AIEnabledRma.Web.Controllers;
@@ -39,8 +39,9 @@ public sealed class RmaWizardController(
     IConfiguration configuration,
     TimeProvider timeProvider,
     Microsoft.Extensions.Options.IOptions<WizardOptions> wizardOptions,
-    Microsoft.Extensions.Caching.Memory.IMemoryCache chooserOffers) : Controller
+    IWizardOfferStore chooserOffers) : Controller
 {
+    private static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(15);
     /// <summary>Where the answer the assistant gave travels to the details step.</summary>
     private const string TriageAnswerKey = "rma-triage-answer";
 
@@ -92,84 +93,48 @@ public sealed class RmaWizardController(
             },
             cancellationToken);
 
-        // The wizard is anonymous, so a fuzzy hit must not reveal anything about the
-        // matched customers. An exact email or phone match (the visitor already knows the
-        // contact detail on file) attaches directly; anything weaker is shown only as masked
-        // candidates, and the pick is checked against that server-issued list.
-        var exact = customerMatches.Where(c => CustomerProjection.IsExactContactMatch(form.Customer, c)).ToList();
-        var contactLookup = LooksLikeEmail(form.Customer) || LooksLikePhone(form.Customer);
+        // The wizard is anonymous, so a hit must not reveal anything about the matched
+        // customers. Every account is shown as a masked candidate, and the pick is checked
+        // against that server-issued list. An exact email or phone match is ordered first so
+        // the visitor who typed their own detail picks it in one click.
+        // Every start goes through the chooser, whether the lookup matched nothing, one account
+        // or several. Attaching on an exact hit and showing a chooser only on a near miss made
+        // the response itself the answer to "is this address on file?", which is an enumeration
+        // oracle over the customer table. The exact match is offered first, so the visitor who
+        // typed their own address picks it in one click.
+        customerMatches = customerMatches
+            .OrderByDescending(c => CustomerProjection.IsExactContactMatch(form.Customer, c))
+            .ToList();
 
-        // An email or phone lookup goes through the chooser whether it matched exactly one
-        // account, several, or none. Attaching on an exact hit and showing a chooser on a near
-        // hit made the response itself the answer to "is this address on file?", which is an
-        // enumeration oracle over the customer table. The exact match is offered first, so the
-        // visitor who typed their own address picks it in one click.
-        customerMatches = exact.Concat(customerMatches.Except(exact)).ToList();
+        var accountOffers = customerMatches
+            .Select(c => new CustomerMatchView(
+                c.Id,
+                CustomerProjection.MaskName(c.FirstName, c.LastName),
+                CustomerProjection.MaskEmail(c.Email),
+                CustomerProjection.MaskPhone(c.PhoneNumber)))
+            .ToList();
 
-        if (contactLookup || customerMatches.Count > 0)
-        {
-            var offers = customerMatches
-                .Select(c => new CustomerMatchView(
-                    c.Id,
-                    CustomerProjection.MaskName(c.FirstName, c.LastName),
-                    CustomerProjection.MaskEmail(c.Email),
-                    CustomerProjection.MaskPhone(c.PhoneNumber)))
-                .ToList();
-
-            // The POST has to know which accounts were offered so a rewritten id is refused.
-            // The list is held server-side under an opaque key: it is not customer data worth
-            // a cookie round trip, and a client that drops or rewrites the key gets the start
-            // page rather than an account it was never offered.
-            var offer = Guid.NewGuid().ToString("N");
-            // The identifiers travel with the offer, so the chooser acts on the units this visitor
-            // typed (at most 50) rather than on whatever a rewritten form posts back (plan S6).
-            // Size 1 per entry against the cache's SizeLimit bounds the memory a flood of starts
-            // can take (plan S7).
-            chooserOffers.Set(
-                OfferKey(offer),
-                new ChooserOffer(offers, identifiers),
-                new Microsoft.Extensions.Caching.Memory.MemoryCacheEntryOptions
-                {
-                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
-                    Size = 1,
-                });
-
-            return RedirectToAction(nameof(ChooseCustomer), new
-            {
-                identifiers = string.Join('|', identifiers),
-                offer,
-                region = NullIfBlank(form.RegionCode),
-            });
-        }
-
-        var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-
-        // Exact only: see LookupExactAsync. Fuzzy matching here let an anonymous visitor walk
-        // the catalog a prefix at a time, and each hit opened a return against a unit the visitor
-        // did not have. One query for all the serials rather than one per line (plan E3).
-        var lookups = await devices.LookupExactManyAsync(identifiers, today, cancellationToken);
-
-        var result = await workflow.StartAsync(
-            new StartRmaCommand
-            {
-                Devices = lookups,
-                Today = today,
-                CustomerId = customerMatches.Count == 1 ? customerMatches[0].Id : null,
-                RegionCode = NullIfBlank(form.RegionCode),
-            },
+        // The POST has to know which accounts were offered so a rewritten id is refused.
+        // The list is held server-side under an opaque key, in the database so every web
+        // instance can read it: it is not customer data worth a cookie round trip, and a
+        // client that drops or rewrites the key gets the start page rather than an account it
+        // was never offered.
+        var offer = Guid.NewGuid().ToString("N");
+        // The identifiers travel with the offer, so the chooser acts on the units this visitor
+        // typed (at most 50) rather than on whatever a rewritten form posts back (plan S6).
+        var now = timeProvider.GetUtcNow();
+        await chooserOffers.SaveAsync(
+            offer,
+            JsonSerializer.Serialize(new ChooserOffer(accountOffers, identifiers)),
+            now.Add(OfferLifetime),
+            now,
             cancellationToken);
 
-        if (result.RmaId is null)
+        return RedirectToAction(nameof(ChooseCustomer), new
         {
-            // Nothing was created. Show the policy's reasons rather than a bare error.
-            return View("Outcome", ToViewModel(result));
-        }
-
-        TempData["CustomerName"] = customerMatches.Count == 1
-            ? $"{customerMatches[0].FullName}"
-            : null;
-
-        return RedirectToAction(nameof(Triage), new { id = result.RmaId });
+            offer,
+            region = NullIfBlank(form.RegionCode),
+        });
     }
 
     /// <summary>
@@ -178,37 +143,43 @@ public sealed class RmaWizardController(
     /// returns history.
     /// </summary>
     [HttpGet]
-    public IActionResult ChooseCustomer(string? identifiers, string? offer, string? region)
+    public async Task<IActionResult> ChooseCustomer(string? offer, string? region, CancellationToken cancellationToken)
     {
-        var matches = OfferedAccounts(offer) ?? [];
+        // An unknown or expired offer is not a chooser: the POST would refuse it, so the GET
+        // sends the visitor back to Start rather than rendering a form that cannot be submitted.
+        var offered = await OfferedAsync(offer, cancellationToken);
+        if (offered is null)
+        {
+            return RedirectToAction(nameof(Start));
+        }
 
-        return View(new ChooseCustomerViewModel(matches, identifiers, offer ?? string.Empty, region));
+        return View(new ChooseCustomerViewModel(
+            offered.Accounts,
+            string.Join('|', offered.Identifiers),
+            offer!,
+            region));
     }
 
-    private static string OfferKey(string offer) => $"rma-chooser:{offer}";
-
     /// <summary>What a visitor was shown on the chooser: the accounts and the units they typed.</summary>
-    private sealed record ChooserOffer(IReadOnlyList<CustomerMatchView> Accounts, IReadOnlyList<string> Identifiers);
+    public sealed record ChooserOffer(IReadOnlyList<CustomerMatchView> Accounts, IReadOnlyList<string> Identifiers);
 
-    private IReadOnlyList<string>? OfferedIdentifiers(string? offer) =>
-        !string.IsNullOrWhiteSpace(offer)
-        && chooserOffers.TryGetValue(OfferKey(offer), out var cached)
-        && cached is ChooserOffer chosen
-            ? chosen.Identifiers
-            : null;
-
-    private IReadOnlyList<CustomerMatchView>? OfferedAccounts(string? offer)
+    private async Task<ChooserOffer?> OfferedAsync(string? offer, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(offer)
-            || !chooserOffers.TryGetValue(OfferKey(offer), out var cached)
-            || cached is not ChooserOffer { Accounts: var matches })
+        if (string.IsNullOrWhiteSpace(offer))
         {
-            // An expired, unknown or tampered key is treated as "you were not offered
-            // anything", which is the start page rather than an error.
             return null;
         }
 
-        return matches;
+        try
+        {
+            var payload = await chooserOffers.GetAsync(offer, timeProvider.GetUtcNow(), cancellationToken);
+
+            return payload is null ? null : JsonSerializer.Deserialize<ChooserOffer>(payload);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     [HttpPost]
@@ -219,7 +190,6 @@ public sealed class RmaWizardController(
     [EnableRateLimiting(RateLimitPolicies.WizardWrites)]
     public async Task<IActionResult> ChooseCustomer(
         string? customerId,
-        string identifiers,
         string? offer,
         string? region,
         CancellationToken cancellationToken)
@@ -227,7 +197,7 @@ public sealed class RmaWizardController(
         // An empty id is the "no account is mine" choice, and it is only available to a visitor
         // who was shown the chooser. Without that, an unknown email would be a different
         // response from a known one.
-        var offered = OfferedAccounts(offer);
+        var offered = await OfferedAsync(offer, cancellationToken);
         if (offered is null)
         {
             return RedirectToAction(nameof(Start));
@@ -237,18 +207,15 @@ public sealed class RmaWizardController(
 
         // Only an account from the list this visitor was shown may be attached; a GUID typed
         // into the form must not attach (and later display) an arbitrary customer.
-        if (id is not null && !offered.Any(m => m.Id == id.Value))
+        if (id is not null && !offered.Accounts.Any(m => m.Id == id.Value))
         {
             return RedirectToAction(nameof(Start));
         }
 
-        // The units come from the offer, not from the form: the hidden field is for display, and
-        // a rewritten one must not widen the lookup or swap the devices after the visitor was
-        // shown accounts (plan S6).
-        var identifierList = OfferedIdentifiers(offer) ?? [];
-
+        // The units come from the offer, not from the form: a rewritten field cannot widen the
+        // lookup or swap the devices after the visitor was shown accounts (plan S6).
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var lookups = await devices.LookupExactManyAsync(identifierList, today, cancellationToken);
+        var lookups = await devices.LookupExactManyAsync(offered.Identifiers, today, cancellationToken);
 
         var result = await workflow.StartAsync(
             new StartRmaCommand
@@ -468,8 +435,20 @@ public sealed class RmaWizardController(
         }
 
         var owned = request.Lines.Select(l => l.DeviceId).ToHashSet();
+        var posted = form.Lines.Select(l => l.DeviceId).ToList();
+
+        // The posted set must be exactly the return's lines: no unknown id, no missing line and
+        // no duplicate. A count alone let one duplicated line stand in for a missing one.
+        if (posted.Count != owned.Count || !owned.SetEquals(posted))
+        {
+            ModelState.AddModelError(
+                string.Empty,
+                "Some items in this form are not part of this return. Reload the page.");
+
+            return View(form);
+        }
+
         var problems = form.Lines
-            .Where(l => owned.Contains(l.DeviceId))
             .Select(l => new ProblemEntry
             {
                 DeviceId = l.DeviceId,
@@ -478,15 +457,6 @@ public sealed class RmaWizardController(
                 CategoryCode = l.CategoryCode,
             })
             .ToList();
-
-        if (problems.Count != owned.Count)
-        {
-            ModelState.AddModelError(
-                string.Empty,
-                "Some items in this form are not part of this return. Reload the page.");
-
-            return View(form);
-        }
 
         if (!ModelState.IsValid)
         {
@@ -583,15 +553,31 @@ public sealed class RmaWizardController(
                 fallback = resolution?.IsFallback ?? false;
             }
         }
-        else if (chosen is not null && request.CustomerId is { } customerId)
+        else if (chosen is not null)
         {
-            // Confirm the posted address really belongs to this customer.
+            // A stored address must belong to the return's customer. An unidentified return has
+            // no stored addresses, so a posted id is refused rather than trusted.
+            if (request.CustomerId is not { } customerId)
+            {
+                ModelState.AddModelError(string.Empty, "That address is not on your account.");
+                return View(form);
+            }
+
             var customer = await customers.GetByIdAsync(customerId, cancellationToken);
             if (customer is null || customer.Addresses.All(a => a.Id != chosen))
             {
                 ModelState.AddModelError(string.Empty, "That address is not on your account.");
                 return View(form);
             }
+        }
+
+        if (chosen is null)
+        {
+            ModelState.AddModelError(
+                string.Empty,
+                "Choose a stored address or enter the address to ship to.");
+
+            return View(form);
         }
 
         var result = await workflow.SetShippingAsync(form.RmaId, chosen, cancellationToken);
@@ -748,25 +734,28 @@ public sealed class RmaWizardController(
     /// </summary>
     public sealed record ChooseCustomerViewModel(
         IReadOnlyList<CustomerMatchView> Matches,
-        string? Identifiers,
+        string Identifiers,
         string Offer,
         string? Region);
 
     public sealed record MaskedAddressView(Guid Id, string? Label, string Masked, bool IsDefault);
 
     /// <summary>
-    /// Refuses a step on an unconfirmed request that has outlived the capability window.
+    /// Refuses a step on a live request that has outlived the capability window.
     /// </summary>
     /// <remarks>
-    /// The step guards already refuse a request in the wrong status, so an abandoned draft is
-    /// only ever as dangerous as the link that reaches it. Expiry is what bounds that link:
-    /// without it, a URL left in a shared inbox keeps working indefinitely. 410 rather than 404
-    /// because the request really was here; the customer needs to know to start again, not to
-    /// suspect a typo.
+    /// The step guards already refuse a request in the wrong status, so a request is only ever
+    /// as dangerous as the link that reaches it. Expiry is what bounds that link: without it, a
+    /// URL left in a shared inbox keeps working indefinitely, and a confirmed return's pages
+    /// stayed readable forever. Terminal records (closed, cancelled, rejected) are left alone
+    /// because their pages only show the outcome. 410 rather than 404 because the request really
+    /// was here; the customer needs to know to start again, not to suspect a typo.
     /// </remarks>
     private IActionResult? RefuseIfExpired(RmaRequest request)
     {
-        if (request.Status != RmaRequestStatus.Draft)
+        if (request.Status is RmaRequestStatus.Closed
+            or RmaRequestStatus.Cancelled
+            or RmaRequestStatus.Rejected)
         {
             return null;
         }
@@ -780,6 +769,7 @@ public sealed class RmaWizardController(
         Response.StatusCode = StatusCodes.Status410Gone;
         ViewBag.RmaNumber = request.RmaNumber;
         ViewBag.ExpiryDays = (int)expiry.TotalDays;
+        ViewBag.Confirmed = request.Status != RmaRequestStatus.Draft;
 
         return View("Expired");
     }

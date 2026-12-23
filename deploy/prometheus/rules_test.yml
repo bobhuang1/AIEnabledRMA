@@ -179,6 +179,129 @@ tests:
         alertname: RmaModelSlow
         exp_alerts: []
 
+  # ---- rma.notifications.failures{stage=...}: a customer message did not send. ---------------
+  - name: a notification failure fires, with the stage it carries
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_failures_total{stage="smtp"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaNotificationFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              stage: smtp
+            exp_annotations:
+              summary: A customer notification failed (smtp)
+              description: >-
+                At least one customer notification per minute on average over 15 minutes failed at
+                stage smtp. Read "Signs that the pack is healthy" in docs/operations.md, check the
+                failed customer messages on the operator dashboard, and read
+                `docker compose logs web --tail 50`.
+
+  # A notification counter that stays at zero is a mail path that answered.
+  - name: a flat notification counter does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_failures_total{stage="smtp"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaNotificationFailing
+        exp_alerts: []
+
+  # ---- rma.rate_limit.fallbacks: the shared rate-limit store did not answer. ------------------
+  - name: a rate-limit fallback fires
+    interval: 1m
+    input_series:
+      - series: 'rma_rate_limit_fallbacks_total'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaRateLimitFallingBack
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Rate limiting is falling back to local counters
+              description: >-
+                The shared rate-limit store did not answer for ten minutes, so requests were
+                counted in process instead. Read "Signs that the pack is healthy" in
+                docs/operations.md and check the database is reachable with
+                `docker compose logs web --tail 50`; abuse limits are no longer shared across
+                instances until it recovers.
+
+  - name: a flat rate-limit fallback counter does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_rate_limit_fallbacks_total'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaRateLimitFallingBack
+        exp_alerts: []
+
+  # ---- rma.review.queue.open: the human-review queue has been over ten for thirty minutes. ------
+  - name: a growing review queue fires
+    interval: 1m
+    input_series:
+      - series: 'rma_review_queue_open'
+        values: '0x5 11x45'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RmaReviewQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The human-review queue is growing
+              description: >-
+                More than ten open review items have waited for an operator for thirty minutes. Read
+                "Signs that the pack is healthy" in docs/operations.md, then open the operator dashboard
+                and check the scheduled payment sweep is still running.
+
+  # A queue at ten or below has not crossed the threshold, and a queue above it for less than the
+  # thirty-minute hold is not yet an alert.
+  - name: a short review queue does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_review_queue_open'
+        values: '0x10 10x30'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RmaReviewQueueBacklog
+        exp_alerts: []
+
+  # ---- rma.knowledge.review.overdue: an article is past its next review date. --------------------
+  - name: an overdue knowledge review fires
+    interval: 1m
+    input_series:
+      - series: 'rma_knowledge_review_overdue'
+        values: '0x5 1x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: RmaKnowledgeReviewOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Knowledge articles are overdue for review
+              description: >-
+                At least one knowledge article is past its next review date and has stayed overdue for
+                an hour. Read "Signs that the pack is healthy" in docs/operations.md, then open the
+                operator dashboard to see the owner and next review date of each article.
+
+  - name: a current knowledge base does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_knowledge_review_overdue'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: RmaKnowledgeReviewOverdue
+        exp_alerts: []
+
   # One attempt that failed is a sample, not a pattern: the counter moved once, and the rule waits
   # fifteen minutes before it reports, so the state is pending here and no alert has been sent.
   - name: one payment failure is not yet an alert

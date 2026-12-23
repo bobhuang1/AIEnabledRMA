@@ -39,6 +39,7 @@ public sealed class GateScriptTests
 
         Assert.Contains("./scripts/verify-auth.sh", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/verify-images.sh", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-proxy.sh", script, StringComparison.Ordinal);
         Assert.Contains("dotnet test AIEnabledRma.slnx --no-build", script, StringComparison.Ordinal);
 
         // The build-and-test job also refuses a model that disagrees with its migrations and a
@@ -72,6 +73,13 @@ public sealed class GateScriptTests
         // without it. The drill itself is still the command both gates run.
         Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
 
+        // The same wrapper is used by the scheduled copy of the drill, so its runner needs no
+        // package step either.
+        var scheduled = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
+        Assert.Contains("./scripts/with-age.sh ./scripts/verify-all.sh restore", scheduled, StringComparison.Ordinal);
+        Assert.DoesNotContain("apt-get install", scheduled, StringComparison.Ordinal);
+
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
         Assert.Contains("RMA_TEST_CONNECTION=", script, StringComparison.Ordinal);
@@ -81,6 +89,151 @@ public sealed class GateScriptTests
         var runbook = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "mcp.md"));
 
         Assert.Contains("./scripts/verify-all.sh", runbook, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_local_gate_reports_its_wall_time_and_keeps_a_log()
+    {
+        var script = Script("verify-all.sh");
+
+        Assert.Contains("VERIFY_ALL_LOG", script, StringComparison.Ordinal);
+        Assert.Contains("LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-", script, StringComparison.Ordinal);
+        Assert.Contains("tee \"$LOG_PATH\"", script, StringComparison.Ordinal);
+        Assert.Contains("wall time: %s s; log: %s", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The extra local rehearsals ran only by hand, so a path that broke from outside the repository
+    /// had no schedule to notice it. This weekly job runs the same command the runbook gives, with
+    /// the heavy pack and restore drills left to the gates that already run them, and nightly-alert
+    /// watches it with the other scheduled workflows.
+    /// </summary>
+    [Fact]
+    public void A_schedule_runs_the_extra_local_rehearsals_without_owner_accounts()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"));
+
+        Assert.Contains("cron: \"17 5 * * 3\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/local-owner-drill.sh --skip-pack --skip-restore", workflow, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
+        Assert.Contains("timeout-minutes:", workflow, StringComparison.Ordinal);
+        Assert.Contains("GITHUB_STEP_SUMMARY", workflow, StringComparison.Ordinal);
+        Assert.Contains("tee drill.log", workflow, StringComparison.Ordinal);
+        Assert.Contains("Paste this entry into", workflow, StringComparison.Ordinal);
+        Assert.Contains("scripts/record-drill-pass.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("all requested local owner drill checks passed", workflow, StringComparison.Ordinal);
+        Assert.Contains("read permission", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull_request:", workflow, StringComparison.Ordinal);
+
+        var alert = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "nightly-alert.yml"));
+        Assert.Contains("      - local-rehearsals-scheduled", alert, StringComparison.Ordinal);
+
+        Assert.Contains(
+            "\"local-rehearsals-scheduled.yml:192\"",
+            Script("nightly-alert.sh"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The weekly workflow writes a run-page summary with shell inside the YAML. This test takes the
+    /// summary step out of the workflow file, runs it with the job result filled in, and checks the
+    /// ready progress entry in the summary for both outcomes.
+    /// </summary>
+    [Fact]
+    public void The_local_rehearsal_workflow_summary_runs_and_extracts_the_ready_entry()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"))
+            .ReplaceLineEndings("\n");
+        var name = workflow.IndexOf("- name: Record the outcome on the run page", StringComparison.Ordinal);
+        Assert.True(name >= 0, "the workflow no longer has the summary step");
+        var run = workflow.IndexOf("run: |", name, StringComparison.Ordinal);
+        Assert.True(run >= 0, "the summary step no longer has a shell block");
+
+        var content = new List<string>();
+        var indent = -1;
+        foreach (var line in workflow[(run + "run: |".Length)..].Split('\n'))
+        {
+            if (line.Length == 0)
+            {
+                if (indent >= 0)
+                {
+                    content.Add(string.Empty);
+                }
+
+                continue;
+            }
+
+            var spaces = line.TakeWhile(c => c == ' ').Count();
+            if (indent < 0)
+            {
+                indent = spaces;
+            }
+
+            if (spaces < indent)
+            {
+                break;
+            }
+
+            content.Add(line[indent..]);
+        }
+
+        var shell = string.Join("\n", content).TrimEnd();
+        Assert.Contains("GITHUB_STEP_SUMMARY", shell, StringComparison.Ordinal);
+
+        var directory = Directory.CreateTempSubdirectory("rma-workflow-summary-");
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "drill.log"),
+                "all requested local owner drill checks passed\n\n"
+                + "Record this pass in progress.md:\n\n"
+                + "### 2026-12-22 (local owner drill passed)\n\n"
+                + "- `scripts/local-owner-drill.sh` passed: all requested local owner drill checks passed.\n"
+                + "- `scripts/verify-proxy.sh` passed in the local owner drill.\n");
+
+            var successScript = Path.Combine(directory.FullName, "summary-success.sh");
+            File.WriteAllText(
+                successScript,
+                shell.Replace("${{ job.status }}", "success", StringComparison.Ordinal) + "\n");
+            var summaryFile = Path.Combine(directory.FullName, "summary-success.md");
+            var (exit, _, error) = TestRepo.RunScript(
+                "summary-success.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = summaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
+            Assert.True(exit == 0, error);
+            var summary = File.ReadAllText(summaryFile);
+            Assert.Contains("## Local owner drills passed", summary, StringComparison.Ordinal);
+            Assert.Contains("### 2026-12-22 (local owner drill passed)", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/local-owner-drill.sh` passed:", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/verify-proxy.sh` passed", summary, StringComparison.Ordinal);
+            Assert.Contains("all requested local owner drill checks passed", summary, StringComparison.Ordinal);
+            Assert.Contains("scripts/record-drill-pass.sh", summary, StringComparison.Ordinal);
+
+            var failureScript = Path.Combine(directory.FullName, "summary-failure.sh");
+            File.WriteAllText(
+                failureScript,
+                shell.Replace("${{ job.status }}", "failure", StringComparison.Ordinal) + "\n");
+            var failedSummaryFile = Path.Combine(directory.FullName, "summary-failure.md");
+            var (failureExit, _, failureError) = TestRepo.RunScript(
+                "summary-failure.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = failedSummaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
+            Assert.True(failureExit == 0, failureError);
+            var failedSummary = File.ReadAllText(failedSummaryFile);
+            Assert.Contains("## Local owner drills failed", failedSummary, StringComparison.Ordinal);
+            Assert.DoesNotContain("local owner drill passed)", failedSummary, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>
@@ -252,7 +405,7 @@ public sealed class GateScriptTests
         // The whole label, not the words "app layer": the header comment carries those too, and a
         // mutation that deleted the printed line passed every assertion when it was matched that way.
         Assert.Contains("app layer (COPY --from=build /app", script, StringComparison.Ordinal);
-        Assert.Contains("whole image", script, StringComparison.Ordinal);
+        Assert.Contains("whole image (sum of all layer blobs)", script, StringComparison.Ordinal);
         Assert.Contains("AIEnabledRma.Rag.dll", script, StringComparison.Ordinal);
 
         // A differing layer outside the app layer means the app-layer delta is not the whole story,
@@ -404,11 +557,12 @@ public sealed class GateScriptTests
     {
         var pack = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"));
 
-        // One build definition, used by every service the pack builds. A service that grew its own
-        // context block would quietly drop the argument, which is the state this replaces.
+        // One build definition, used by every service the pack builds: web, mcp, rag, the migrate
+        // job and the reconcile job. A service that grew its own context block would quietly drop
+        // the argument, which is the state this replaces.
         Assert.Contains("x-app-build: &app-build", pack, StringComparison.Ordinal);
         Assert.Contains("GIT_REVISION: ${GIT_REVISION:-unknown}", pack, StringComparison.Ordinal);
-        Assert.Equal(4, pack.Split("<<: *app-build").Length - 1);
+        Assert.Equal(5, pack.Split("<<: *app-build").Length - 1);
 
         foreach (var dockerfile in new[]
                  {
@@ -475,8 +629,11 @@ public sealed class GateScriptTests
         var prodUp = Script("prod-up.sh");
 
         Assert.Contains("GIT_REVISION=$(git rev-parse --verify HEAD", prodUp, StringComparison.Ordinal);
-        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" exec docker compose", prodUp, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" docker compose", prodUp, StringComparison.Ordinal);
         Assert.Contains("exit 2", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/backup.sh backup", prodUp, StringComparison.Ordinal);
+        Assert.Contains("up -d --no-build --wait", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/prod-rollback.sh", prodUp, StringComparison.Ordinal);
     }
 
     [Fact]

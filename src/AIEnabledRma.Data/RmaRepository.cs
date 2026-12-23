@@ -90,6 +90,20 @@ public sealed class RmaRepository(RmaDbContext db) : IRmaRepository
                         && r.Status != RmaRequestStatus.Rejected)
             .ToListAsync(cancellationToken);
 
+    public async Task LockDevicesAsync(
+        IReadOnlyList<Guid> deviceIds,
+        CancellationToken cancellationToken)
+    {
+        // Sorted so two confirmations lock shared devices in the same order and cannot
+        // deadlock each other. The locks release when the caller's transaction ends.
+        foreach (var deviceId in deviceIds.Distinct().OrderBy(id => id))
+        {
+            await _db.Database
+                .SqlQuery<Guid>($"SELECT id AS \"Value\" FROM devices WHERE id = {deviceId} FOR UPDATE")
+                .ToListAsync(cancellationToken);
+        }
+    }
+
     public Task<bool> TryRunGuardedAsync(
         RmaRequest request,
         Func<Task> transition,

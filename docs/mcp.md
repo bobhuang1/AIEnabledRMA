@@ -23,13 +23,16 @@ not a signing key held by a test.
 ./scripts/verify-auth.sh
 ```
 
-The four gates CI runs can be run here, in the order CI runs them, without a GitHub runner and
-without a token for its logs:
+The local gates mirror CI's checks and can be run here, in the order CI runs them, without a GitHub
+runner and without a token for its logs:
 
 ```bash
 ./scripts/verify-all.sh            # the suite, the auth flows, the images, then the restore drill
 ./scripts/verify-all.sh auth       # one of them, by name
 ```
+
+Each run prints its wall time and the path of its log at the end. Set `VERIFY_ALL_LOG` to keep the
+log at a path of your choice; the default is a new dated file under `artifacts/` (ignored by git).
 
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
@@ -82,6 +85,12 @@ The realm also carries one machine client, `mcp-agent`, with `serviceAccountsEna
 the committed secret `mcp-agent-secret`, plus a development user `browser-demo` whose password is
 in the file. Every one of those is a demo value for a loopback-only container; nothing here
 belongs in a deployment.
+
+The back-office operator sign-in is in the same realm: the confidential client `rma-operator`, the
+client scope `operator-roles` whose mapper flattens realm roles into the flat `roles` claim the Web
+host's policy reads, the `rma:operator` realm role, and the user `operator-demo` holding that role.
+`scripts/verify-auth.sh` mints a token for `operator-demo` and asserts the role claim, and that a
+user without the role does not get it.
 
 `scripts/verify-auth.sh` reads all of this back from the admin API after the import — both clients'
 settings, the two scope mappers and `browser-demo`'s password credential — because the file and what

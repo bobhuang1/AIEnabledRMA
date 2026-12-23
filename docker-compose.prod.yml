@@ -2,7 +2,7 @@
 # environment (an .env file kept out of git, or the orchestrator's secret store); every one marked
 # :? must be set or compose refuses to start. Nothing but the TLS proxy is published.
 #
-#   scripts/prod-up.sh          # the deploy path: resolves the commit, then `up -d --build`
+#   scripts/prod-up.sh          # the deploy path: resolves the commit, builds, migrates, then `up -d`
 #   scripts/prod-up.sh ps       # any compose subcommand, same environment and the same revision
 #
 # A bare `docker compose -f docker-compose.prod.yml --env-file prod.env up -d --build` still runs, and
@@ -130,7 +130,9 @@ services:
       Payments__Provider: stripe
       Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
       Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__WebhookPreviousSecret: ${STRIPE_WEBHOOK_PREVIOUS_SECRET:-}
       Payments__Stripe__PublishableKey: ${STRIPE_PUBLISHABLE_KEY:-}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
       # Required, with no default: the bundled 'example-local' model answers from canned text and
       # every host refuses it in Production, so a deployment that forgot to choose a provider would
       # crash-loop rather than start on the demo model.
@@ -144,6 +146,18 @@ services:
       Embeddings__Model: ${EMBEDDINGS_MODEL:-nomic-embed-text}
       Embeddings__Dimensions: ${EMBEDDINGS_DIMENSIONS:-768}
       Embeddings__ApiKey: ${EMBEDDINGS_API_KEY:-}
+      # Data-protection keys survive a restart and are shared by several web instances.
+      DataProtection__KeyPath: /var/lib/rma/keys
+      # Optional customer notifications; off unless SMTP_ENABLED is set to true.
+      Notifications__Smtp__Enabled: ${SMTP_ENABLED:-false}
+      Notifications__Smtp__Host: ${SMTP_HOST:-}
+      Notifications__Smtp__Port: ${SMTP_PORT:-587}
+      Notifications__Smtp__FromAddress: ${SMTP_FROM:-}
+      Notifications__Smtp__FromName: ${SMTP_FROM_NAME:-Returns}
+      Notifications__Smtp__UserName: ${SMTP_USERNAME:-}
+      Notifications__Smtp__Password: ${SMTP_PASSWORD:-}
+    volumes:
+      - dataprotection:/var/lib/rma/keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -165,6 +179,8 @@ services:
       Mcp__Http__Audience: aienabledrma-mcp
       Mcp__Http__RequiredScope: rma:read
       Mcp__Http__AllowedClientIds__0: ${MCP_CLIENT_ID:?set MCP_CLIENT_ID}
+      # Caddy is the only peer whose forwarded scheme and host the discovery URLs believe.
+      Mcp__Http__TrustedProxies__0: 172.30.0.2
       # Keys the audit trail's argument fingerprints (base64, 32+ bytes). Without it the table alone
       # is enough to recover a phone number an agent looked up; Production refuses to start.
       Mcp__AuditHashKey: ${MCP_AUDIT_HASH_KEY:?set MCP_AUDIT_HASH_KEY}
@@ -203,6 +219,37 @@ services:
       retries: 6
       start_period: 20s
 
+  # Schema migration, one-shot, run by scripts/prod-up.sh before the new web containers start.
+  # Behind the `ops` profile, so a plain `up` does not start it; restart: "no" because a finished
+  # migration is not a crashed one.
+  migrate:
+    <<: *hardening
+    restart: "no"
+    build:
+      <<: *app-build
+      dockerfile: tools/DbAdmin/Dockerfile
+    profiles: ["ops"]
+    environment:
+      <<: *app-env
+      # Optional Dataverse import values for `kb-cases --dataverse`; empty unless the owner imports.
+      Dataverse__BaseUrl: ${DATAVERSE_BASE_URL:-}
+      Dataverse__TenantId: ${DATAVERSE_TENANT_ID:-}
+      Dataverse__ClientId: ${DATAVERSE_CLIENT_ID:-}
+      Dataverse__ClientSecret: ${DATAVERSE_CLIENT_SECRET:-}
+      Dataverse__AuthorityBaseUrl: ${DATAVERSE_AUTHORITY_BASE_URL:-}
+      Dataverse__AuthorityHostAllowlist: ${DATAVERSE_AUTHORITY_HOST_ALLOWLIST:-}
+      Dataverse__AllowLocalEndpoint: ${DATAVERSE_ALLOW_LOCAL:-false}
+      # DbAdmin registers the payment gateway for the whole tool at startup, so the one-shot migrate
+      # service needs the same Stripe provider values as reconcile-payments and web.
+      Payments__Provider: stripe
+      Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
+      Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # Payments reconciliation, one-shot. A lost webhook is the quiet failure this exists for: the
   # provider holds the money and the return still says authorised, and nothing records that anybody
   # asked. It used to run only when somebody typed it, so the deploy runs this on a timer instead.
@@ -222,6 +269,7 @@ services:
       Payments__Provider: stripe
       Payments__Stripe__SecretKey: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
       Payments__Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+      Payments__Stripe__BaseUrl: ${STRIPE_API_BASE_URL:-https://api.stripe.com/}
     # Flags pass through from the command line: `... run --rm reconcile-payments --older-than 24`.
     command: ["reconcile-payments"]
     depends_on:
@@ -233,6 +281,7 @@ volumes:
   pgdata:
   caddy-data:
   caddy-config:
+  dataprotection:
 
 # A fixed subnet, so the proxy's address (172.30.0.2) is known to the web host. The dynamic pool
 # starts at .128: Docker hands out addresses from the low end of the subnet, so a service started

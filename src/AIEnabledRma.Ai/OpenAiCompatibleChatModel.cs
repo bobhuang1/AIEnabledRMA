@@ -170,13 +170,6 @@ public sealed class OpenAiCompatibleOptions
     public bool SendJsonSchema { get; set; }
 
     public int TimeoutSeconds { get; set; } = 30;
-
-    /// <summary>
-    /// Fail the request rather than fall back to unconstrained generation when the provider
-    /// is unreachable. Leave this on: the fail-closed path in TriagePipeline is the
-    /// designed behaviour, and silently degrading to free-form text would bypass it.
-    /// </summary>
-    public bool ThrowOnFailure { get; set; } = true;
 }
 
 // Wire types. Named to match the OpenAI schema; the snake_case naming policy maps the

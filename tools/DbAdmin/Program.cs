@@ -1,5 +1,6 @@
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Domain.Cases;
 using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Operations;
@@ -19,18 +20,31 @@ using Microsoft.Extensions.Options;
 // would mean a running site could be a way to mutate production data.
 //
 // Usage:
-//   DbAdmin migrate              apply pending migrations
+//   DbAdmin migrate              apply pending migrations; exits 1 if any are still pending
 //   DbAdmin migrations          list discovered, applied and pending migrations
 //   DbAdmin seed                 apply migrations, then insert demo data if the catalog is empty
 //   DbAdmin reset --force        drop every table, then migrate and seed
 //   DbAdmin stats [--json]       row counts per table, including the four audit tables; --json
 //                                writes the same counts as one object, for a monitor
 //   DbAdmin prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events]
-//                                delete audit rows past their retention window; dry run by default
+//                 [--triage-refusals] [--business-records]
+//                                delete rows past their retention window; dry run by default
+//   DbAdmin erase-customer --email <email> [--apply] [--customer-id <guid>]
+//                                anonymise a customer and remove address rows; dry run by default
+//   DbAdmin kb-review-due [--days <n>] [--path <dir>]
+//                                list knowledge articles due for review; exits 1 when any are due
+//   DbAdmin kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd]
+//                 [--next-review yyyy-MM-dd] [--path <dir>] [--apply]
+//                                update one article's reviewed_by, reviewed_at and next_review, and
+//                                its REVIEWED.sha256 line, in one step; dry run by default
 //   DbAdmin kb-ingest [--rebuild] [--path <dir>]
 //                                chunk, embed and publish the knowledge base to the pgvector store
-//   DbAdmin kb-cases --file <cases.json> [--report <path>] [--publish --reviewed-by <name>]
-//                                redact resolved CRM cases; dry run by default (report only)
+//   DbAdmin kb-cases (--file <cases.json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]
+//                                redact resolved CRM cases; dry run by default (report only). --dataverse
+//                                reads through the Dataverse Web API with the DATAVERSE_* settings. Publishing
+//                                needs --approve with comma-separated opaque case keys from the dry-run
+//                                report; unapproved prepared cases are not indexed.
+//   DbAdmin validate-dataverse  check the DATAVERSE_* settings offline; no network request
 //   DbAdmin reconcile-payments [--older-than <hours>] [--take <n>]
 //                                ask the provider about stale authorisations and file a review item
 //                                where its answer disagrees with the stored return
@@ -40,6 +54,10 @@ using Microsoft.Extensions.Options;
 //   DbAdmin review-queue [--take <n>]
 //                                list the open review items with the return, transaction and the two
 //                                sums a reconciliation run stored; reads, never resolves
+//   DbAdmin weekly-digest [--days <n>] [--email <address>]
+//                                print open review items and failed customer messages from the last
+//                                days (default 7); --email queues one digest per ISO week in the
+//                                notification outbox
 
 // The content root defaults to the current working directory, which would make the tool
 // fail with a bare "ConnectionStrings:Rma is not configured" when it is run as
@@ -75,6 +93,7 @@ builder.Services.AddSingleton<PgVectorKnowledgeStore>();
 builder.Services.AddScoped<AIEnabledRma.Domain.Abstractions.IRmaRepository, RmaRepository>();
 builder.Services.AddScoped<AIEnabledRma.Domain.Abstractions.IUnitOfWork, EfUnitOfWork>();
 builder.Services.AddScoped<IOperationsRepository, EfOperationsRepository>();
+builder.Services.AddScoped<INotificationOutbox, EfNotificationOutbox>();
 builder.Services.AddSingleton<IReviewQueue, EfReviewQueue>();
 builder.Services.AddSingleton<ISweepLedger, EfSweepLedger>();
 builder.Services.AddSingleton<IClock, SystemClock>();
@@ -87,16 +106,48 @@ builder.Services.AddOptions<KnowledgeBaseOptions>().Bind(builder.Configuration.G
 
 using var host = builder.Build();
 
-var isDevelopment = host.Services.GetRequiredService<IHostEnvironment>().IsDevelopment();
+var hostEnvironment = host.Services.GetRequiredService<IHostEnvironment>();
+var isDevelopment = hostEnvironment.IsDevelopment();
 
 using var scope = host.Services.CreateScope();
 var db = scope.ServiceProvider.GetRequiredService<RmaDbContext>();
 var command = args.FirstOrDefault()?.ToLowerInvariant() ?? "help";
 
+DataverseOptions ReadDataverseOptions()
+{
+    string? Setting(string key, string envName)
+    {
+        var configured = builder.Configuration[$"Dataverse:{key}"];
+        return string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable(envName) : configured;
+    }
+
+    return new DataverseOptions
+    {
+        BaseUrl = Setting("BaseUrl", "DATAVERSE_BASE_URL") ?? string.Empty,
+        TenantId = Setting("TenantId", "DATAVERSE_TENANT_ID") ?? string.Empty,
+        ClientId = Setting("ClientId", "DATAVERSE_CLIENT_ID") ?? string.Empty,
+        ClientSecret = Setting("ClientSecret", "DATAVERSE_CLIENT_SECRET") ?? string.Empty,
+        AuthorityBaseUrl = Setting("AuthorityBaseUrl", "DATAVERSE_AUTHORITY_BASE_URL") ?? string.Empty,
+        AuthorityHostAllowlist = Setting("AuthorityHostAllowlist", "DATAVERSE_AUTHORITY_HOST_ALLOWLIST") ?? string.Empty,
+        AllowLocalEndpoint = string.Equals(
+            Setting("AllowLocalEndpoint", "DATAVERSE_ALLOW_LOCAL"),
+            "true",
+            StringComparison.OrdinalIgnoreCase),
+    };
+}
+
 switch (command)
 {
     case "migrate":
         await db.Database.MigrateAsync();
+        var stillPending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+        if (stillPending.Count > 0)
+        {
+            Console.Error.WriteLine(
+                $"Migrations are still pending after migrate: {string.Join(", ", stillPending)}");
+            return 1;
+        }
+
         Console.WriteLine("Migrations applied.");
         break;
 
@@ -209,6 +260,7 @@ switch (command)
             ["--review-items"] = RetentionTargets.ReviewItems,
             ["--webhook-events"] = RetentionTargets.WebhookEvents,
             ["--triage-refusals"] = RetentionTargets.TriageRefusals,
+            ["--business-records"] = RetentionTargets.BusinessRecords,
         };
 
         var apply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
@@ -230,19 +282,331 @@ switch (command)
             // --apply that turns one table into the whole audit trail. Refuse it instead.
             Console.Error.WriteLine(
                 $"prune does not understand '{arg}'. Use --apply and, optionally, "
-                + $"{string.Join(", ", tables.Keys)}; naming none prunes all five.");
+                + $"{string.Join(", ", tables.Keys)}; naming none prunes all six.");
             return 1;
         }
 
-        var report = await RetentionPruner.PruneAsync(
-            db,
-            RetentionPolicy.Default,
-            DateTimeOffset.UtcNow,
-            targets == RetentionTargets.None ? RetentionTargets.All : targets,
-            apply,
-            CancellationToken.None);
+        var sweeps = scope.ServiceProvider.GetRequiredService<ISweepLedger>();
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        PruneReport report;
+
+        try
+        {
+            report = await RetentionPruner.PruneAsync(
+                db,
+                RetentionPolicy.Default,
+                clock.UtcNow,
+                targets == RetentionTargets.None ? RetentionTargets.All : targets,
+                apply,
+                CancellationToken.None);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            await RecordAsync(sweeps, new SweepRun
+            {
+                Id = Guid.NewGuid(),
+                Source = SweepSources.RetentionPrune,
+                AtUtc = clock.UtcNow,
+                Succeeded = false,
+                Detail = Truncate(failure.Message, 1000),
+            });
+            throw;
+        }
+
+        await RecordAsync(sweeps, new SweepRun
+        {
+            Id = Guid.NewGuid(),
+            Source = SweepSources.RetentionPrune,
+            AtUtc = clock.UtcNow,
+            Succeeded = true,
+            Checked = report.Tables.Count,
+            Filed = report.TotalRows,
+            Detail = apply ? "applied" : "dry run",
+        });
 
         PrintPrune(report);
+        return 0;
+    }
+
+    case "erase-customer":
+    {
+        string? email = null;
+        Guid? onlyCustomer = null;
+        var apply = false;
+        var erasedBy = Environment.UserName;
+        if (string.IsNullOrWhiteSpace(erasedBy))
+        {
+            erasedBy = "dbadmin";
+        }
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--apply")
+            {
+                apply = true;
+                continue;
+            }
+
+            if (flag == "--email" && value is not null)
+            {
+                email = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--customer-id" && value is not null && Guid.TryParse(value, out var parsedId))
+            {
+                onlyCustomer = parsedId;
+                i++;
+                continue;
+            }
+
+            if (flag == "--by" && !string.IsNullOrWhiteSpace(value))
+            {
+                erasedBy = value;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"erase-customer does not understand '{args[i]}'. Use --email <email>, optional --customer-id <guid>, --by <name>, and --apply.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            Console.Error.WriteLine("erase-customer needs --email <email>.");
+            return 1;
+        }
+
+        var plans = (await CustomerEraser.PlanAsync(db, email, CancellationToken.None))
+            .Where(plan => onlyCustomer is null || plan.Id == onlyCustomer.Value)
+            .ToList();
+
+        if (plans.Count == 0)
+        {
+            Console.Error.WriteLine($"No customer matched {email.Trim()}.");
+            return 1;
+        }
+
+        if (!apply)
+        {
+            Console.WriteLine("Erasure (dry run): nothing is changed until you re-run with --apply.");
+        }
+        else
+        {
+            Console.WriteLine("Erasure applied:");
+        }
+
+        foreach (var plan in plans)
+        {
+            Console.WriteLine(
+                $"  {plan.Id}  {plan.MaskedName} <{plan.MaskedEmail}>  "
+                + $"{plan.AddressCount} address(es), {plan.ReturnCount} return(s) kept");
+
+            if (apply)
+            {
+                var result = await CustomerEraser.EraseAsync(db, plan.Id, erasedBy, CancellationToken.None);
+                Console.WriteLine(
+                    $"    erased by {erasedBy}: {result.AddressesRemoved} address(es) removed, "
+                    + $"{result.ReturnsKept} return(s) kept, {result.ReturnsRedacted} return(s) and "
+                    + $"{result.LinesRedacted} line(s) redacted, {result.ReviewItemsRedacted} review item(s) redacted, "
+                    + $"email now {result.NewEmail}");
+            }
+        }
+
+        return 0;
+    }
+
+    case "kb-review-due":
+    {
+        var corpusOptions = host.Services.GetRequiredService<IOptions<KnowledgeBaseOptions>>().Value;
+        var intervalDays = corpusOptions.ReviewIntervalDays;
+        string? pathArg = null;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--days" && value is not null
+                && int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var days)
+                && days > 0)
+            {
+                intervalDays = days;
+                i++;
+                continue;
+            }
+
+            if (flag == "--path" && value is not null)
+            {
+                pathArg = value;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"kb-review-due does not understand '{args[i]}'. Use --days <count> and --path <dir>.");
+            return 1;
+        }
+
+        var root = RagServiceCollectionExtensions.ResolveKnowledgeBaseRoot(pathArg ?? "knowledge-base");
+        var corpus = new KnowledgeBaseLoader(NullLogger<KnowledgeBaseLoader>.Instance, Options.Create(corpusOptions))
+            .Load(root);
+
+        foreach (var error in corpus.Errors)
+        {
+            Console.Error.WriteLine($"Load error: {error}");
+        }
+
+        var due = KnowledgeReview.Due(corpus.Articles, DateTimeOffset.UtcNow, intervalDays);
+
+        Console.WriteLine($"Knowledge base: {root}");
+        foreach (var article in due)
+        {
+            Console.WriteLine(
+                $"  overdue  {article.Id}  {article.Title}  "
+                + $"(owner: {article.Owner ?? "none"}, next review: "
+                + $"{(KnowledgeReview.NextReviewOn(article, intervalDays) is { } next ? next.ToString("yyyy-MM-dd") : "none")}, "
+                + $"reviewed: {(article.ReviewedAt is { } at ? at.ToString("yyyy-MM-dd") : "never")})");
+        }
+
+        Console.WriteLine(
+            due.Count == 0
+                ? $"No article is due (interval {intervalDays} day(s), {corpus.Articles.Count} loaded)."
+                : $"{due.Count} of {corpus.Articles.Count} article(s) due for review (interval {intervalDays} day(s)).");
+
+        return due.Count > 0 || corpus.Errors.Count > 0 ? 1 : 0;
+    }
+
+    case "kb-mark-reviewed":
+    {
+        var corpusOptions = host.Services.GetRequiredService<IOptions<KnowledgeBaseOptions>>().Value;
+        string? articleId = null;
+        string? reviewedBy = null;
+        string? pathArg = null;
+        DateOnly? reviewedAtArg = null;
+        DateOnly? nextReviewArg = null;
+        var apply = false;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--apply")
+            {
+                apply = true;
+                continue;
+            }
+
+            if (flag == "--id" && value is not null)
+            {
+                articleId = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--by" && value is not null)
+            {
+                reviewedBy = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--path" && value is not null)
+            {
+                pathArg = value;
+                i++;
+                continue;
+            }
+
+            if (flag == "--date" && value is not null)
+            {
+                if (!DateOnly.TryParseExact(
+                        value,
+                        KbMarkReviewed.DateFormat,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,
+                        out var parsedDate))
+                {
+                    Console.Error.WriteLine($"kb-mark-reviewed needs --date as yyyy-MM-dd; '{value}' is not a date.");
+                    return 1;
+                }
+
+                reviewedAtArg = parsedDate;
+                i++;
+                continue;
+            }
+
+            if (flag == "--next-review" && value is not null)
+            {
+                if (!DateOnly.TryParseExact(
+                        value,
+                        KbMarkReviewed.DateFormat,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,
+                        out var parsedNext))
+                {
+                    Console.Error.WriteLine($"kb-mark-reviewed needs --next-review as yyyy-MM-dd; '{value}' is not a date.");
+                    return 1;
+                }
+
+                nextReviewArg = parsedNext;
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"kb-mark-reviewed does not understand '{args[i]}'. Use --id <article-id>, --by <name>, "
+                + "optional --date yyyy-MM-dd, --next-review yyyy-MM-dd, --path <dir> and --apply.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(articleId) || string.IsNullOrWhiteSpace(reviewedBy))
+        {
+            Console.Error.WriteLine("kb-mark-reviewed needs --id <article-id> and --by <name>.");
+            return 1;
+        }
+
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        var reviewedAt = reviewedAtArg ?? DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
+        var nextReview = nextReviewArg ?? reviewedAt.AddDays(corpusOptions.ReviewIntervalDays);
+        var root = RagServiceCollectionExtensions.ResolveKnowledgeBaseRoot(pathArg ?? "knowledge-base");
+        var plan = KbMarkReviewed.Plan(root, articleId, reviewedBy, reviewedAt, nextReview);
+
+        if (!plan.Succeeded)
+        {
+            Console.Error.WriteLine(plan.Error);
+            return 1;
+        }
+
+        var change = plan.Change!;
+        Console.WriteLine(apply
+            ? "Mark reviewed applied:"
+            : "Mark reviewed (dry run): nothing is changed until you re-run with --apply.");
+        Console.WriteLine($"  article: {change.ArticleId} ({change.RelativePath})");
+
+        foreach (var field in change.FieldChanges)
+        {
+            Console.WriteLine($"  {field}");
+        }
+
+        Console.WriteLine($"  hash: {change.OldHash} -> {change.NewHash}");
+        Console.WriteLine("  manifest: " + KnowledgeBaseLoader.ReviewedHashesFileName + " "
+            + (change.ManifestExists
+                ? (change.ManifestEntryAdded ? "adds this article's line" : "updates this article's line")
+                : "is created for this article"));
+
+        if (apply)
+        {
+            KbMarkReviewed.Apply(change);
+            Console.WriteLine("Updated the article front matter and the reviewed-hash manifest.");
+        }
+
         return 0;
     }
 
@@ -274,6 +638,32 @@ switch (command)
         return report.Activated ? 0 : 2;
     }
 
+    case "validate-dataverse":
+    {
+        var dataverseOptions = ReadDataverseOptions();
+        if (dataverseOptions.AllowLocalEndpoint && hostEnvironment.IsProduction())
+        {
+            Console.Error.WriteLine(
+                "validate-dataverse: DATAVERSE_ALLOW_LOCAL is for local drills only and is refused in Production.");
+            return 1;
+        }
+
+        var problems = dataverseOptions.Validate();
+        if (problems.Count > 0)
+        {
+            Console.Error.WriteLine("Dataverse settings are not valid:");
+            foreach (var problem in problems)
+            {
+                Console.Error.WriteLine($"  {problem}");
+            }
+
+            return 1;
+        }
+
+        Console.WriteLine("Dataverse settings are valid.");
+        return 0;
+    }
+
     case "kb-cases":
     {
         string? Arg(string name)
@@ -282,12 +672,19 @@ switch (command)
             return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         }
 
-        // Only the file source is wired here. The Dataverse source needs the tenant, app
-        // registration and field list from the owner (plan D1) before it can be configured.
         var file = Arg("--file");
-        if (file is null)
+        var dataverse = args.Contains("--dataverse", StringComparer.OrdinalIgnoreCase);
+        if (file is null && !dataverse)
         {
-            Console.Error.WriteLine("kb-cases needs --file <cases.json>. The Dataverse source is waiting on decision D1 (plan.md).");
+            Console.Error.WriteLine(
+                "kb-cases needs --file <cases.json> or --dataverse. The Dataverse source also needs "
+                + "DATAVERSE_BASE_URL, DATAVERSE_TENANT_ID, DATAVERSE_CLIENT_ID and DATAVERSE_CLIENT_SECRET.");
+            return 1;
+        }
+
+        if (file is not null && dataverse)
+        {
+            Console.Error.WriteLine("kb-cases takes either --file <cases.json> or --dataverse, not both.");
             return 1;
         }
 
@@ -299,15 +696,72 @@ switch (command)
             return 1;
         }
 
+        var hasApproveFlag = args.Any(a => a.Equals("--approve", StringComparison.OrdinalIgnoreCase));
+        var approveValue = Arg("--approve");
+        var approvedKeys = (approveValue ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (hasApproveFlag && !publish)
+        {
+            Console.Error.WriteLine("--approve is used only with --publish.");
+            return 1;
+        }
+
+        if (publish && approvedKeys.Length == 0)
+        {
+            Console.Error.WriteLine(
+                "--publish needs --approve <key1,key2>: copy the opaque case keys a person approved from the dry-run report.");
+            return 1;
+        }
+
+        using var dataverseHttp = dataverse
+            ? new HttpClient { Timeout = TimeSpan.FromSeconds(100) }
+            : (HttpClient?)null;
+        ICaseSource source;
+        if (dataverse)
+        {
+            var dataverseOptions = ReadDataverseOptions();
+            if (dataverseOptions.AllowLocalEndpoint && hostEnvironment.IsProduction())
+            {
+                Console.Error.WriteLine(
+                    "kb-cases --dataverse: DATAVERSE_ALLOW_LOCAL is for local drills only and is refused in Production.");
+                return 1;
+            }
+
+            var problems = dataverseOptions.Validate();
+            if (problems.Count > 0)
+            {
+                Console.Error.WriteLine("kb-cases --dataverse cannot connect:");
+                foreach (var problem in problems)
+                {
+                    Console.Error.WriteLine($"  {problem}");
+                }
+
+                return 1;
+            }
+
+            dataverseHttp!.BaseAddress = new Uri(dataverseOptions.ApiBaseUrl);
+            source = new DataverseCaseSource(
+                dataverseHttp,
+                new ClientCredentialsDataverseTokenProvider(dataverseHttp, dataverseOptions));
+        }
+        else
+        {
+            source = new FileCaseSource(file!);
+        }
+
         var store = host.Services.GetRequiredService<PgVectorKnowledgeStore>();
         await store.EnsureSchemaAsync(rebuild: false, CancellationToken.None);
         var pipeline = new CaseIngestionPipeline(store, host.Services.GetRequiredService<IOptions<ChunkingOptions>>().Value);
         var report = await pipeline.RunAsync(
-            new FileCaseSource(file),
+            source,
             publish,
             reviewer,
             DateOnly.FromDateTime(DateTime.UtcNow),
-            CancellationToken.None);
+            CancellationToken.None,
+            publish ? approvedKeys : null);
 
         // The report holds counts and opaque case keys only, never values.
         var json = System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
@@ -316,13 +770,25 @@ switch (command)
             await File.WriteAllTextAsync(reportPath, json);
         }
 
-        Console.WriteLine($"Cases: {report.Read} read, {report.Prepared} prepared, {report.NotEligible} not eligible, {report.Quarantined} quarantined.");
+        Console.WriteLine($"Cases: {report.Read} read, {report.Prepared} prepared, {report.AwaitingApproval} awaiting approval, {report.NotEligible} not eligible, {report.Quarantined} quarantined.");
+        if (report.UnknownApprovalKeys > 0)
+        {
+            Console.WriteLine($"Approval keys that matched no prepared case (ignored): {report.UnknownApprovalKeys}.");
+        }
+
         Console.WriteLine(report.Published is null
-            ? "Dry run: nothing was indexed. Review the report, then re-run with --publish --reviewed-by <name>."
+            ? "Dry run: nothing was indexed. Review the report, approve the case keys, then re-run with --publish --approve <keys> --reviewed-by <name>."
             : report.Published.Unchanged
                 ? "Published: unchanged."
                 : $"Published generation {report.Published.Generation}: {report.Published.Documents} case(s), "
                   + (report.Published.Activated ? "activated." : "NOT activated (embedding failures; re-run)."));
+        if (report.AwaitingApproval > 0)
+        {
+            Console.WriteLine(
+                $"{report.AwaitingApproval} prepared case(s) were not approved and were not indexed; "
+                + "approve their keys and re-run to publish them.");
+        }
+
         return report.Published is { Activated: false } ? 2 : 0;
     }
 
@@ -614,8 +1080,80 @@ switch (command)
         return 0;
     }
 
+    case "weekly-digest":
+    {
+        var days = WeeklyDigestReport.DefaultDays;
+        string? email = null;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+
+            if (flag == "--days" && value is not null
+                && int.TryParse(
+                    value,
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsed)
+                && parsed > 0)
+            {
+                days = parsed;
+                i++;
+                continue;
+            }
+
+            if (flag == "--email" && value is not null)
+            {
+                email = value.Trim();
+                i++;
+                continue;
+            }
+
+            Console.Error.WriteLine(
+                $"weekly-digest does not understand '{args[i]}'. Use --days <count> and/or --email <address>.");
+            return 1;
+        }
+
+        if (email is not null && (email.Length == 0 || !email.Contains('@') || email.Any(char.IsWhiteSpace)))
+        {
+            Console.Error.WriteLine($"weekly-digest needs a plain email address after --email; '{email}' is not one.");
+            return 1;
+        }
+
+        var now = scope.ServiceProvider.GetRequiredService<IClock>().UtcNow;
+        var digest = await WeeklyDigestReport.ReadAsync(
+            scope.ServiceProvider.GetRequiredService<IOperationsRepository>(),
+            now,
+            days,
+            WeeklyDigestReport.DefaultTake,
+            CancellationToken.None);
+
+        foreach (var line in WeeklyDigestReport.Format(digest))
+        {
+            Console.WriteLine(line);
+        }
+
+        Console.WriteLine(WeeklyDigestReport.Summary(digest));
+
+        if (email is not null)
+        {
+            var queued = await WeeklyDigestReport.EnqueueEmailAsync(
+                scope.ServiceProvider.GetRequiredService<INotificationOutbox>(),
+                email,
+                digest,
+                CancellationToken.None);
+
+            Console.WriteLine(queued
+                ? $"Digest queued for {email} in the notification outbox."
+                : $"A digest for {email} was already queued this week; no second message was stored.");
+        }
+
+        return 0;
+    }
+
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals]|kb-ingest [--rebuild] [--path <dir>]|kb-cases --file <json> [--report <path>] [--publish --reviewed-by <name>]>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
         return 1;
 }
 
@@ -656,9 +1194,12 @@ static void PrintPrune(PruneReport report)
     {
         // The review queue has a second rule the cutoff alone cannot say, and the operator reading
         // the report is the person who has to trust it.
-        var scope = table.Target == RetentionTargets.ReviewItems
-            ? $"resolved at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open items are never pruned)"
-            : $"at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z";
+        var scope = table.Target switch
+        {
+            RetentionTargets.ReviewItems => $"resolved at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open items are never pruned)",
+            RetentionTargets.BusinessRecords => $"updated at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open returns are never pruned)",
+            _ => $"at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z",
+        };
 
         Console.WriteLine($"  {table.Table,-16} {scope}");
         Console.WriteLine($"  {string.Empty,-16} {table.Rows} row(s) {(report.Applied ? "deleted" : "would be deleted")}");

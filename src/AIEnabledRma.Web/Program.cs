@@ -10,7 +10,10 @@ using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Triage;
 using AIEnabledRma.Privacy;
 using AIEnabledRma.Rag;
+using AIEnabledRma.Rag.Knowledge;
 using AIEnabledRma.Web;
+using AIEnabledRma.Web.Notifications;
+using AIEnabledRma.Web.Security;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -19,6 +22,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddRmaDbContext(builder.Configuration);
 builder.Services.AddRmaData(builder.Configuration);
+builder.Services.AddRmaDataProtection(builder.Configuration);
+builder.Services.AddHostedService<ReviewQueueGaugeProbe>();
+builder.Services.AddHostedService<AIEnabledRma.Web.Security.RateLimitWindowSweep>();
+builder.Services.AddOptions<OperatorMoneyOptions>()
+    .Bind(builder.Configuration.GetSection(OperatorMoneyOptions.SectionName))
+    .Validate(
+        o => o.IsUsable(),
+        $"{OperatorMoneyOptions.SectionName} limits must all be greater than zero.")
+    .ValidateOnStart();
 
 // The same in-process corpus the RAG service and the MCP tools use, so all three hosts answer
 // a troubleshooting question identically. AddRag also registers the IKnowledgeRetriever that
@@ -105,6 +117,36 @@ builder.Services.AddControllersWithViews();
 AIEnabledRma.Web.Security.OperatorAuthSetup.AddOperatorAuth(builder.Services, builder.Configuration, builder.Environment);
 builder.Services.AddScoped<AIEnabledRma.Domain.Operations.OperatorService>();
 
+builder.Services.AddOptions<SmtpNotificationOptions>()
+    .Bind(builder.Configuration.GetSection(SmtpNotificationOptions.SectionName))
+    .Validate(
+        o => !o.Enabled
+            || (!string.IsNullOrWhiteSpace(o.Host)
+                && !string.IsNullOrWhiteSpace(o.FromAddress)
+                && o.Port is > 0 and <= 65535),
+        $"{SmtpNotificationOptions.SectionName} needs Host, Port and FromAddress when Enabled is true.")
+    .ValidateOnStart();
+
+builder.Services.AddSingleton<ICustomerNotifier, SmtpCustomerNotifier>();
+
+builder.Services.AddOptions<NotificationOutboxOptions>()
+    .Bind(builder.Configuration.GetSection(NotificationOutboxOptions.SectionName))
+    .Validate(
+        o => o.IsUsable(),
+        $"{NotificationOutboxOptions.SectionName} needs positive attempts, delays, lease, batch and poll values, with MaxRetryDelaySeconds at least RetryBaseDelaySeconds.")
+    .ValidateOnStart();
+builder.Services.AddScoped<NotificationOutboxProcessor>();
+builder.Services.AddHostedService<NotificationOutboxWorker>();
+
+builder.Services.AddOptions<KnowledgeReviewReminderOptions>()
+    .Bind(builder.Configuration.GetSection(KnowledgeReviewReminderOptions.SectionName))
+    .Validate(
+        o => !o.Enabled || o.IsUsable(),
+        $"{KnowledgeReviewReminderOptions.SectionName} needs LeadDays, PollHours and BatchLimit greater than zero when Enabled is true.")
+    .ValidateOnStart();
+builder.Services.AddScoped<KnowledgeReviewReminder>();
+builder.Services.AddHostedService<KnowledgeReviewReminderWorker>();
+
 // Abuse control for the POSTs an anonymous visitor can drive over and over: Start writes a
 // request and consumes a reference from the sequence, Triage spends a model call, and
 // ChooseCustomer runs the device lookups and can create the request. Without a limit, one script
@@ -124,12 +166,22 @@ builder.Services.AddScoped<AIEnabledRma.Domain.Operations.OperatorService>();
 // use to shut the wizard down for everyone.
 builder.Services.Configure<WizardOptions>(builder.Configuration.GetSection(WizardOptions.SectionName));
 
-// Holds the account list a visitor was shown until they choose from it. Server-side, because
-// the POST validates the chosen id against it and the browser must not be able to add one.
-// Bounded (plan S7): each chooser offer takes one unit of the size limit, and a full cache sends
-// the visitor back to Start rather than growing without end.
-builder.Services.AddMemoryCache(options =>
-    options.SizeLimit = builder.Configuration.GetValue<long?>("Wizard:OfferCacheSize") ?? 10_000);
+// The chooser's offer list and the rate-limit counters live in the database, so a visitor whose
+// next request lands on another web instance still sees the accounts they were offered and is
+// counted against the same allowance. Both stores are registered by AddRmaData.
+static RateLimitPartition<string> PerAddressFixedWindow(HttpContext context, string policy, int permitLimit)
+{
+    var address = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    var key = $"{policy}:{address}";
+
+    return RateLimitPartition.Get<string>(
+        key,
+        partitionKey => new SharedFixedWindowRateLimiter(
+            context.RequestServices.GetRequiredService<IRateLimitStore>(),
+            partitionKey,
+            permitLimit,
+            TimeSpan.FromMinutes(1)));
+}
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -137,14 +189,17 @@ builder.Services.AddRateLimiter(options =>
 
     // QueueLimit keeps its default of zero, which is why a refused caller is turned away rather
     // than parked.
-    options.AddPolicy(RateLimitPolicies.WizardWrites, context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 30,
-                Window = TimeSpan.FromMinutes(1),
-            }));
+    options.AddPolicy(RateLimitPolicies.WizardWrites, context => PerAddressFixedWindow(context, RateLimitPolicies.WizardWrites, 30));
+
+    // The webhook is anonymous and does real work before it can refuse a bad signature. Stripe
+    // retries a failed delivery a few times, so 120 a minute per address leaves room for retries
+    // and still stops a script from turning the endpoint into a signature-check loop.
+    options.AddPolicy(RateLimitPolicies.StripeWebhook, context => PerAddressFixedWindow(context, RateLimitPolicies.StripeWebhook, 120));
+
+    // The proxy probes readiness every 15 seconds (4 a minute). 120 a minute per address is far
+    // above that and still bounds a caller that repeatedly makes this host open a database
+    // connection.
+    options.AddPolicy(RateLimitPolicies.HealthReady, context => PerAddressFixedWindow(context, RateLimitPolicies.HealthReady, 120));
 });
 
 // Development only: run the demo on a fixed date (Demo:Today=yyyy-MM-dd), for showing the seeded
@@ -169,6 +224,15 @@ if (builder.Environment.IsProduction())
 }
 
 var app = builder.Build();
+
+if (app.Environment.IsProduction()
+    && string.IsNullOrWhiteSpace(app.Configuration[DataProtectionSetup.KeyPathConfigurationKey]))
+{
+    app.Logger.LogWarning(
+        "{Key} is not set. Data-protection keys stay in the container, so operator sessions and "
+        + "antiforgery tokens do not survive a restart and cannot be read by a second web instance.",
+        DataProtectionSetup.KeyPathConfigurationKey);
+}
 
 // The listener behind /metrics. Created with the host rather than on the first scrape: a listener
 // that started later would report every measurement before it as zero, for the life of the process.
@@ -277,7 +341,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
         if (!StripeWebhookSignature.IsValid(
                 payload,
                 context.Request.Headers["Stripe-Signature"],
-                stripe.Value.WebhookSecret!,
+                [stripe.Value.WebhookSecret, stripe.Value.WebhookPreviousSecret],
                 time.GetUtcNow(),
                 stripe.Value.WebhookToleranceSeconds))
         {
@@ -287,84 +351,14 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
 
         // A signed payload this host cannot read must not be answered with a 500: Stripe retries a
         // 500 until it gives up, and the event is then lost twice over — once here and once from the
-        // retry queue. Everything that reads the document happens inside the guard.
-        AIEnabledRma.Domain.Operations.ProcessedWebhookEvent delivery;
-        AIEnabledRma.Domain.Operations.WebhookEffect? effect;
-
-        try
+        // retry queue. The reader turns the document into the delivery and the item it files.
+        if (!StripeWebhookReader.TryRead(
+                payload,
+                time.GetUtcNow(),
+                out var delivery,
+                out var effect))
         {
-            using var document = System.Text.Json.JsonDocument.Parse(payload);
-            var root = document.RootElement;
-
-            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
-            {
-                RmaMetrics.RecordPaymentFailure("webhook");
-                return Results.BadRequest();
-            }
-
-            var type = root.GetProperty("type").GetString();
-
-            // Stripe retries a delivery until it is answered 2xx, and can deliver one twice even
-            // after that answer. Filing the retry would open a second review item for one failed
-            // payment, so the delivery and the item it asks for are recorded together or not at
-            // all. An event without an id cannot be deduplicated, which makes it unsafe to act on.
-            var eventId = root.TryGetProperty("id", out var eventIdElement) ? eventIdElement.GetString() : null;
-            if (string.IsNullOrWhiteSpace(eventId))
-            {
-                return Results.BadRequest();
-            }
-
-            // Only a failed or cancelled intent is filed, and only those payloads are read as one: a
-            // delivery of some other event that happens to carry no data object is still a delivery
-            // this host accepts and records.
-            var now = time.GetUtcNow();
-            string? rmaNumber = null;
-
-            if (type is "payment_intent.payment_failed" or "payment_intent.canceled")
-            {
-                var intent = root.GetProperty("data").GetProperty("object");
-
-                rmaNumber = intent.TryGetProperty("metadata", out var metadata)
-                    && metadata.TryGetProperty("rma_number", out var number)
-                        ? number.GetString()
-                        : null;
-
-                delivery = new AIEnabledRma.Domain.Operations.ProcessedWebhookEvent
-                {
-                    EventId = eventId,
-                    Type = type,
-                    ReceivedAtUtc = now,
-                };
-
-                effect = new AIEnabledRma.Domain.Operations.WebhookEffect(
-                    new AIEnabledRma.Domain.Operations.ReviewItem
-                    {
-                        Id = Guid.NewGuid(),
-                        CreatedAtUtc = now,
-                        Source = AIEnabledRma.Domain.Operations.ReviewSources.PaymentFailed,
-                        Reason = "Stripe:" + type,
-                        // The id and the return are in the sentence because the ledger links the item,
-                        // and a reader of the queue sees the number even when no return matches it.
-                        Explanation =
-                            $"PaymentIntent {intent.GetProperty("id").GetString()} for {rmaNumber ?? "an unknown return"}.",
-                    },
-                    rmaNumber);
-            }
-            else
-            {
-                delivery = new AIEnabledRma.Domain.Operations.ProcessedWebhookEvent
-                {
-                    EventId = eventId,
-                    Type = type ?? "unknown",
-                    ReceivedAtUtc = now,
-                };
-
-                effect = null;
-            }
-        }
-        catch (Exception failure) when (failure is System.Text.Json.JsonException
-            or InvalidOperationException or KeyNotFoundException)
-        {
+            RmaMetrics.RecordPaymentFailure("webhook");
             return Results.BadRequest();
         }
 
@@ -376,7 +370,7 @@ if (PaymentGatewayServiceCollectionExtensions.UsesStripe(app.Configuration))
 
         log.LogInformation("Stripe webhook {Type} {EventId} accepted.", delivery.Type, delivery.EventId);
         return Results.Ok();
-    });
+    }).RequireRateLimiting(RateLimitPolicies.StripeWebhook);
 }
 
 // Startup diagnostics, mirroring the RAG service. The wizard depends on two things that can
@@ -437,7 +431,7 @@ app.MapGet("/health/ready", async (RmaDbContext db, CancellationToken cancellati
     return ready
         ? Results.Ok(new { status = "ready" })
         : Results.Json(new { status = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
-});
+}).RequireRateLimiting(RateLimitPolicies.HealthReady);
 
 app.MapGet("/health", (
     HttpContext context,
@@ -445,8 +439,9 @@ app.MapGet("/health", (
     IChatModel chatModel,
     IOperationsRepository operations,
     IClock clock,
+    IOptions<KnowledgeBaseOptions> knowledgeOptions,
     CancellationToken cancellationToken) =>
-    HealthDetailsAsync(context, operatorKey, holder, chatModel, operations, clock, cancellationToken));
+    HealthDetailsAsync(context, operatorKey, holder, chatModel, operations, clock, knowledgeOptions, cancellationToken));
 
 // What triage decided, how retrieval answered and which payments did not complete, without an
 // operator reading the log. The same key, gate and refusal as /health's detail: these numbers
@@ -468,6 +463,7 @@ static async Task<IResult> HealthDetailsAsync(
     IChatModel chatModel,
     IOperationsRepository operations,
     IClock clock,
+    IOptions<KnowledgeBaseOptions> knowledgeOptions,
     CancellationToken cancellationToken)
 {
     if (!RagAdminGate.IsAllowed(context, operatorKey))
@@ -484,6 +480,8 @@ static async Task<IResult> HealthDetailsAsync(
         {
             articleCount = index.Articles.Count,
             loadErrorCount = index.LoadErrors.Count,
+            reviewDueCount = index.Articles.Count(article =>
+                KnowledgeReview.IsDue(article, clock.UtcNow, knowledgeOptions.Value.ReviewIntervalDays)),
         },
         ai = new { provider = chatModel.ProviderName },
         reconciliation = await ReconciliationHealthAsync(operations, clock, cancellationToken),
