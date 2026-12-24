@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Abstractions;
 using Microsoft.EntityFrameworkCore;
@@ -138,6 +140,32 @@ public static class RequestTimelineReport
         return timeline.Entries.Count == 0
             ? "No stored audit rows carry this request id."
             : $"{timeline.Entries.Count} audit row(s) for this request id; this command only reads them.";
+    }
+
+    /// <summary>
+    /// The same timeline as one JSON object, for a script or a dashboard. Compact and single-line
+    /// like <c>stats --json</c>, with the entries oldest first as they are printed.
+    /// </summary>
+    public static string ToJson(RequestTimeline timeline)
+    {
+        ArgumentNullException.ThrowIfNull(timeline);
+
+        var entries = new JsonArray();
+        foreach (var entry in timeline.Entries)
+        {
+            entries.Add(new JsonObject
+            {
+                ["at"] = entry.AtUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                ["source"] = entry.Source,
+                ["summary"] = entry.Summary,
+            });
+        }
+
+        return new JsonObject
+        {
+            ["request_id"] = timeline.RequestId,
+            ["entries"] = entries,
+        }.ToJsonString();
     }
 
     private static string Fit(string value, int width)

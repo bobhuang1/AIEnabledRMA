@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AIEnabledRma.Data;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Triage;
@@ -71,6 +72,46 @@ public sealed class DbAdminRequestTimelineTests : IAsyncLifetime
         Assert.Equal(
             "2 audit row(s) for this request id; this command only reads them.",
             RequestTimelineReport.Summary(timeline));
+    }
+
+    [Fact]
+    public void The_json_view_keeps_the_id_and_the_ordered_entries()
+    {
+        var empty = RequestTimelineReport.ToJson(new RequestTimeline("request-001", []));
+        using (var document = JsonDocument.Parse(empty))
+        {
+            Assert.Equal("request-001", document.RootElement.GetProperty("request_id").GetString());
+            Assert.Equal(0, document.RootElement.GetProperty("entries").GetArrayLength());
+        }
+
+        var timeline = new RequestTimeline(
+            "request-001",
+            [
+                new RequestTimelineEntry(
+                    BaseTime.AddSeconds(5),
+                    RequestTimelineReport.RefusalSource,
+                    "reason off-topic; statement \"where is my order\""),
+                new RequestTimelineEntry(
+                    BaseTime.AddSeconds(9),
+                    RequestTimelineReport.McpSource,
+                    "tool find_device by support-agent: refused, 0 result(s), 12 ms; reason checking ownership"),
+            ]);
+
+        // One line, like `stats --json`: a line-based collector reads one request as one record.
+        var json = RequestTimelineReport.ToJson(timeline);
+        Assert.DoesNotContain('\n', json);
+
+        using var parsed = JsonDocument.Parse(json);
+        Assert.Equal("request-001", parsed.RootElement.GetProperty("request_id").GetString());
+        var entries = parsed.RootElement.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Equal(2, entries.Length);
+        Assert.Equal("2026-12-24T10:00:05Z", entries[0].GetProperty("at").GetString());
+        Assert.Equal("refusal", entries[0].GetProperty("source").GetString());
+        Assert.Equal(
+            "reason off-topic; statement \"where is my order\"",
+            entries[0].GetProperty("summary").GetString());
+        Assert.Equal("2026-12-24T10:00:09Z", entries[1].GetProperty("at").GetString());
+        Assert.Equal("mcp", entries[1].GetProperty("source").GetString());
     }
 
     [Fact]
