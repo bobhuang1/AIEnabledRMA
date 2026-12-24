@@ -115,6 +115,15 @@ public static class ProductionConfiguration
                 problems.Add(ProductionSecrets.Problem("Payments:Stripe:PublishableKey"));
             }
 
+            // Optional: empty is the normal state outside a secret rotation, and a rotated-out
+            // secret is still a real secret. The example's placeholder is neither, so refuse it by
+            // name instead of accepting a value no Stripe signature can match.
+            var previousWebhookSecret = configuration["Payments:Stripe:WebhookPreviousSecret"];
+            if (ProductionSecrets.IsPlaceholder(previousWebhookSecret))
+            {
+                problems.Add(ProductionSecrets.Problem("Payments:Stripe:WebhookPreviousSecret"));
+            }
+
             // The default is https, so an absent setting is safe. An explicit plain-http URL would
             // send the secret key and the card token across the network unwrapped.
             var stripeBaseUrl = configuration["Payments:Stripe:BaseUrl"];

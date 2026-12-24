@@ -35,6 +35,7 @@ public sealed class ExampleSettingsTests
         ["OIDC_OPERATOR_CLIENT_SECRET"] = "OperatorAuth:ClientSecret",
         ["STRIPE_SECRET_KEY"] = "Payments:Stripe:SecretKey",
         ["STRIPE_WEBHOOK_SECRET"] = "Payments:Stripe:WebhookSecret",
+        ["STRIPE_WEBHOOK_PREVIOUS_SECRET"] = "Payments:Stripe:WebhookPreviousSecret",
         ["MCP_AUDIT_HASH_KEY"] = AuditArgumentHasher.ConfigurationKey,
         ["AI_API_KEY"] = "Ai:OpenAiCompatible:ApiKey",
         ["EMBEDDINGS_API_KEY"] = "Embeddings:ApiKey",

@@ -145,13 +145,15 @@ public sealed class ProductionConfigurationTests
             ("Payments:Provider", "stripe"),
             ("Payments:Stripe:SecretKey", "sk_live_replace-me"),
             ("Payments:Stripe:WebhookSecret", "whsec_replace-me"),
-            ("Payments:Stripe:PublishableKey", "pk_live_replace-me"));
+            ("Payments:Stripe:PublishableKey", "pk_live_replace-me"),
+            ("Payments:Stripe:WebhookPreviousSecret", "whsec_replace-me"));
 
         var problems = ProductionConfiguration.Problems(config);
 
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:SecretKey", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:WebhookSecret", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:PublishableKey", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("Payments:Stripe:WebhookPreviousSecret", StringComparison.Ordinal));
     }
 
     [Fact]
