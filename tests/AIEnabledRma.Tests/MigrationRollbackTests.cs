@@ -6,19 +6,20 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace AIEnabledRma.Tests;
 
 /// <summary>
-/// The suite proved the migrations go up, not that the newest one can come down and go up again.
-/// The request-id indexes added by <c>20261224012209_AddRequestIds</c> are the reason this matters:
-/// a rollback that leaves an index or column behind, or a re-apply that fails against the old
-/// schema, would only show during a rollback in production. This test uses a throwaway database
-/// through <see cref="LiveDatabase"/>, so it skips when no PostgreSQL is reachable, like the other
-/// live suites.
+/// The suite proved the migrations go up, not that they can come down and go up again. This test
+/// rolls the newest migration back to the one before it, checks the applied set, and re-applies it,
+/// so every new migration gets the same check without an edit here. The request-id migration also
+/// has a test of its own that names the columns and indexes it must drop and restore, because a
+/// rollback that leaves an index or column behind would only show during a rollback in production.
+/// The tests use throwaway databases through <see cref="LiveDatabase"/>, so they skip when no
+/// PostgreSQL is reachable, like the other live suites.
 /// </summary>
 public sealed class MigrationRollbackTests
 {
-    private const string LatestMigration = "20261224012209_AddRequestIds";
+    private const string RequestIdMigration = "20261224012209_AddRequestIds";
 
     [Fact]
-    public async Task The_newest_migration_rolls_back_and_reapplies_cleanly()
+    public async Task The_newest_migration_rolls_back_to_the_previous_one_and_reapplies_cleanly()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var database = new LiveDatabase("rma_migration_rollback");
@@ -28,12 +29,10 @@ public sealed class MigrationRollbackTests
         await db.Database.MigrateAsync(ct);
 
         var migrations = db.Database.GetMigrations().ToArray();
+        Assert.True(migrations.Length >= 2, "the migration history needs at least two migrations.");
         var latest = migrations[^1];
         var previous = migrations[^2];
 
-        Assert.True(
-            latest == LatestMigration,
-            $"The newest migration is now '{latest}'. Extend this test to roll back and re-apply it, then update LatestMigration.");
         Assert.Contains(latest, await db.Database.GetAppliedMigrationsAsync(ct));
 
         var migrator = db.GetService<IMigrator>();
@@ -41,6 +40,36 @@ public sealed class MigrationRollbackTests
 
         var appliedAfterDown = await db.Database.GetAppliedMigrationsAsync(ct);
         Assert.DoesNotContain(latest, appliedAfterDown);
+        Assert.Contains(previous, appliedAfterDown);
+
+        await db.Database.MigrateAsync(ct);
+
+        var appliedAgain = await db.Database.GetAppliedMigrationsAsync(ct);
+        Assert.Contains(latest, appliedAgain);
+        Assert.Equal(migrations.Length, appliedAgain.Count());
+    }
+
+    [Fact]
+    public async Task The_request_id_migration_rolls_back_only_its_columns_and_indexes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = new LiveDatabase("rma_migration_rollback_request_id");
+        await database.InitializeAsync();
+
+        await using var db = database.CreateContext();
+        await db.Database.MigrateAsync(ct);
+
+        var migrations = db.Database.GetMigrations().ToArray();
+        var index = Array.IndexOf(migrations, RequestIdMigration);
+        Assert.True(index > 0, $"The migration '{RequestIdMigration}' is missing or is the first migration.");
+        Assert.Equal(RequestIdMigration, migrations[^1]);
+        var previous = migrations[index - 1];
+
+        var migrator = db.GetService<IMigrator>();
+        migrator.Migrate(previous);
+
+        var appliedAfterDown = await db.Database.GetAppliedMigrationsAsync(ct);
+        Assert.DoesNotContain(RequestIdMigration, appliedAfterDown);
         Assert.Contains(previous, appliedAfterDown);
 
         Assert.Equal(0, await ScalarAsync(db, """
@@ -69,7 +98,7 @@ public sealed class MigrationRollbackTests
         await db.Database.MigrateAsync(ct);
 
         var appliedAgain = await db.Database.GetAppliedMigrationsAsync(ct);
-        Assert.Contains(latest, appliedAgain);
+        Assert.Contains(RequestIdMigration, appliedAgain);
         Assert.Equal(2, await ScalarAsync(db, """
             SELECT count(*)::int
             FROM information_schema.columns
