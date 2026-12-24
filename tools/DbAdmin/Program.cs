@@ -54,6 +54,10 @@ using Microsoft.Extensions.Options;
 //   DbAdmin review-queue [--take <n>]
 //                                list the open review items with the return, transaction and the two
 //                                sums a reconciliation run stored; reads, never resolves
+//   DbAdmin request-timeline <request-id>
+//                                show every stored audit row that carries one request id, oldest
+//                                first: triage refusals and MCP tool calls. Model calls are not
+//                                stored separately; a refusal row is the model-side trail.
 //   DbAdmin weekly-digest [--days <n>] [--email <address>]
 //                                print open review items and failed customer messages from the last
 //                                days (default 7); --email queues one digest per ISO week in the
@@ -1034,6 +1038,39 @@ switch (command)
         return 0;
     }
 
+    case "request-timeline":
+    {
+        if (args.Length != 2)
+        {
+            Console.Error.WriteLine(
+                "request-timeline needs exactly one request id, for example "
+                + "`DbAdmin request-timeline 8f3c2a91`. It prints triage refusals and MCP audit rows for that id.");
+            return 2;
+        }
+
+        var requestId = args[1].Trim();
+        if (!RequestTimelineReport.IsAccepted(requestId))
+        {
+            Console.Error.WriteLine(
+                $"request-timeline: '{args[1]}' is not an accepted request id "
+                + "(8 to 64 characters from letters, digits, '.', '_' or '-').");
+            return 2;
+        }
+
+        var timeline = await RequestTimelineReport.ReadAsync(db, requestId, CancellationToken.None);
+
+        foreach (var line in RequestTimelineReport.Format(timeline))
+        {
+            Console.WriteLine(line);
+        }
+
+        Console.WriteLine(RequestTimelineReport.Summary(timeline));
+
+        // 0 whether rows exist or not: this is a listing, and an id with no stored rows is an answer,
+        // not a failure of the command that looked it up.
+        return 0;
+    }
+
     case "review-queue":
     {
         var take = ReviewQueueReport.DefaultTake;
@@ -1153,7 +1190,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|request-timeline <request-id>|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
         return 1;
 }
 

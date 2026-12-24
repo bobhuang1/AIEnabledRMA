@@ -1,0 +1,153 @@
+using AIEnabledRma.Data;
+using AIEnabledRma.Domain.Operations;
+using AIEnabledRma.Domain.Triage;
+using AIEnabledRma.Tools.DbAdmin;
+using Microsoft.EntityFrameworkCore;
+
+namespace AIEnabledRma.Tests;
+
+/// <summary>
+/// `DbAdmin request-timeline` joins one request id to the stored audit rows that carry it, so an
+/// operator can see what one request did across triage refusals and MCP tool calls. The shape of the
+/// lines and the ordering are pinned here, and a live test proves the read goes to both tables and
+/// filters by the id rather than listing the newest rows.
+/// </summary>
+public sealed class DbAdminRequestTimelineTests : IAsyncLifetime
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+    private static readonly DateTimeOffset BaseTime = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
+
+    private readonly LiveDatabase _database = new("rma_timeline", MigrateTemplate);
+
+    public async ValueTask InitializeAsync() => await _database.InitializeAsync();
+
+    private static Task MigrateTemplate(RmaDbContext db) => db.Database.MigrateAsync(Ct);
+
+    public async ValueTask DisposeAsync() => await _database.DisposeAsync();
+
+    [Fact]
+    public void The_timeline_names_the_id_the_sources_and_when_no_rows_exist()
+    {
+        var empty = new RequestTimeline("request-001", []);
+
+        Assert.Equal(
+        [
+            "Request timeline for request-001 (oldest first):",
+            "Sources: triage_refusals (model-side refusals) and mcp_tool_calls (MCP audit rows). "
+                + "Model calls are not stored separately.",
+            string.Empty,
+            "  (none)",
+        ],
+            RequestTimelineReport.Format(empty));
+        Assert.Equal("No stored audit rows carry this request id.", RequestTimelineReport.Summary(empty));
+    }
+
+    [Fact]
+    public void A_row_names_its_source_and_the_fields_an_operator_needs()
+    {
+        var timeline = new RequestTimeline(
+            "request-001",
+            [
+                new RequestTimelineEntry(
+                    BaseTime.AddSeconds(5),
+                    RequestTimelineReport.RefusalSource,
+                    "reason off-topic; statement \"where is my order\""),
+                new RequestTimelineEntry(
+                    BaseTime.AddSeconds(9),
+                    RequestTimelineReport.McpSource,
+                    "tool find_device by support-agent: refused, 0 result(s), 12 ms; reason checking ownership"),
+            ]);
+
+        Assert.Equal(
+        [
+            "Request timeline for request-001 (oldest first):",
+            "Sources: triage_refusals (model-side refusals) and mcp_tool_calls (MCP audit rows). "
+                + "Model calls are not stored separately.",
+            string.Empty,
+            "  2026-12-24 10:00:05Z  refusal   reason off-topic; statement \"where is my order\"",
+            "  2026-12-24 10:00:09Z  mcp       tool find_device by support-agent: refused, 0 result(s), 12 ms; reason checking ownership",
+        ],
+            RequestTimelineReport.Format(timeline));
+        Assert.Equal(
+            "2 audit row(s) for this request id; this command only reads them.",
+            RequestTimelineReport.Summary(timeline));
+    }
+
+    [Fact]
+    public void An_id_must_match_the_accepted_request_id_shape()
+    {
+        Assert.True(RequestTimelineReport.IsAccepted("request-001"));
+        Assert.False(RequestTimelineReport.IsAccepted("bad/id"));
+        Assert.False(RequestTimelineReport.IsAccepted("short"));
+        Assert.False(RequestTimelineReport.IsAccepted(new string('a', 65)));
+        Assert.False(RequestTimelineReport.IsAccepted(null));
+    }
+
+    [Fact]
+    public async Task The_reader_merges_both_tables_in_time_order_and_ignores_other_requests()
+    {
+        const string requestId = "request-001";
+
+        await using (var seed = _database.CreateContext())
+        {
+            // Inserted newest first so the ordering cannot be the insertion order.
+            seed.McpToolCalls.Add(new McpToolCall
+            {
+                Id = Guid.NewGuid(),
+                Tool = "find_device",
+                Caller = "support-agent",
+                ArgumentHashes = "serial:abc123",
+                Reason = "checking ownership",
+                ResultCount = 0,
+                LatencyMs = 12,
+                Refused = true,
+                RequestId = requestId,
+                AtUtc = BaseTime.AddMinutes(2),
+            });
+
+            seed.TriageRefusals.Add(new TriageRefusal
+            {
+                Id = Guid.NewGuid(),
+                AtUtc = BaseTime.AddMinutes(1),
+                Reason = "off-topic",
+                Statement = "where is my order",
+                RequestId = requestId,
+            });
+
+            // Different id and no id: neither belongs to this timeline.
+            seed.TriageRefusals.AddRange(
+                new TriageRefusal
+                {
+                    Id = Guid.NewGuid(),
+                    AtUtc = BaseTime.AddMinutes(3),
+                    Reason = "off-topic",
+                    Statement = "another request",
+                    RequestId = "request-002",
+                },
+                new TriageRefusal
+                {
+                    Id = Guid.NewGuid(),
+                    AtUtc = BaseTime.AddMinutes(4),
+                    Reason = "off-topic",
+                    Statement = "no request id",
+                    RequestId = null,
+                });
+
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        await using var db = _database.CreateContext();
+        var timeline = await RequestTimelineReport.ReadAsync(db, requestId, Ct);
+
+        Assert.Equal(requestId, timeline.RequestId);
+        Assert.Equal(
+        [
+            "  2026-12-24 10:01:00Z  refusal   reason off-topic; statement \"where is my order\"",
+            "  2026-12-24 10:02:00Z  mcp       tool find_device by support-agent: refused, 0 result(s), 12 ms; reason checking ownership",
+        ],
+            RequestTimelineReport.Format(timeline).Skip(3).ToArray());
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => RequestTimelineReport.ReadAsync(db, "bad/id", Ct));
+    }
+}
