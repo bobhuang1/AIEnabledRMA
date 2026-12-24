@@ -50,3 +50,7 @@ eval/
 .env.*
 *.log
 **/TestResults/
+
+# The scanner's vulnerability database, restored into the workspace by the image-scan job.
+# It is data for Trivy, not content for an image, and a build layer keeps everything it is handed.
+.trivy-cache/

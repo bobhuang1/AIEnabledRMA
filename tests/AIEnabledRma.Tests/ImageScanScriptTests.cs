@@ -99,6 +99,70 @@ public sealed class ImageScanScriptTests
         Assert.Contains("uses: actions/upload-artifact@", block, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The scan and the runtime-image job build the same Dockerfiles, so they share the layer cache;
+    /// the scanner's database is cached in a host directory between runs. Caching is not allowed to
+    /// soften the gate: the vulnerability flags stay as they are, and Trivy still refreshes its
+    /// database before deciding whether the image passes.
+    /// </summary>
+    [Fact]
+    public void The_scan_job_reuses_the_scanner_database_and_the_layer_cache()
+    {
+        var workflow = File
+            .ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "ci.yml"))
+            .ReplaceLineEndings("\n");
+
+        var start = workflow.IndexOf("  image-scan:", StringComparison.Ordinal);
+        var end = workflow.IndexOf("  restore-drill:", StringComparison.Ordinal);
+
+        Assert.True(start >= 0 && end > start, "ci.yml no longer has the image-scan job between two jobs.");
+
+        var job = workflow[start..end];
+
+        Assert.Contains("RMA_IMAGE_CACHE: \"1\"", job, StringComparison.Ordinal);
+        Assert.Contains(
+            "TRIVY_CACHE_DIR: ${{ github.workspace }}/.trivy-cache",
+            job,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0",
+            job,
+            StringComparison.Ordinal);
+        Assert.Contains("path: .trivy-cache", job, StringComparison.Ordinal);
+        Assert.Contains("key: trivy-db-${{ runner.os }}-${{ github.run_number }}", job, StringComparison.Ordinal);
+        Assert.Contains("restore-keys:", job, StringComparison.Ordinal);
+        Assert.Contains("if: steps.scope.outputs.documentation != 'true'", job, StringComparison.Ordinal);
+
+        var script = Script();
+
+        // A host directory is optional; without it the local gate keeps using the named volume.
+        Assert.Contains("TRIVY_CACHE_VOLUME=${TRIVY_CACHE_VOLUME:-rma-trivy-cache}", script, StringComparison.Ordinal);
+        Assert.Contains("if [ -n \"${TRIVY_CACHE_DIR:-}\" ]", script, StringComparison.Ordinal);
+        Assert.Contains("cache=\"$(hostpath \"$TRIVY_CACHE_DIR\"):/root/.cache\"", script, StringComparison.Ordinal);
+        Assert.Contains("cache=\"$TRIVY_CACHE_VOLUME:/root/.cache\"", script, StringComparison.Ordinal);
+
+        // Buildx with the runtime images' own scopes, so the two jobs reuse each other's layers.
+        Assert.Contains("buildx build --load", script, StringComparison.Ordinal);
+        Assert.Contains("--cache-from \"type=gha,scope=$scope\"", script, StringComparison.Ordinal);
+        Assert.Contains("--cache-to \"type=gha,mode=max,scope=$scope\"", script, StringComparison.Ordinal);
+        Assert.Contains("scan_image web src/AIEnabledRma.Web/Dockerfile Web", script, StringComparison.Ordinal);
+        Assert.Contains("scan_image mcp src/AIEnabledRma.Mcp/Dockerfile MCP", script, StringComparison.Ordinal);
+        Assert.Contains("scan_image rag src/AIEnabledRma.Rag/Dockerfile RAG", script, StringComparison.Ordinal);
+        Assert.Contains("scan_image dbadmin tools/DbAdmin/Dockerfile Ops", script, StringComparison.Ordinal);
+
+        // The cached database lives in the workspace, which is the Docker build context: it has to be
+        // excluded, or every build sends the database to the daemon and could copy it into a layer.
+        var dockerignore = File
+            .ReadAllText(Path.Combine(RepositoryRoot(), ".dockerignore"))
+            .ReplaceLineEndings("\n");
+        Assert.Contains(".trivy-cache/", dockerignore, StringComparison.Ordinal);
+
+        // The failure rules are unchanged by the caching work.
+        Assert.Contains("--ignore-unfixed", script, StringComparison.Ordinal);
+        Assert.Contains("--severity \"$SCAN_SEVERITY\"", script, StringComparison.Ordinal);
+        Assert.Contains("--exit-code 1", script, StringComparison.Ordinal);
+    }
+
     private static string Script() =>
         File.ReadAllText(Path.Combine(RepositoryRoot(), ScriptPath)).ReplaceLineEndings("\n");
 

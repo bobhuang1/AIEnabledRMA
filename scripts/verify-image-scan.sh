@@ -28,6 +28,11 @@
 #   TRIVY_IMAGE         the scanner, pinned by digest (see the default below)
 #   SCAN_SEVERITY       severities that fail the run (default HIGH,CRITICAL)
 #   TRIVY_CACHE_VOLUME  docker volume that keeps the vulnerability database between runs
+#   TRIVY_CACHE_DIR     host directory bind-mounted as the scanner cache instead of the volume.
+#                       CI points this at an actions/cache directory so the vulnerability database
+#                       survives between runs; Trivy still checks freshness on every scan.
+#   RMA_IMAGE_CACHE=1   push and pull the image layer cache through the GitHub Actions cache, using
+#                       the same scopes as scripts/verify-images.sh so the two jobs reuse layers
 #   RMA_IMAGE_REVISION  label value written into the images (default: git HEAD, else "unknown")
 #   KEEP_IMAGES=1       leave the built images behind after a passing run
 #
@@ -45,6 +50,13 @@ REVISION=${RMA_IMAGE_REVISION:-$(git rev-parse HEAD 2>/dev/null || echo unknown)
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+
+# A host directory, when named, is created and made absolute before any container mounts it. The
+# default stays a named volume, which is what a workstation with no CI cache should use.
+if [ -n "${TRIVY_CACHE_DIR:-}" ]; then
+    mkdir -p "$TRIVY_CACHE_DIR"
+    TRIVY_CACHE_DIR=$(cd "$TRIVY_CACHE_DIR" && pwd)
+fi
 
 command -v docker >/dev/null 2>&1 || { echo "verify-image-scan: docker is required" >&2; exit 2; }
 
@@ -83,19 +95,36 @@ trap cleanup EXIT
 # Every container path is absolute and the argument conversion is disabled for this call so the
 # scanner sees them as written; on Linux the variable is inert.
 trivy() {
+    local cache
+    if [ -n "${TRIVY_CACHE_DIR:-}" ]; then
+        cache="$(hostpath "$TRIVY_CACHE_DIR"):/root/.cache"
+    else
+        cache="$TRIVY_CACHE_VOLUME:/root/.cache"
+    fi
+
     MSYS2_ARG_CONV_EXCL='*' docker run --rm \
         -v "$(hostpath "$WORK"):/scan" \
         -v "$(hostpath "$SBOM_DIR"):/sbom" \
-        -v "$TRIVY_CACHE_VOLUME:/root/.cache" \
+        -v "$cache" \
         "$TRIVY_IMAGE" image "$@"
 }
 
 scan_image() {
     name=$1
     dockerfile=$2
+    scope=$3
     image="rma-scan-$name:local"
+    local build_args
 
-    if ! docker build -f "$dockerfile" --build-arg GIT_REVISION="$REVISION" -t "$image" . > "$WORK/$name.build.log" 2>&1; then
+    build_args=(buildx build --load -f "$dockerfile" -t "$image" --build-arg "GIT_REVISION=$REVISION")
+
+    if [ "${RMA_IMAGE_CACHE:-0}" = 1 ]; then
+        # The same scopes scripts/verify-images.sh uses, so the runtime-images job and this job
+        # reuse each other's compiled layers instead of building them on separate machines.
+        build_args+=(--cache-from "type=gha,scope=$scope" --cache-to "type=gha,mode=max,scope=$scope")
+    fi
+
+    if ! docker "${build_args[@]}" . > "$WORK/$name.build.log" 2>&1; then
         fail "$name image builds" "$(tail -n 5 "$WORK/$name.build.log")"
         return 1
     fi
@@ -134,10 +163,10 @@ scan_image() {
     fi
 }
 
-scan_image web src/AIEnabledRma.Web/Dockerfile
-scan_image mcp src/AIEnabledRma.Mcp/Dockerfile
-scan_image rag src/AIEnabledRma.Rag/Dockerfile
-scan_image dbadmin tools/DbAdmin/Dockerfile
+scan_image web src/AIEnabledRma.Web/Dockerfile Web
+scan_image mcp src/AIEnabledRma.Mcp/Dockerfile MCP
+scan_image rag src/AIEnabledRma.Rag/Dockerfile RAG
+scan_image dbadmin tools/DbAdmin/Dockerfile Ops
 
 if [ "$failures" -gt 0 ]; then
     printf '\n%d problem(s). The SBOMs are in %s.\n' "$failures" "$SBOM_DIR" >&2
