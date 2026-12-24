@@ -3,9 +3,19 @@ name: release-evidence
 # Durable release evidence. The image-scan job in ci.yml uploads each image's CycloneDX SBOM as a
 # run artifact, and GitHub deletes run artifacts after a while; the manifest and SBOMs a release
 # should keep outlive the run that produced them. On a release tag this workflow builds and scans
-# the four images, writes artifacts/release-manifest.json (tag, commit, each image's local ID and
-# revision label, and each SBOM's SHA-256) and attaches the manifest and the four SBOMs to the
-# GitHub Release for that tag. A rerun replaces the assets in place.
+# the four images, writes artifacts/release-manifest.json (tag, commit, workflow provenance, each
+# image's local ID and revision label, and each SBOM's SHA-256) and attaches the manifest and the
+# four SBOMs to the GitHub Release for that tag. A rerun replaces the assets in place.
+#
+# The manifest and SBOMs are also signed as build provenance with GitHub artifact attestations, using
+# the workflow's own OIDC identity and no repository secret. Anyone can check an asset with
+# `gh attestation verify <file> --repo <owner/name>`.
+#
+# After uploading, the workflow downloads the attached release assets into a temporary directory
+# and runs `scripts/release-manifest.sh --verify`, so the manifest is proved to match the SBOMs it
+# was attached with and the images that were built. A tag signing key is never stored here: when the
+# repository variable REQUIRE_SIGNED_RELEASE_TAG is true, the tag must carry a valid signature made
+# with the operator's own key (`scripts/sign-release-tag.sh` creates one).
 #
 # It runs only on a release tag or by hand: no pull request can create or change a release, and the
 # job needs contents: write only for the release it attaches the evidence to.
@@ -26,6 +36,10 @@ on:
 
 permissions:
   contents: write
+  # Artifact attestations use the workflow's short-lived OIDC identity: no repository secret.
+  id-token: write
+  attestations: write
+  artifact-metadata: write
 
 concurrency:
   group: release-evidence-${{ github.event.inputs.tag || github.ref_name }}
@@ -45,6 +59,8 @@ jobs:
           fetch-depth: 0
 
       - name: Check the release tag
+        env:
+          REQUIRE_SIGNED_TAG: ${{ vars.REQUIRE_SIGNED_RELEASE_TAG }}
         run: |
           set -euo pipefail
           case "$TAG" in
@@ -52,14 +68,21 @@ jobs:
             *) echo "::error::Release tag '$TAG' must start with v."; exit 1 ;;
           esac
           if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
-            echo "::error::Tag '$TAG' does not exist in this repository.";
+            echo "::error::Tag '$TAG' does not exist in this repository."
             exit 1
           fi
           head=$(git rev-parse HEAD)
           tagged=$(git rev-parse "refs/tags/${TAG}^{commit}")
           if [ "$head" != "$tagged" ]; then
-            echo "::error::Checked out commit $head is not the commit of tag $TAG ($tagged).";
+            echo "::error::Checked out commit $head is not the commit of tag $TAG ($tagged)."
             exit 1
+          fi
+          if [ "${REQUIRE_SIGNED_TAG:-}" = "true" ]; then
+            if ! git tag --verify "$TAG" >/dev/null 2>&1; then
+              echo "::error::Release tag '$TAG' does not carry a valid signature. Create a signed tag with scripts/sign-release-tag.sh."
+              exit 1
+            fi
+            echo "Release tag $TAG has a valid signature."
           fi
           echo "Release tag $TAG is commit $head."
 
@@ -72,6 +95,13 @@ jobs:
       - name: Write the release manifest
         run: ./scripts/release-manifest.sh "$TAG"
 
+      - name: Attest the manifest and SBOMs as build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/release-manifest.json
+            artifacts/sbom/*.cdx.json
+
       - name: Attach the manifest and SBOMs to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,3 +111,18 @@ jobs:
             gh release create "$TAG" --verify-tag --title "$TAG" --notes "Release evidence for $TAG: image IDs, revision labels and CycloneDX SBOMs."
           fi
           gh release upload "$TAG" artifacts/release-manifest.json artifacts/sbom/*.cdx.json --clobber
+
+      - name: Verify the attached manifest against the attached SBOMs and built images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          gh release download "$TAG" \
+            --pattern release-manifest.json \
+            --pattern '*.cdx.json' \
+            --dir "$dir"
+          MANIFEST_PATH="$dir/release-manifest.json" \
+            SBOM_DIR="$dir" \
+            ./scripts/release-manifest.sh --verify "$TAG"

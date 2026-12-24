@@ -46,6 +46,13 @@ public sealed class ReleaseEvidenceTests
                     ["SBOM_DIR"] = sbomDir.Replace('\\', '/'),
                     ["MANIFEST_PATH"] = manifest.Replace('\\', '/'),
                     ["GIT_REVISION"] = "deadbeefcafe",
+                    ["GITHUB_ACTIONS"] = "true",
+                    ["GITHUB_REPOSITORY"] = "owner/repo",
+                    ["GITHUB_SERVER_URL"] = "https://github.com",
+                    ["GITHUB_RUN_ID"] = "42",
+                    ["GITHUB_RUN_ATTEMPT"] = "2",
+                    ["GITHUB_EVENT_NAME"] = "push",
+                    ["GITHUB_REF"] = "refs/tags/v1.2.3",
                 });
 
             Assert.Equal(0, exit);
@@ -60,6 +67,17 @@ public sealed class ReleaseEvidenceTests
             Assert.Matches(
                 @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
                 root.GetProperty("generated_at").GetString()!);
+
+            var provenance = root.GetProperty("provenance");
+            Assert.Equal("github-actions", provenance.GetProperty("builder").GetString());
+            Assert.Equal("owner/repo", provenance.GetProperty("repository").GetString());
+            Assert.Equal("42", provenance.GetProperty("workflow_run_id").GetString());
+            Assert.Equal("2", provenance.GetProperty("workflow_run_attempt").GetString());
+            Assert.Equal(
+                "https://github.com/owner/repo/actions/runs/42",
+                provenance.GetProperty("workflow_run_url").GetString());
+            Assert.Equal("push", provenance.GetProperty("event").GetString());
+            Assert.Equal("refs/tags/v1.2.3", provenance.GetProperty("ref").GetString());
 
             var images = root.GetProperty("images").EnumerateArray().ToArray();
             Assert.Equal(4, images.Length);
@@ -302,11 +320,302 @@ public sealed class ReleaseEvidenceTests
             workflow,
             StringComparison.Ordinal);
 
+        // Provenance is signed under the workflow's OIDC identity, and the attached files are
+        // verified against the built images instead of trusting the upload step.
+        Assert.Contains(
+            "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+            workflow,
+            StringComparison.Ordinal);
+        Assert.Contains("subject-path:", workflow, StringComparison.Ordinal);
+        Assert.Contains("id-token: write", workflow, StringComparison.Ordinal);
+        Assert.Contains("attestations: write", workflow, StringComparison.Ordinal);
+        Assert.Contains(
+            "REQUIRE_SIGNED_TAG: ${{ vars.REQUIRE_SIGNED_RELEASE_TAG }}",
+            workflow,
+            StringComparison.Ordinal);
+        Assert.Contains("git tag --verify \"$TAG\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("scripts/sign-release-tag.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("name: Verify the attached manifest against the attached SBOMs and built images", workflow, StringComparison.Ordinal);
+        Assert.Contains("gh release download \"$TAG\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/release-manifest.sh --verify \"$TAG\"", workflow, StringComparison.Ordinal);
+
         foreach (Match match in Regex.Matches(workflow, @"uses:\s*(\S+)"))
         {
             var use = match.Groups[1].Value;
             Assert.Matches(@"^[^@]+@[0-9a-f]{40}$", use);
         }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_accepts_a_matching_manifest_and_sboms()
+    {
+        var fixture = WriteManifest("rma-release-verify-");
+
+        try
+        {
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains("release manifest verified:", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_a_tampered_sbom()
+    {
+        var fixture = WriteManifest("rma-release-verify-tamper-");
+
+        try
+        {
+            File.AppendAllText(Path.Combine(fixture.SbomDir, "web.cdx.json"), "tampered\n");
+
+            var (exit, _, error) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+
+            Assert.Equal(1, exit);
+            Assert.Contains("web.cdx.json SHA-256", error, StringComparison.Ordinal);
+            Assert.Contains("does not match manifest", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_a_missing_sbom()
+    {
+        var fixture = WriteManifest("rma-release-verify-missing-");
+
+        try
+        {
+            File.Delete(Path.Combine(fixture.SbomDir, "rag.cdx.json"));
+
+            var (exit, _, error) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+
+            Assert.Equal(1, exit);
+            Assert.Contains("missing SBOM", error, StringComparison.Ordinal);
+            Assert.Contains("rag.cdx.json", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_a_wrong_tag_commit_or_manifest()
+    {
+        var fixture = WriteManifest("rma-release-verify-meta-");
+
+        try
+        {
+            var (tagExit, _, tagError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v9.9.9"],
+                fixture.Env);
+            Assert.Equal(1, tagExit);
+            Assert.Contains("manifest tag 'v1.2.3' does not match 'v9.9.9'", tagError, StringComparison.Ordinal);
+
+            var wrongCommit = new Dictionary<string, string>(fixture.Env)
+            {
+                ["GIT_REVISION"] = "cafebabedead",
+            };
+            var (commitExit, _, commitError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                wrongCommit);
+            Assert.Equal(1, commitExit);
+            Assert.Contains("manifest commit 'deadbeefcafe'", commitError, StringComparison.Ordinal);
+
+            File.WriteAllText(fixture.Manifest, "{not json\n");
+            var (jsonExit, _, jsonError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, jsonExit);
+            Assert.Contains("not a valid JSON object", jsonError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_a_changed_image_or_a_missing_image_entry()
+    {
+        var fixture = WriteManifest("rma-release-verify-image-");
+
+        try
+        {
+            var manifest = File.ReadAllText(fixture.Manifest);
+            var changed = manifest.Replace(
+                "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                StringComparison.Ordinal);
+            Assert.NotEqual(manifest, changed);
+            File.WriteAllText(fixture.Manifest, changed);
+
+            var (idExit, _, idError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, idExit);
+            Assert.Contains("does not match manifest", idError, StringComparison.Ordinal);
+
+            File.WriteAllText(
+                fixture.Manifest,
+                """{"tag":"v1.2.3","commit":"deadbeefcafe","images":[]}""");
+            var (missingExit, _, missingError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, missingExit);
+            Assert.Contains("manifest is missing image 'web'", missingError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_tag_signing_script_signs_a_new_tag_with_gits_own_key()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-sign-tag-");
+
+        try
+        {
+            var log = Path.Combine(directory.FullName, "git.log");
+            var git = FakeGit(directory.FullName, log);
+            var env = new Dictionary<string, string>
+            {
+                ["GIT"] = git.Replace('\\', '/'),
+            };
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/sign-release-tag.sh",
+                ["v1.2.3", "deadbeefcafe"],
+                env);
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains("signed release tag v1.2.3", output, StringComparison.Ordinal);
+            var calls = File.ReadAllLines(log);
+            Assert.Contains(calls, call => call.Contains("tag -s v1.2.3", StringComparison.Ordinal)
+                && call.Contains("deadbeefcafe", StringComparison.Ordinal));
+
+            var unsafeTag = TestRepo.RunScript("scripts/sign-release-tag.sh", ["../v1.2.3"], env);
+            Assert.Equal(2, unsafeTag.ExitCode);
+            Assert.Contains("not a safe release tag", unsafeTag.Error, StringComparison.Ordinal);
+
+            var existing = TestRepo.RunScript(
+                "scripts/sign-release-tag.sh",
+                ["v1.2.3"],
+                new Dictionary<string, string>(env) { ["FAKE_TAG_EXISTS"] = "1" });
+            Assert.Equal(1, existing.ExitCode);
+            Assert.Contains("already exists", existing.Error, StringComparison.Ordinal);
+
+            var missing = TestRepo.RunScript(
+                "scripts/sign-release-tag.sh",
+                ["v1.2.3"],
+                new Dictionary<string, string>(env) { ["FAKE_COMMIT_MISSING"] = "1" });
+            Assert.Equal(2, missing.ExitCode);
+            Assert.Contains("cannot resolve commit", missing.Error, StringComparison.Ordinal);
+
+            var failedSign = TestRepo.RunScript(
+                "scripts/sign-release-tag.sh",
+                ["v1.2.3"],
+                new Dictionary<string, string>(env) { ["FAKE_SIGN_FAIL"] = "1" });
+            Assert.Equal(1, failedSign.ExitCode);
+            Assert.Contains("could not sign tag", failedSign.Error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static (string Directory, string SbomDir, string Manifest, Dictionary<string, string> Env) WriteManifest(
+        string prefix)
+    {
+        var directory = Directory.CreateTempSubdirectory(prefix);
+        var root = directory.FullName;
+        var sbomDir = Path.Combine(root, "sbom");
+        Directory.CreateDirectory(sbomDir);
+        foreach (var name in new[] { "web", "mcp", "rag", "dbadmin" })
+        {
+            File.WriteAllText(
+                Path.Combine(sbomDir, $"{name}.cdx.json"),
+                "{\"bomFormat\":\"CycloneDX\",\"metadata\":{\"component\":{\"name\":\"" + name + "\"}}}\n");
+        }
+
+        var docker = FakeDocker(root);
+        var manifest = Path.Combine(root, "release-manifest.json");
+        var env = new Dictionary<string, string>
+        {
+            ["DOCKER"] = docker.Replace('\\', '/'),
+            ["SBOM_DIR"] = sbomDir.Replace('\\', '/'),
+            ["MANIFEST_PATH"] = manifest.Replace('\\', '/'),
+            ["GIT_REVISION"] = "deadbeefcafe",
+            ["GITHUB_ACTIONS"] = "true",
+            ["GITHUB_REPOSITORY"] = "owner/repo",
+            ["GITHUB_SERVER_URL"] = "https://github.com",
+            ["GITHUB_RUN_ID"] = "42",
+            ["GITHUB_RUN_ATTEMPT"] = "2",
+            ["GITHUB_EVENT_NAME"] = "push",
+            ["GITHUB_REF"] = "refs/tags/v1.2.3",
+        };
+
+        var (exit, _, error) = TestRepo.RunScript("scripts/release-manifest.sh", ["v1.2.3"], env);
+        Assert.Equal(0, exit);
+        Assert.Equal(string.Empty, error);
+
+        return (root, sbomDir, manifest, env);
+    }
+
+    private static string FakeGit(string directory, string logPath)
+    {
+        var path = Path.Combine(directory, "git");
+        var log = logPath.Replace('\\', '/');
+        var script = $$"""
+            #!/usr/bin/env bash
+            printf '%s\n' "$*" >> "{{log}}"
+            if [ "$1" = "rev-parse" ]; then
+                last="${@: -1}"
+                case "$last" in
+                    *"^{commit}")
+                        if [ "${FAKE_COMMIT_MISSING:-0}" = "1" ]; then exit 1; fi
+                        printf '%s\n' "deadbeefcafe"
+                        exit 0 ;;
+                    refs/tags/*)
+                        if [ "${FAKE_TAG_EXISTS:-0}" = "1" ]; then printf '%s\n' "deadbeefcafe"; exit 0; fi
+                        exit 1 ;;
+                esac
+                exit 1
+            fi
+            if [ "$1" = "tag" ] && [ "$2" = "-s" ]; then
+                if [ "${FAKE_SIGN_FAIL:-0}" = "1" ]; then exit 1; fi
+                exit 0
+            fi
+            exit 1
+            """;
+        File.WriteAllText(path, script.ReplaceLineEndings("\n") + "\n");
+        TestRepo.MakeExecutable(path);
+        return path;
     }
 
     private static string FakeDocker(string directory, string? logPath = null)
