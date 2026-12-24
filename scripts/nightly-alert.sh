@@ -2,7 +2,9 @@
 #
 # Report a failed scheduled workflow as an issue, close that issue when the workflow recovers, and
 # check that every scheduled workflow has a recent successful run. `.github/workflows/nightly-alert.yml`
-# runs the first two modes after a scheduled run and the watchdog on a daily schedule.
+# runs the first two modes after a scheduled run and the watchdog on a daily schedule. The watchdog
+# checks its own scheduled workflow too, and the workflow reports its own failed watchdog run with
+# `run failure` instead of watching itself through workflow_run, which would loop on every failure.
 #
 # Usage:
 #   scripts/nightly-alert.sh run failure|timed_out|cancelled|success
@@ -287,6 +289,10 @@ watchdog_mode() {
         "dependency-audit-scheduled.yml:192"
         # Weekly on Monday 04:23 UTC: 168 hours plus 24 hours of slack gives the 192-hour limit.
         "codeql.yml:192"
+        # The watchdog's own daily run at 07:17 UTC: 24 hours plus 2 hours of slack gives the
+        # 26-hour limit. A failed run is reported by the failure step in nightly-alert.yml; a run
+        # that never started is reported here the next time the watchdog runs.
+        "nightly-alert.yml:26"
     )
 
     local entry name max_hours max_seconds title runs latest epoch url created age detail body

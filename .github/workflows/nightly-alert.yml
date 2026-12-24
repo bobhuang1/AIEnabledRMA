@@ -8,6 +8,10 @@ name: nightly-alert
 #   - on its own daily schedule, it checks that every scheduled workflow has a recent successful
 #     scheduled run and opens an issue when one is missing or stale, and checks the TLS
 #     certificates of RMA_WEB_HOST and RMA_MCP_HOST when those repository variables are set.
+#   - the watchdog watches itself: nightly-alert.yml is one of the schedules it checks, and the
+#     watchdog job reports its own failed run as an issue from a step in this workflow. It does not
+#     list itself under workflow_run, because watching itself would start another run on every
+#     failure and could loop.
 # The logic lives in scripts/nightly-alert.sh so the tests can run it against a local GitHub stub.
 on:
   workflow_run:
@@ -66,3 +70,26 @@ jobs:
           RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}
           RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}
         run: bash ./scripts/nightly-alert.sh watchdog
+
+      - name: Clear the watchdog failure issue after a successful run
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          WORKFLOW_NAME: nightly-alert
+        run: bash ./scripts/nightly-alert.sh run success
+
+      # workflow_run cannot name this workflow without starting another run after every failure,
+      # which could loop. The failure step opens or updates the same failure issue the other
+      # schedules use, so a quiet watchdog failure is visible where an operator already looks.
+      # It comes after the clear step, so a failed clear is reported by the same run.
+      - name: Report a failed watchdog run
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          WORKFLOW_NAME: nightly-alert
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_HEAD: ${{ github.sha }}
+        run: bash ./scripts/nightly-alert.sh run failure
