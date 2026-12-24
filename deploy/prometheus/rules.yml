@@ -100,18 +100,19 @@ groups:
       # rma.chat.refusals{reason=...}: the guard refused a model call before it reached the
       # provider. daily-cap means today's allowance is spent; circuit-open means the provider failed
       # repeatedly and calls are paused for the cooldown. Both end in the fail-closed fallback, so
-      # five minutes of refusals is an outage an operator must see, while one request hitting the
-      # cap at midnight does not page anyone.
+      # five or more refusals in fifteen minutes, held for five minutes, is an outage an operator
+      # must see; one request hitting the cap at midnight does not page anyone.
       - alert: RmaProviderCallsRefused
-        expr: sum by (reason) (rate(rma_chat_refusals_total[15m])) > 0
+        expr: sum by (reason) (increase(rma_chat_refusals_total[15m])) >= 5
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: AI provider calls are being refused ({{ $labels.reason }})
           description: >-
-            At least one model call per minute on average over 15 minutes was refused before it
-            reached the provider ({{ $labels.reason }}). daily-cap means the daily call cap is
+            At least five model calls in 15 minutes were refused before they reached the provider
+            ({{ $labels.reason }}), and the condition held for 5 minutes. One request hitting the
+            daily cap does not page; repeated refusals do. daily-cap means the daily call cap is
             reached; circuit-open means the provider failed repeatedly and calls are paused for
             the cooldown. Triage falls back to human review while calls are refused. Read "Signs
             that the pack is healthy" in docs/operations.md and check

@@ -27,7 +27,7 @@ The local gates mirror CI's checks and can be run here, in the order CI runs the
 runner and without a token for its logs:
 
 ```bash
-./scripts/verify-all.sh            # suite, auth flows, images, restore drill, secret scan, release rehearsal
+./scripts/verify-all.sh            # suite, auth flows, images, image scan, restore drill, secret scan, release rehearsal
 ./scripts/verify-all.sh auth       # one of them, by name
 ```
 

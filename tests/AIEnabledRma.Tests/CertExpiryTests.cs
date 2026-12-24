@@ -168,7 +168,7 @@ public sealed class CertExpiryTests
                     exit 0
                 fi
                 exit 1
-                """);
+                """.ReplaceLineEndings("\n"));
             TestRepo.MakeExecutable(openssl);
         }
 

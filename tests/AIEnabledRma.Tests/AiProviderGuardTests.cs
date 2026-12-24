@@ -191,6 +191,52 @@ public sealed class AiProviderGuardTests
     }
 
     [Fact]
+    public async Task A_successful_call_that_started_before_the_breaker_opened_does_not_close_it()
+    {
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+        var guard = new ProviderCallGuard(
+            new ProviderGuardOptions { MaxCallsPerDay = 100, FailureThreshold = 2, CooldownSeconds = 60 },
+            time);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource<ChatCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var inner = new StubChatModel
+        {
+            Behavior = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    firstStarted.TrySetResult();
+                    return releaseFirst.Task;
+                }
+
+                return Task.FromException<ChatCompletion>(new InvalidOperationException("provider down"));
+            },
+        };
+        var model = new GuardedChatModel(inner, guard);
+
+        var inFlight = model.CompleteAsync(Request(), CancellationToken.None);
+        await firstStarted.Task;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => model.CompleteAsync(Request(), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => model.CompleteAsync(Request(), CancellationToken.None));
+
+        // The two failures opened the breaker while the first call was still in flight. Its late
+        // success belongs to the earlier generation and must not close the breaker.
+        releaseFirst.SetResult(new ChatCompletion { Text = "ok" });
+        await inFlight;
+
+        var refused = await Assert.ThrowsAsync<ProviderCallRefusedException>(
+            () => model.CompleteAsync(Request(), CancellationToken.None));
+        Assert.Equal(RmaMetrics.RefusalCircuitOpen, refused.Reason);
+
+        inner.Behavior = null;
+        time.Advance(TimeSpan.FromSeconds(60));
+        await model.CompleteAsync(Request(), CancellationToken.None);
+        await model.CompleteAsync(Request(), CancellationToken.None);
+        Assert.Equal(5, inner.Calls);
+    }
+
+    [Fact]
     public async Task A_refused_call_makes_triage_use_the_fail_closed_fallback()
     {
         var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));

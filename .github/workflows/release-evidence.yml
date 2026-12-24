@@ -40,7 +40,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A manual run names a tag in an input; check out that tag, not the default branch.
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::Release tag '$TAG' must start with v."; exit 1 ;;
+          esac
+          if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+            echo "::error::Tag '$TAG' does not exist in this repository.";
+            exit 1
+          fi
+          head=$(git rev-parse HEAD)
+          tagged=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          if [ "$head" != "$tagged" ]; then
+            echo "::error::Checked out commit $head is not the commit of tag $TAG ($tagged).";
+            exit 1
+          fi
+          echo "Release tag $TAG is commit $head."
 
       - name: Build, scan and write the four SBOMs
         env:
@@ -57,6 +78,6 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "$TAG" --notes "Release evidence for $TAG: image IDs, revision labels and CycloneDX SBOMs."
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes "Release evidence for $TAG: image IDs, revision labels and CycloneDX SBOMs."
           fi
           gh release upload "$TAG" artifacts/release-manifest.json artifacts/sbom/*.cdx.json --clobber

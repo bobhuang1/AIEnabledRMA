@@ -64,11 +64,13 @@ public sealed class ProviderCallGuard(ProviderGuardOptions options, TimeProvider
     private int _consecutiveFailures;
     private DateTimeOffset? _openUntil;
     private bool _probeInFlight;
+    private long _generation;
 
     /// <summary>
-    /// Checks whether a call may run and, if so, spends one call for the current UTC day.
+    /// Checks whether a call may run and, if so, spends one call for the current UTC day and returns
+    /// a token that ties the result to the breaker state the call started in.
     /// </summary>
-    public bool TryBeginCall(out string? refusedReason)
+    public bool TryBeginCall(out string? refusedReason, out ProviderCallToken token)
     {
         lock (_gate)
         {
@@ -85,72 +87,101 @@ public sealed class ProviderCallGuard(ProviderGuardOptions options, TimeProvider
             if (options.MaxCallsPerDay > 0 && _callsToday >= options.MaxCallsPerDay)
             {
                 refusedReason = RmaMetrics.RefusalDailyCap;
+                token = default;
                 return false;
             }
 
             if (_openUntil is { } openUntil)
             {
-                if (now < openUntil)
+                if (now < openUntil || _probeInFlight)
                 {
                     refusedReason = RmaMetrics.RefusalCircuitOpen;
-                    return false;
-                }
-
-                if (_probeInFlight)
-                {
-                    refusedReason = RmaMetrics.RefusalCircuitOpen;
+                    token = default;
                     return false;
                 }
 
                 // The cooldown has passed: this call is the one probe allowed before the breaker
                 // decides to close or open again.
                 _probeInFlight = true;
+                _callsToday++;
+                refusedReason = null;
+                token = new ProviderCallToken(_generation, IsProbe: true);
+                return true;
             }
 
             _callsToday++;
             refusedReason = null;
+            token = new ProviderCallToken(_generation, IsProbe: false);
             return true;
         }
     }
 
-    /// <summary>The last call succeeded: close the breaker and reset the failure count.</summary>
-    public void RecordSuccess()
+    /// <summary>
+    /// The call succeeded: close the breaker and reset the failure count, unless the call started
+    /// in an older breaker generation (an in-flight call from before the breaker opened).
+    /// </summary>
+    public void RecordSuccess(ProviderCallToken token)
     {
         lock (_gate)
         {
+            if (token.Generation != _generation)
+            {
+                return;
+            }
+
             _consecutiveFailures = 0;
             _openUntil = null;
             _probeInFlight = false;
+            if (token.IsProbe)
+            {
+                _generation++;
+            }
         }
     }
 
     /// <summary>
-    /// The last call failed: count it and open the breaker for a cooldown when the threshold is
-    /// reached. A failed probe opens it again for another full cooldown.
+    /// The call failed: count it and open the breaker for a cooldown when the threshold is reached.
+    /// A failed probe opens it again for another full cooldown. A result from an older breaker
+    /// generation is ignored.
     /// </summary>
-    public void RecordFailure()
+    public void RecordFailure(ProviderCallToken token)
     {
         lock (_gate)
         {
+            if (token.Generation != _generation)
+            {
+                return;
+            }
+
             _probeInFlight = false;
             _consecutiveFailures++;
 
-            if (_consecutiveFailures >= options.FailureThreshold)
+            if (token.IsProbe || _consecutiveFailures >= options.FailureThreshold)
             {
                 _openUntil = time.GetUtcNow().AddSeconds(options.CooldownSeconds);
+                _generation++;
             }
         }
     }
 
     /// <summary>The caller cancelled the request; release a probe slot without counting a failure.</summary>
-    public void RecordCancelled()
+    public void RecordCancelled(ProviderCallToken token)
     {
         lock (_gate)
         {
-            _probeInFlight = false;
+            if (token.Generation == _generation && token.IsProbe)
+            {
+                _probeInFlight = false;
+            }
         }
     }
 }
+
+/// <summary>
+/// Identifies the breaker state a call started in. A result with an older generation cannot open,
+/// close or extend the breaker after another call has already changed it.
+/// </summary>
+public readonly record struct ProviderCallToken(long Generation, bool IsProbe);
 
 /// <summary>
 /// Wraps the selected provider with the shared <see cref="ProviderCallGuard"/>. Refused calls record
@@ -167,7 +198,7 @@ public sealed class GuardedChatModel(IChatModel inner, ProviderCallGuard guard) 
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!guard.TryBeginCall(out var reason))
+        if (!guard.TryBeginCall(out var reason, out var token))
         {
             var refused = reason ?? RmaMetrics.RefusalCircuitOpen;
             RmaMetrics.RecordChatRefusal(refused);
@@ -177,7 +208,7 @@ public sealed class GuardedChatModel(IChatModel inner, ProviderCallGuard guard) 
         try
         {
             var completion = await inner.CompleteAsync(request, cancellationToken);
-            guard.RecordSuccess();
+            guard.RecordSuccess(token);
             return completion;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -185,12 +216,12 @@ public sealed class GuardedChatModel(IChatModel inner, ProviderCallGuard guard) 
             // The customer left; that is not the provider failing, so it must not count towards the
             // breaker. A provider timeout arrives as an OperationCanceledException whose caller
             // token is not cancelled, so it does count below.
-            guard.RecordCancelled();
+            guard.RecordCancelled(token);
             throw;
         }
         catch
         {
-            guard.RecordFailure();
+            guard.RecordFailure(token);
             throw;
         }
     }

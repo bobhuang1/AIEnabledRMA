@@ -23,11 +23,29 @@ namespace AIEnabledRma.Data.Migrations
                 type: "character varying(64)",
                 maxLength: 64,
                 nullable: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_mcp_tool_calls_request_id",
+                table: "mcp_tool_calls",
+                column: "request_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_triage_refusals_request_id",
+                table: "triage_refusals",
+                column: "request_id");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropIndex(
+                name: "ix_mcp_tool_calls_request_id",
+                table: "mcp_tool_calls");
+
+            migrationBuilder.DropIndex(
+                name: "ix_triage_refusals_request_id",
+                table: "triage_refusals");
+
             migrationBuilder.DropColumn(
                 name: "request_id",
                 table: "triage_refusals");

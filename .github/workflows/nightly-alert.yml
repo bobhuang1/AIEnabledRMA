@@ -19,6 +19,7 @@ on:
       - hybrid-scale-scheduled
       - restore-drill-scheduled
       - local-rehearsals-scheduled
+      - codeql
     types: [completed]
   schedule:
     # 07:17 UTC, after the nightly jobs and the Monday audit have had time to finish.

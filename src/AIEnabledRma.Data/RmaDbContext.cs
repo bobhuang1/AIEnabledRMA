@@ -275,10 +275,11 @@ public sealed class McpToolCallConfiguration : IEntityTypeConfiguration<McpToolC
         // The HTTP request that made the call, when there was one; stdio rows leave it null.
         builder.Property(c => c.RequestId).HasMaxLength(64);
 
-        // The audit trail is read by time and by tool, not by id: an operator asking "what did
-        // agents look up yesterday" scans the newest rows first.
+        // The audit trail is read by time and by tool, and an operator follows one request id
+        // across both audit tables, so request_id has its own index.
         builder.HasIndex(c => c.AtUtc).HasDatabaseName("ix_mcp_tool_calls_at");
         builder.HasIndex(c => new { c.Tool, c.AtUtc }).HasDatabaseName("ix_mcp_tool_calls_tool_at");
+        builder.HasIndex(c => c.RequestId).HasDatabaseName("ix_mcp_tool_calls_request_id");
     }
 }
 
@@ -320,6 +321,7 @@ public sealed class TriageRefusalConfiguration : IEntityTypeConfiguration<Triage
         // so time leads the index and the reason is the second key the ranking groups on.
         builder.HasIndex(r => r.AtUtc).HasDatabaseName("ix_triage_refusals_at");
         builder.HasIndex(r => new { r.Reason, r.AtUtc }).HasDatabaseName("ix_triage_refusals_reason_at");
+        builder.HasIndex(r => r.RequestId).HasDatabaseName("ix_triage_refusals_request_id");
     }
 }
 

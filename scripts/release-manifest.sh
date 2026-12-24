@@ -111,6 +111,10 @@ for name in web mcp rag dbadmin; do
     label=$("$DOCKER" image inspect \
         --format '{{with .Config.Labels}}{{index . "org.opencontainers.image.revision"}}{{end}}' \
         "$image" 2>/dev/null) || label=""
+    if [ "$label" != "$revision" ]; then
+        echo "release-manifest: image $image revision label '${label:-<missing>}' does not match '$revision'; build it with scripts/verify-image-scan.sh at that commit." >&2
+        exit 1
+    fi
 
     hash=$(sha256_file "$sbom")
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' \

@@ -72,7 +72,7 @@ public sealed class ReleaseEvidenceTests
                 var name = image.GetProperty("name").GetString()!;
                 Assert.Equal($"rma-scan-{name}:local", image.GetProperty("image").GetString());
                 Assert.Matches(@"^sha256:[0-9a-f]{64}$", image.GetProperty("id").GetString()!);
-                Assert.Equal($"revision-{name}", image.GetProperty("revision").GetString());
+                Assert.Equal("deadbeefcafe", image.GetProperty("revision").GetString());
                 Assert.Equal($"{name}.cdx.json", image.GetProperty("sbom").GetString());
                 Assert.Equal(
                     Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sboms[name]))).ToLowerInvariant(),
@@ -111,6 +111,39 @@ public sealed class ReleaseEvidenceTests
             var (tagExit, _, tagError) = TestRepo.RunScript("scripts/release-manifest.sh", ["../v1.2.3"], env);
             Assert.Equal(2, tagExit);
             Assert.Contains("not a safe release tag", tagError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_refuses_an_image_with_a_different_revision_label()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-release-manifest-revision-");
+
+        try
+        {
+            var sbomDir = Path.Combine(directory.FullName, "sbom");
+            Directory.CreateDirectory(sbomDir);
+            File.WriteAllText(Path.Combine(sbomDir, "web.cdx.json"), "{}\n");
+            var docker = FakeDocker(directory.FullName);
+            var env = new Dictionary<string, string>
+            {
+                ["DOCKER"] = docker.Replace('\\', '/'),
+                ["SBOM_DIR"] = sbomDir.Replace('\\', '/'),
+                ["MANIFEST_PATH"] = Path.Combine(directory.FullName, "manifest.json").Replace('\\', '/'),
+                ["GIT_REVISION"] = "deadbeefcafe",
+                ["FAKE_IMAGE_REVISION"] = "someothercommit",
+            };
+
+            var (exit, _, error) = TestRepo.RunScript("scripts/release-manifest.sh", ["v1.2.3"], env);
+
+            Assert.Equal(1, exit);
+            Assert.Contains("revision label 'someothercommit'", error, StringComparison.Ordinal);
+            Assert.Contains("does not match 'deadbeefcafe'", error, StringComparison.Ordinal);
+            Assert.False(File.Exists(env["MANIFEST_PATH"]), "a manifest was written for a mismatched image.");
         }
         finally
         {
@@ -259,8 +292,11 @@ public sealed class ReleaseEvidenceTests
         Assert.Contains("./scripts/verify-image-scan.sh", workflow, StringComparison.Ordinal);
         Assert.Contains("./scripts/release-manifest.sh \"$TAG\"", workflow, StringComparison.Ordinal);
         Assert.Contains("GH_TOKEN: ${{ github.token }}", workflow, StringComparison.Ordinal);
+        Assert.Contains("refs/tags/{0}", workflow, StringComparison.Ordinal);
+        Assert.Contains("name: Check the release tag", workflow, StringComparison.Ordinal);
+        Assert.Contains("refs/tags/${TAG}^{commit}", workflow, StringComparison.Ordinal);
         Assert.Contains("gh release view \"$TAG\"", workflow, StringComparison.Ordinal);
-        Assert.Contains("gh release create \"$TAG\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("gh release create \"$TAG\" --verify-tag", workflow, StringComparison.Ordinal);
         Assert.Contains(
             "gh release upload \"$TAG\" artifacts/release-manifest.json artifacts/sbom/*.cdx.json --clobber",
             workflow,
@@ -287,16 +323,16 @@ public sealed class ReleaseEvidenceTests
             if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
                 image="${@: -1}"
                 case "$image" in
-                    *web*) id="sha256:1111111111111111111111111111111111111111111111111111111111111111"; revision="revision-web" ;;
-                    *mcp*) id="sha256:2222222222222222222222222222222222222222222222222222222222222222"; revision="revision-mcp" ;;
-                    *rag*) id="sha256:3333333333333333333333333333333333333333333333333333333333333333"; revision="revision-rag" ;;
-                    *dbadmin*) id="sha256:4444444444444444444444444444444444444444444444444444444444444444"; revision="revision-dbadmin" ;;
+                    *web*) id="sha256:1111111111111111111111111111111111111111111111111111111111111111" ;;
+                    *mcp*) id="sha256:2222222222222222222222222222222222222222222222222222222222222222" ;;
+                    *rag*) id="sha256:3333333333333333333333333333333333333333333333333333333333333333" ;;
+                    *dbadmin*) id="sha256:4444444444444444444444444444444444444444444444444444444444444444" ;;
                     *) echo "unexpected image $image" >&2; exit 1 ;;
                 esac
                 case "$4" in
                     *Id*) printf '%s\n' "$id" ;;
                     *RepoDigests*) printf '%s@sha256:%064d\n' "${image%:*}" 0 ;;
-                    *) printf '%s\n' "$revision" ;;
+                    *) printf '%s\n' "${FAKE_IMAGE_REVISION:-$GIT_REVISION}" ;;
                 esac
                 exit 0
             fi

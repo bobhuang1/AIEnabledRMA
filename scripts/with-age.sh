@@ -18,11 +18,12 @@
 #
 # Environment:
 #   AGE_VERSION  release to download (default 1.4.0, the version the 2026-12-09 gate passed with);
+#                when set, that pinned release is downloaded and verified even if age is installed;
 #                only versions with a pinned digest below are accepted
 #   TMPDIR       where the download goes (default /tmp)
 #
-# A host that already has both binaries runs the command with no download, so this is the same line
-# on a machine where age is installed and one where it is not.
+# A host that already has both binaries and did not set AGE_VERSION runs the command with no download,
+# so this is the same line on a machine where age is installed and one where it is not.
 #
 # Requirements: curl (or wget), unzip on Windows or tar on Linux, sha256sum, shasum or openssl to
 # verify the archive, and network access to github.com/FiloSottile/age/releases. Install age from a
@@ -39,7 +40,7 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 
-if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+if [ -z "${AGE_VERSION:-}" ] && command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
     exec "$@"
 fi
 

@@ -517,6 +517,9 @@ namespace AIEnabledRma.Data.Migrations
                     b.HasIndex("Tool", "AtUtc")
                         .HasDatabaseName("ix_mcp_tool_calls_tool_at");
 
+                    b.HasIndex("RequestId")
+                        .HasDatabaseName("ix_mcp_tool_calls_request_id");
+
                     b.ToTable("mcp_tool_calls", (string)null);
                 });
 
@@ -1115,6 +1118,9 @@ namespace AIEnabledRma.Data.Migrations
 
                     b.HasIndex("Reason", "AtUtc")
                         .HasDatabaseName("ix_triage_refusals_reason_at");
+
+                    b.HasIndex("RequestId")
+                        .HasDatabaseName("ix_triage_refusals_request_id");
 
                     b.ToTable("triage_refusals", (string)null);
                 });

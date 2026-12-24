@@ -11,16 +11,16 @@
 #   scripts/verify-all.sh                # all gates, build-and-test first
 #   scripts/verify-all.sh suite auth     # a subset, in the order given
 #   scripts/verify-all.sh restore        # the backup drill: dump, restore, migrate, read back
+#   scripts/verify-all.sh image-scan     # build four images, scan for CVEs, write CycloneDX SBOMs
 #   scripts/verify-all.sh secrets        # gitleaks over every commit and ref in this checkout
 #   scripts/verify-all.sh release        # deploy twice, roll back twice, check what the rollback promised
 #
-# `restore` is the slowest of the first four: it publishes DbAdmin and moves a dump through two
-# containers, which is minutes rather than seconds. It belongs in the set anyway. Migrations here
-# are forward-only and `reset --force` drops the database, so a dump that cannot be restored into a
-# scratch one is the failure with no other way back — and a drill nobody runs on every change is a
-# claim about the last time somebody remembered to. `secrets` and `release` are the other two jobs
-# branch protection requires on a pull request, so a clean local run now covers the same checks a
-# merge waits for.
+# `restore` publishes DbAdmin and moves a dump through two containers, which is minutes rather than
+# seconds. It belongs in the set anyway. Migrations here are forward-only and `reset --force` drops
+# the database, so a dump that cannot be restored into a scratch one is the failure with no other
+# way back — and a drill nobody runs on every change is a claim about the last time somebody
+# remembered to. `image-scan`, `secrets` and `release` are the other jobs branch protection
+# requires on a pull request, so a clean local run covers the same checks a merge waits for.
 #
 # Environment:
 #   VERIFY_ALL_LOG  file that receives a copy of the output (default a new dated file under
@@ -203,6 +203,11 @@ images() {
     ./scripts/verify-proxy.sh
 }
 
+image_scan() {
+    step "image-scan: build the four images, scan them for fixed HIGH/CRITICAL CVEs, write SBOMs"
+    ./scripts/verify-image-scan.sh
+}
+
 restore() {
     step "restore: back up a database off the host, restore the newest copy into a scratch one, migrate and query it"
     ./scripts/restore-drill.sh
@@ -235,7 +240,7 @@ release() {
 }
 
 if [ "$#" -eq 0 ]; then
-    set -- suite auth images restore secrets release
+    set -- suite auth images image-scan restore secrets release
 fi
 
 for requested in "$@"; do
@@ -243,10 +248,11 @@ for requested in "$@"; do
         suite) suite ;;
         auth) auth ;;
         images) images ;;
+        image-scan) image_scan ;;
         restore) restore ;;
         secrets) secrets ;;
         release) release ;;
-        *) fail "unknown step" "$requested (expected suite, auth, images or restore; secrets and release are also gates)" ;;
+        *) fail "unknown step" "$requested (expected one of suite, auth, images, image-scan, restore, secrets, release)" ;;
     esac
 done
 

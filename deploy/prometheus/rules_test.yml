@@ -330,11 +330,12 @@ tests:
             exp_annotations:
               summary: AI provider calls are being refused (daily-cap)
               description: >-
-                At least one model call per minute on average over 15 minutes was refused before it
-                reached the provider (daily-cap). daily-cap means the daily call cap is reached;
-                circuit-open means the provider failed repeatedly and calls are paused for the
-                cooldown. Triage falls back to human review while calls are refused. Read "Signs
-                that the pack is healthy" in docs/operations.md and check
+                At least five model calls in 15 minutes were refused before they reached the
+                provider (daily-cap), and the condition held for 5 minutes. One request hitting the
+                daily cap does not page; repeated refusals do. daily-cap means the daily call cap
+                is reached; circuit-open means the provider failed repeatedly and calls are paused
+                for the cooldown. Triage falls back to human review while calls are refused. Read
+                "Signs that the pack is healthy" in docs/operations.md and check
                 `docker compose logs web --tail 50`.
 
   - name: a circuit-open refusal fires, with the reason it carries
@@ -352,11 +353,12 @@ tests:
             exp_annotations:
               summary: AI provider calls are being refused (circuit-open)
               description: >-
-                At least one model call per minute on average over 15 minutes was refused before it
-                reached the provider (circuit-open). daily-cap means the daily call cap is reached;
-                circuit-open means the provider failed repeatedly and calls are paused for the
-                cooldown. Triage falls back to human review while calls are refused. Read "Signs
-                that the pack is healthy" in docs/operations.md and check
+                At least five model calls in 15 minutes were refused before they reached the
+                provider (circuit-open), and the condition held for 5 minutes. One request hitting
+                the daily cap does not page; repeated refusals do. daily-cap means the daily call
+                cap is reached; circuit-open means the provider failed repeatedly and calls are
+                paused for the cooldown. Triage falls back to human review while calls are
+                refused. Read "Signs that the pack is healthy" in docs/operations.md and check
                 `docker compose logs web --tail 50`.
 
   - name: a flat provider refusal counter does not fire
@@ -366,5 +368,15 @@ tests:
         values: '0x45'
     alert_rule_test:
       - eval_time: 30m
+        alertname: RmaProviderCallsRefused
+        exp_alerts: []
+
+  - name: one refusal does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_chat_refusals_total{reason="daily-cap"}'
+        values: '0x15 1x30'
+    alert_rule_test:
+      - eval_time: 25m
         alertname: RmaProviderCallsRefused
         exp_alerts: []

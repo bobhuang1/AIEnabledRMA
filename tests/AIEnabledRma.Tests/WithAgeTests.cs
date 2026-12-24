@@ -62,6 +62,7 @@ public sealed class WithAgeTests
         {
             ["PATH"] = bin + ":" + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty),
             ["TMPDIR"] = directory.Path,
+            ["AGE_VERSION"] = "1.4.0",
         };
 
         var (exit, _, error) = TestRepo.RunScript("scripts/with-age.sh", ["touch", marker], environment);

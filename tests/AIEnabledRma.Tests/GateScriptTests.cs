@@ -66,7 +66,8 @@ public sealed class GateScriptTests
         // here, and its own job in CI. Migrations are forward-only and `reset --force` drops the
         // database, so this is the only check that speaks for the way back.
         Assert.Contains("./scripts/restore-drill.sh", script, StringComparison.Ordinal);
-        Assert.Contains("set -- suite auth images restore", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-image-scan.sh", script, StringComparison.Ordinal);
+        Assert.Contains("set -- suite auth images image-scan restore secrets release", script, StringComparison.Ordinal);
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
 
         // CI has no age on the image, so it runs the drill through the script the docs give a machine
@@ -109,7 +110,8 @@ public sealed class GateScriptTests
         var workflow = File.ReadAllText(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "secrets.yml"));
 
-        Assert.Contains("set -- suite auth images restore secrets release", script, StringComparison.Ordinal);
+        Assert.Contains("set -- suite auth images image-scan restore secrets release", script, StringComparison.Ordinal);
+        Assert.Contains("image-scan) image_scan ;;", script, StringComparison.Ordinal);
         Assert.Contains("secrets) secrets ;;", script, StringComparison.Ordinal);
         Assert.Contains("release) release ;;", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/release-rehearsal.sh", script, StringComparison.Ordinal);

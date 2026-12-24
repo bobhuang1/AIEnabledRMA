@@ -285,6 +285,8 @@ watchdog_mode() {
         "hybrid-scale-scheduled.yml:26"
         "browser-test-scheduled.yml:192"
         "dependency-audit-scheduled.yml:192"
+        # Weekly on Monday 04:23 UTC: 168 hours plus 24 hours of slack gives the 192-hour limit.
+        "codeql.yml:192"
     )
 
     local entry name max_hours max_seconds title runs latest epoch url created age detail body

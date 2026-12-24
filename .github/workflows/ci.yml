@@ -80,7 +80,7 @@ jobs:
         run: echo "All test shards and the dependency audit passed."
 
   test-shard:
-    # The suite is split across four runners because one job running all 1344 tests is the slowest
+    # The suite is split across four runners because one job running the whole suite is the slowest
     # part of every pull request. scripts/test-shard.sh assigns every test class to exactly one
     # shard and excludes HybridScaleTests as before. Each shard is self-contained (its own
     # PostgreSQL service, restore and build), so a failure in one shard does not hide the others.
@@ -186,13 +186,34 @@ jobs:
             --no-build \
             --configuration Debug
 
+      # The filter lists the classes this shard owns. list-tests reads the built test assembly; the
+      # script partitions the classes deterministically so every class runs in exactly one shard.
+      - name: Name the tests this shard runs
+        id: filter
+        if: steps.scope.outputs.documentation != 'true'
+        run: |
+          set -euo pipefail
+          dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests > list-tests.log
+          filter=$(bash ./scripts/test-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" list-tests.log)
+          if [ -z "$filter" ]; then
+            echo "::error::scripts/test-shard.sh produced no filter for shard ${{ matrix.shard }}."
+            exit 1
+          fi
+          printf 'TEST_FILTER=%s\n' "$filter" >> "$GITHUB_ENV"
+          if printf '%s' "$filter" | tr '|' '\n' | grep -q 'BrowserChatTests$'; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "shard ${{ matrix.shard }} of ${{ strategy.job-total }}: $(printf '%s' "$filter" | tr '|' '\n' | wc -l) test class(es)"
+
       # The runner image is not trusted to carry a browser, and the suite runs BrowserChatTests, which
       # needs one. The pin comes from Directory.Packages.props, so a Playwright bump moves the browser
-      # with it and this step cannot install a driver the test does not use. Without a browser the
-      # class skips, and the guard below turns that into a red run: correct, but a red run on every
-      # change. With one, the customer's pages are driven on every push and pull request.
+      # with it and this step cannot install a driver the test does not use. Only the shard that owns
+      # BrowserChatTests installs it; without a browser that class skips and the guard below fails the
+      # run, and with one the customer's pages are driven on every push and pull request.
       - name: Install the browser the browser test names
-        if: steps.scope.outputs.documentation != 'true'
+        if: steps.scope.outputs.documentation != 'true' && steps.filter.outputs.browser == 'true'
         run: |
           set -euo pipefail
           version=$(sed -n 's/.*Include="Microsoft.Playwright" Version="\([^"]*\)".*/\1/p' Directory.Packages.props)
@@ -208,21 +229,6 @@ jobs:
           # (`chrome-linux` to `chrome-linux64`), so both are matched rather than one.
           browser=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)
           echo "RMA_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
-
-      # The filter lists the classes this shard owns. list-tests reads the built test assembly; the
-      # script partitions the classes deterministically so every class runs in exactly one shard.
-      - name: Name the tests this shard runs
-        if: steps.scope.outputs.documentation != 'true'
-        run: |
-          set -euo pipefail
-          dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests > list-tests.log
-          filter=$(bash ./scripts/test-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" list-tests.log)
-          if [ -z "$filter" ]; then
-            echo "::error::scripts/test-shard.sh produced no filter for shard ${{ matrix.shard }}."
-            exit 1
-          fi
-          printf 'TEST_FILTER=%s\n' "$filter" >> "$GITHUB_ENV"
-          echo "shard ${{ matrix.shard }} of ${{ strategy.job-total }}: $(printf '%s' "$filter" | tr '|' '\n' | wc -l) test class(es)"
 
       # The same treatment as the build, for the same reason: a failed test is named in the step log,
       # and the step log needs a token. The failing lines are replayed as annotations, and test.log

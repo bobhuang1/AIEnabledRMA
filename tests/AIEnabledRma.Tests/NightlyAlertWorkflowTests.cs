@@ -23,6 +23,7 @@ public sealed class NightlyAlertWorkflowTests
         "hybrid-scale-scheduled",
         "restore-drill-scheduled",
         "local-rehearsals-scheduled",
+        "codeql",
     ];
 
     [Fact]
@@ -66,6 +67,11 @@ public sealed class NightlyAlertWorkflowTests
             Assert.Contains("schedule:", workflow, StringComparison.Ordinal);
             Assert.Contains("cron:", workflow, StringComparison.Ordinal);
         }
+
+        Assert.Contains(
+            "\"codeql.yml:192\"",
+            RepositoryText("scripts", "nightly-alert.sh"),
+            StringComparison.Ordinal);
     }
 
     [Fact]

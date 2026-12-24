@@ -35,7 +35,7 @@ updates:
   # a Dockerfile in each directory, so every Dockerfile has its own entry; the same image jobs build
   # and scan the images on every pull request, so an update that leaves a fixed CVE in the runtime
   # layer fails its scan instead of reaching a release. The build stage in every Dockerfile uses the
-  # same SDK digest, so its update lands in all four Dockerfiles at once.
+  # same SDK digest, so Dependabot opens the same update for each directory.
   - package-ecosystem: "docker"
     directory: "/src/AIEnabledRma.Web"
     schedule:

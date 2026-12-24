@@ -75,11 +75,12 @@ beside the counters: `rma.chat.duration` is how long the model call took, and `r
 what the provider said it used, so the cost and the wait of a real provider are numbers rather
 than a guess.
 
-`RmaProviderCallsRefused` fires after five minutes of refused calls, grouped by reason: `daily-cap`
+`RmaProviderCallsRefused` fires when at least five calls are refused in fifteen minutes and the
+condition holds for five minutes, grouped by reason: `daily-cap`
 means the day's allowance in `Ai:ProviderGuard:MaxCallsPerDay` is spent (raise it with
 `Ai__ProviderGuard__MaxCallsPerDay` if the cap is too low), and `circuit-open` means repeated
-provider failures paused calls for `CooldownSeconds`. The counter is in memory per process, so a
-restart resets it.
+provider failures paused calls for `CooldownSeconds`. One refused call does not page. The counter is
+in memory per process, so a restart resets it.
 
 The scrape target is rendered from `RMA_WEB_HOST` rather than committed; run this on the monitoring
 host, then reload Prometheus:
@@ -224,7 +225,7 @@ you have one of those; what must stay is that every alert reaches a person.
 Scheduled GitHub workflows use the same goal without an Alertmanager:
 `.github/workflows/nightly-alert.yml` and `scripts/nightly-alert.sh` open or comment on one issue
 per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
-or stale successful runs. They use only the repository token. Host-side backup alerts also skip
+or stale successful runs, including the weekly CodeQL scan. They use only the repository token. Host-side backup alerts also skip
 Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
 `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
@@ -930,10 +931,12 @@ docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-f
 `scripts/prod-release.sh` remains the build-on-host deploy path. On a pulling host, run the pull,
 migrate and `up` commands above instead.
 
-Release evidence: a tag `v*` runs `.github/workflows/release-evidence.yml`, which builds and scans
+Release evidence: a tag `v*` runs `.github/workflows/release-evidence.yml`, which checks out the
+tagged commit (a manual run must name an existing `v*` tag), builds and scans
 the four images, writes `artifacts/release-manifest.json` (tag, commit, each image ID, revision
 label and SBOM SHA-256) and attaches the manifest and the four CycloneDX SBOMs to the GitHub Release
-for the tag. To do the same on a host: `KEEP_IMAGES=1 scripts/verify-image-scan.sh` then
+for the tag. The manifest script refuses an image whose revision label does not match the commit.
+To do the same on a host: `KEEP_IMAGES=1 scripts/verify-image-scan.sh` then
 `scripts/release-manifest.sh <tag>`.
 
 Before using the second host, rehearse the rotation locally with synthetic values and no owner
