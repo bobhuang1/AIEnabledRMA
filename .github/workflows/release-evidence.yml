@@ -9,7 +9,13 @@ name: release-evidence
 #
 # The manifest and SBOMs are also signed as build provenance with GitHub artifact attestations, using
 # the workflow's own OIDC identity and no repository secret. Anyone can check an asset with
-# `gh attestation verify <file> --repo <owner/name>`.
+# `gh attestation verify <file> --repo <owner/name>`, and the workflow runs the same check itself
+# for every attached file after the upload, so one run proves the attestation as well as the
+# manifest.
+#
+# A manual run with the dry_run input builds the images, writes and attests the manifest and SBOMs,
+# and verifies both on disk, without creating or changing a GitHub Release. Use it to try the
+# release-evidence path against a test tag.
 #
 # After uploading, the workflow downloads the attached release assets into a temporary directory
 # and runs `scripts/release-manifest.sh --verify`, so the manifest is proved to match the SBOMs it
@@ -33,6 +39,11 @@ on:
         description: "Release tag to attach the evidence to"
         required: true
         type: string
+      dry_run:
+        description: "Build, attest and verify on disk only; leave the GitHub Release unchanged"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -103,6 +114,7 @@ jobs:
             artifacts/sbom/*.cdx.json
 
       - name: Attach the manifest and SBOMs to the GitHub Release
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,6 +125,7 @@ jobs:
           gh release upload "$TAG" artifacts/release-manifest.json artifacts/sbom/*.cdx.json --clobber
 
       - name: Verify the attached manifest against the attached SBOMs and built images
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -126,3 +139,33 @@ jobs:
           MANIFEST_PATH="$dir/release-manifest.json" \
             SBOM_DIR="$dir" \
             ./scripts/release-manifest.sh --verify "$TAG"
+
+      - name: Verify the manifest and SBOMs on disk (dry run)
+        if: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          MANIFEST_PATH=artifacts/release-manifest.json \
+            SBOM_DIR=artifacts/sbom \
+            ./scripts/release-manifest.sh --verify "$TAG"
+
+      # The same check a reader runs by hand, for every file the release carries (or, on a dry run,
+      # the files the run wrote). A missing, mismatched or absent attestation fails the run.
+      - name: Verify the attestation of the manifest and SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            cp artifacts/release-manifest.json "$dir/"
+            cp artifacts/sbom/*.cdx.json "$dir/"
+          else
+            gh release download "$TAG" \
+              --pattern release-manifest.json \
+              --pattern '*.cdx.json' \
+              --dir "$dir"
+          fi
+          for file in "$dir/release-manifest.json" "$dir"/*.cdx.json; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
+          done

@@ -12,8 +12,11 @@
 # produced the evidence, and the workflow attests the manifest and SBOMs as build provenance.
 #
 # --verify reads an existing manifest instead of writing one: the tag and commit must match, the
-# four expected images must each appear once, each SBOM hash must match the manifest, and local
-# images (when Docker and the image are present) must have the recorded ID and revision label.
+# four expected images must each appear once, each SBOM hash must match the manifest, the
+# provenance block must be present and (when GITHUB_REPOSITORY is set) name that repository, a
+# GitHub Actions manifest must carry a workflow run URL that matches the repository and run id,
+# and local images (when Docker and the image are present) must have the recorded ID and revision
+# label.
 # The release workflow downloads the attached release assets and runs this check, so the check
 # proves what was published matches what was built.
 #
@@ -116,7 +119,10 @@ if [ "$mode" = verify ]; then
     rows=$(mktemp)
     trap 'rm -f "$rows"' EXIT
 
-    if ! EXPECTED_TAG="$tag" EXPECTED_COMMIT="$revision" perl -MJSON::PP -e '
+    if ! EXPECTED_TAG="$tag" EXPECTED_COMMIT="$revision" \
+        EXPECTED_REPOSITORY="${GITHUB_REPOSITORY:-}" \
+        EXPECTED_SERVER="${GITHUB_SERVER_URL:-https://github.com}" \
+        perl -MJSON::PP -e '
         local $/;
         my $raw = <STDIN>;
         my $doc = eval { JSON::PP->new->utf8->decode($raw) };
@@ -167,6 +173,50 @@ if [ "$mode" = verify ]; then
             if (!$seen{$name}) {
                 print STDERR "manifest is missing image \x27$name\x27\n";
                 exit 1;
+            }
+        }
+        my $prov = $doc->{provenance};
+        if (ref($prov) ne "HASH") {
+            print STDERR "manifest has no provenance block\n";
+            exit 1;
+        }
+        for my $field (qw(builder repository workflow_run_id workflow_run_attempt workflow_run_url event ref)) {
+            if (!exists $prov->{$field} || ref($prov->{$field})) {
+                print STDERR "manifest provenance is missing $field\n";
+                exit 1;
+            }
+        }
+        my $builder = $prov->{builder};
+        if ($builder ne "github-actions" && $builder ne "local") {
+            print STDERR "manifest provenance builder \x27$builder\x27 is not github-actions or local\n";
+            exit 1;
+        }
+        for my $field (qw(repository event ref)) {
+            if ($prov->{$field} eq "") {
+                print STDERR "manifest provenance is missing $field\n";
+                exit 1;
+            }
+        }
+        my $expected_repo = $ENV{EXPECTED_REPOSITORY} // "";
+        if ($builder eq "github-actions") {
+            if ($expected_repo ne "" && $prov->{repository} ne $expected_repo) {
+                print STDERR "manifest provenance repository \x27$prov->{repository}\x27 does not match \x27$expected_repo\x27\n";
+                exit 1;
+            }
+            for my $field (qw(workflow_run_id workflow_run_attempt workflow_run_url)) {
+                if ($prov->{$field} eq "") {
+                    print STDERR "manifest provenance is missing $field\n";
+                    exit 1;
+                }
+            }
+            if ($expected_repo ne "") {
+                my $server = $ENV{EXPECTED_SERVER} // "https://github.com";
+                $server =~ s{/$}{};
+                my $expected_url = "$server/$expected_repo/actions/runs/$prov->{workflow_run_id}";
+                if ($prov->{workflow_run_url} ne $expected_url) {
+                    print STDERR "manifest provenance workflow_run_url \x27$prov->{workflow_run_url}\x27 does not match \x27$expected_url\x27\n";
+                    exit 1;
+                }
             }
         }
     ' < "$MANIFEST_PATH" > "$rows"; then

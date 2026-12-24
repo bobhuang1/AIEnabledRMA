@@ -339,10 +339,158 @@ public sealed class ReleaseEvidenceTests
         Assert.Contains("gh release download \"$TAG\"", workflow, StringComparison.Ordinal);
         Assert.Contains("./scripts/release-manifest.sh --verify \"$TAG\"", workflow, StringComparison.Ordinal);
 
+        // The workflow checks every attestation itself with the same command a reader runs, so a
+        // missing or mismatched attestation fails the run instead of waiting for an operator.
+        Assert.Contains("name: Verify the attestation of the manifest and SBOMs", workflow, StringComparison.Ordinal);
+        Assert.Contains("gh attestation verify \"$file\" --repo \"$GITHUB_REPOSITORY\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("for file in \"$dir/release-manifest.json\" \"$dir\"/*.cdx.json; do", workflow, StringComparison.Ordinal);
+
+        // A manual dry run writes, attests and verifies the files on disk and never touches a release.
+        Assert.Contains("dry_run:", workflow, StringComparison.Ordinal);
+        Assert.Contains("type: boolean", workflow, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ !inputs.dry_run }}", workflow, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ inputs.dry_run }}", workflow, StringComparison.Ordinal);
+        Assert.Contains("name: Verify the manifest and SBOMs on disk (dry run)", workflow, StringComparison.Ordinal);
+        Assert.Contains("cp artifacts/release-manifest.json \"$dir/\"", workflow, StringComparison.Ordinal);
+
+        // The release steps are the only ones the dry run skips; the upload and attestation steps
+        // stay unconditional so the dry run proves them too.
+        var uploadStep = workflow.IndexOf("name: Attach the manifest and SBOMs to the GitHub Release", StringComparison.Ordinal);
+        Assert.True(uploadStep >= 0, "the attach step is missing.");
+        Assert.Contains(
+            "if: ${{ !inputs.dry_run }}",
+            workflow[uploadStep..workflow.IndexOf("name: Verify the manifest and SBOMs on disk", StringComparison.Ordinal)],
+            StringComparison.Ordinal);
+
         foreach (Match match in Regex.Matches(workflow, @"uses:\s*(\S+)"))
         {
             var use = match.Groups[1].Value;
             Assert.Matches(@"^[^@]+@[0-9a-f]{40}$", use);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_missing_or_mismatched_provenance()
+    {
+        var fixture = WriteManifest("rma-release-verify-provenance-");
+
+        try
+        {
+            var manifest = File.ReadAllText(fixture.Manifest);
+
+            // A manifest that names only the tag, commit and images is refused: the provenance
+            // block is what ties the evidence to the run that produced it.
+            using (var json = JsonDocument.Parse(manifest))
+            {
+                var stripped = System.Text.Json.Nodes.JsonNode.Parse(manifest)!.AsObject();
+                Assert.True(stripped.Remove("provenance"), "the fixture manifest has no provenance block to remove.");
+                File.WriteAllText(fixture.Manifest, stripped.ToJsonString());
+            }
+
+            var (missingExit, _, missingError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, missingExit);
+            Assert.Contains("manifest has no provenance block", missingError, StringComparison.Ordinal);
+
+            // A manifest from another repository is refused when the check runs in a repository.
+            var otherRepo = manifest.Replace(
+                "\"repository\" : \"owner/repo\"",
+                "\"repository\" : \"other/repo\"",
+                StringComparison.Ordinal);
+            Assert.NotEqual(manifest, otherRepo);
+            File.WriteAllText(fixture.Manifest, otherRepo);
+            var (repoExit, _, repoError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, repoExit);
+            Assert.Contains("provenance repository 'other/repo' does not match 'owner/repo'", repoError, StringComparison.Ordinal);
+
+            // The run URL must name the repository and the recorded run id, not another run.
+            var otherRun = manifest.Replace(
+                "/actions/runs/42",
+                "/actions/runs/77",
+                StringComparison.Ordinal);
+            Assert.NotEqual(manifest, otherRun);
+            File.WriteAllText(fixture.Manifest, otherRun);
+            var (runExit, _, runError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, runExit);
+            Assert.Contains("workflow_run_url", runError, StringComparison.Ordinal);
+            Assert.Contains("does not match", runError, StringComparison.Ordinal);
+
+            // An unknown builder is refused even when every other field looks right.
+            var badBuilder = manifest.Replace(
+                "\"builder\" : \"github-actions\"",
+                "\"builder\" : \"someone-else\"",
+                StringComparison.Ordinal);
+            Assert.NotEqual(manifest, badBuilder);
+            File.WriteAllText(fixture.Manifest, badBuilder);
+            var (builderExit, _, builderError) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                fixture.Env);
+            Assert.Equal(1, builderExit);
+            Assert.Contains("builder 'someone-else'", builderError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_accepts_a_local_manifest_with_empty_run_fields()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-release-verify-local-");
+
+        try
+        {
+            var root = directory.FullName;
+            var sbomDir = Path.Combine(root, "sbom");
+            Directory.CreateDirectory(sbomDir);
+            foreach (var name in new[] { "web", "mcp", "rag", "dbadmin" })
+            {
+                File.WriteAllText(
+                    Path.Combine(sbomDir, $"{name}.cdx.json"),
+                    "{\"bomFormat\":\"CycloneDX\",\"metadata\":{\"component\":{\"name\":\"" + name + "\"}}}\n");
+            }
+
+            var docker = FakeDocker(root);
+            var manifest = Path.Combine(root, "release-manifest.json");
+            var writeEnv = new Dictionary<string, string>
+            {
+                ["DOCKER"] = docker.Replace('\\', '/'),
+                ["SBOM_DIR"] = sbomDir.Replace('\\', '/'),
+                ["MANIFEST_PATH"] = manifest.Replace('\\', '/'),
+                ["GIT_REVISION"] = "deadbeefcafe",
+            };
+
+            // No GITHUB_ACTIONS: the manifest records a local build with empty run fields.
+            var (writeExit, _, writeError) = TestRepo.RunScript("scripts/release-manifest.sh", ["v1.2.3"], writeEnv);
+            Assert.Equal(0, writeExit);
+            Assert.Equal(string.Empty, writeError);
+
+            var verifyEnv = new Dictionary<string, string>(writeEnv)
+            {
+                ["GITHUB_REPOSITORY"] = "owner/repo",
+            };
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/release-manifest.sh",
+                ["--verify", "v1.2.3"],
+                verifyEnv);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Contains("release manifest verified:", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 
