@@ -121,7 +121,7 @@ public sealed class OwnerHandoverTests
                 AI_PROVIDER=openai-compatible
                 AI_BASE_URL=https://llm.rma-trial.net/v1
                 AI_API_KEY=long-random-ai-key
-                """);
+                """.ReplaceLineEndings("\n"));
             File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
             TestRepo.MakePrivate(env);
             TestRepo.MakePrivate(alert);
@@ -190,7 +190,7 @@ public sealed class OwnerHandoverTests
                 DATAVERSE_TENANT_ID=11111111-2222-3333-4444-555555555555
                 DATAVERSE_CLIENT_ID=66666666-7777-8888-9999-000000000000
                 DATAVERSE_CLIENT_SECRET=long-random-dataverse-secret
-                """);
+                """.ReplaceLineEndings("\n"));
 
             var logFile = Path.Combine(directory.FullName, "docker.log");
             var fakeDocker = Path.Combine(directory.FullName, "docker");
@@ -1143,7 +1143,7 @@ public sealed class OwnerHandoverTests
                 AI_API_KEY=long-random-ai-key
                 RMA_IMAGE_REGISTRY=registry.rma-trial.net/aienabledrma
                 RMA_IMAGE_TAG=abc123def456
-                """);
+                """.ReplaceLineEndings("\n"));
             File.WriteAllText(alert, "RMA_ALERT_WEBHOOK_URL=https://alerts.rma-internal.net/rma\n");
             TestRepo.MakePrivate(env);
             TestRepo.MakePrivate(alert);

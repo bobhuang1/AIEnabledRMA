@@ -241,7 +241,7 @@ public sealed class TrialPreflightTests
             AI_PROVIDER=openai-compatible
             AI_BASE_URL=https://llm.rma-trial.net/v1
             AI_API_KEY=long-random-ai-key
-            """);
+            """.ReplaceLineEndings("\n"));
         TestRepo.MakePrivate(path);
     }
 
