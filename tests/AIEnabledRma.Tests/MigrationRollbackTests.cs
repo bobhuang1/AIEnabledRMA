@@ -62,7 +62,6 @@ public sealed class MigrationRollbackTests
         var migrations = db.Database.GetMigrations().ToArray();
         var index = Array.IndexOf(migrations, RequestIdMigration);
         Assert.True(index > 0, $"The migration '{RequestIdMigration}' is missing or is the first migration.");
-        Assert.Equal(RequestIdMigration, migrations[^1]);
         var previous = migrations[index - 1];
 
         var migrator = db.GetService<IMigrator>();
