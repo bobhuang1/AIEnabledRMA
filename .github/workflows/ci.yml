@@ -25,8 +25,9 @@ name: ci
 #   * the NuGet cache is keyed on the lock files, which are checked in.
 #
 # The seven checks are required on main, and that is why there is no path filter: the run starts on
-# a documentation-only change and each job exits after one `git diff`. Do not add a matrix or a second
-# operating system without saying, in the PR, what the extra minutes buy.
+# a documentation-only change and each job exits after one `git diff`. The test suite runs as a
+# matrix of shards behind the single required check `build-and-test`; another matrix or a second
+# operating system needs its own justification in the PR.
 on:
   push:
     branches: [main]
@@ -48,8 +49,48 @@ concurrency:
 
 jobs:
   build-and-test:
+    # The required check name stays exactly `build-and-test`. A matrix job reports as
+    # `test-shard (1)`, which would not match the required context, so this job is the aggregate:
+    # it runs no checkout or build, waits for every shard and the dependency audit, and fails when
+    # any dependency did not succeed. `always()` keeps a failed shard visible as a red wrapper
+    # rather than a skipped check. A docs-only change is still fast: the shard and audit jobs start,
+    # ask docs-only.sh, and skip their work.
+    name: build-and-test
+    needs: [test-shard, dependency-audit]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Fail when a shard or the dependency audit did not pass
+        run: |
+          set -euo pipefail
+          status=0
+          if [ "${{ needs['test-shard'].result }}" != "success" ]; then
+            echo "::error::The test shards finished with result '${{ needs['test-shard'].result }}'."
+            status=1
+          fi
+          if [ "${{ needs['dependency-audit'].result }}" != "success" ]; then
+            echo "::error::The dependency audit finished with result '${{ needs['dependency-audit'].result }}'."
+            status=1
+          fi
+          exit "$status"
+
+      - name: Every test shard and the dependency audit passed
+        run: echo "All test shards and the dependency audit passed."
+
+  test-shard:
+    # The suite is split across four runners because one job running all 1344 tests is the slowest
+    # part of every pull request. scripts/test-shard.sh assigns every test class to exactly one
+    # shard and excludes HybridScaleTests as before. Each shard is self-contained (its own
+    # PostgreSQL service, restore and build), so a failure in one shard does not hide the others.
     runs-on: ubuntu-latest
     timeout-minutes: 25
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     services:
       postgres:
@@ -136,7 +177,7 @@ jobs:
       # implements, before the suite and by its own name, and it needs none of the database
       # service: only the assembly the build step produced.
       - name: Model and migrations agree
-        if: steps.scope.outputs.documentation != 'true'
+        if: steps.scope.outputs.documentation != 'true' && matrix.shard == 1
         run: |
           set -euo pipefail
           dotnet tool restore
@@ -168,6 +209,21 @@ jobs:
           browser=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)
           echo "RMA_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
 
+      # The filter lists the classes this shard owns. list-tests reads the built test assembly; the
+      # script partitions the classes deterministically so every class runs in exactly one shard.
+      - name: Name the tests this shard runs
+        if: steps.scope.outputs.documentation != 'true'
+        run: |
+          set -euo pipefail
+          dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests > list-tests.log
+          filter=$(bash ./scripts/test-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" list-tests.log)
+          if [ -z "$filter" ]; then
+            echo "::error::scripts/test-shard.sh produced no filter for shard ${{ matrix.shard }}."
+            exit 1
+          fi
+          printf 'TEST_FILTER=%s\n' "$filter" >> "$GITHUB_ENV"
+          echo "shard ${{ matrix.shard }} of ${{ strategy.job-total }}: $(printf '%s' "$filter" | tr '|' '\n' | wc -l) test class(es)"
+
       # The same treatment as the build, for the same reason: a failed test is named in the step log,
       # and the step log needs a token. The failing lines are replayed as annotations, and test.log
       # stays beside them for whoever opens the run with one. On 2026-12-09 a red Test step cost two
@@ -176,7 +232,7 @@ jobs:
         if: steps.scope.outputs.documentation != 'true'
         run: |
           set +e
-          dotnet test AIEnabledRma.slnx --no-build --filter "FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" 2>&1 | tee test.log
+          dotnet test AIEnabledRma.slnx --no-build --filter "($TEST_FILTER)&FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             echo "::error::dotnet test failed with exit code $status; the failing tests follow."
@@ -198,6 +254,41 @@ jobs:
             echo "::error::No tests ran."
             exit 1
           fi
+
+  dependency-audit:
+    # The dependency audit is the other half of the scan: it reads the NuGet graph the lock files
+    # describe. It needs restore, not the database or the test build, so it runs beside the shards
+    # and the aggregate wrapper waits for it as well.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The scope step below diffs against the commit this change came from, which a one-commit
+          # clone does not carry.
+          fetch-depth: 0
+
+      - name: Does this change touch anything but documentation?
+        id: scope
+        run: bash ./scripts/docs-only.sh "${{ github.event_name }}" "${{ github.event.before }}" "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
+
+      - name: Documentation only - nothing to run
+        if: steps.scope.outputs.documentation == 'true'
+        run: |
+          echo "This change touches only documentation, so the steps below were skipped."
+          echo "Nothing was built, tested, scanned or rehearsed in this job."
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.scope.outputs.documentation != 'true'
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore
+        if: steps.scope.outputs.documentation != 'true'
+        run: dotnet restore AIEnabledRma.slnx --locked-mode
 
       - name: Audit dependencies
         if: steps.scope.outputs.documentation != 'true'
