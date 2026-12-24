@@ -26,6 +26,7 @@ public sealed class EfToolAuditSink(RmaDbContext db) : IToolAuditSink
             ResultCount = record.ResultCount,
             LatencyMs = record.LatencyMs,
             Refused = record.Refused,
+            RequestId = record.RequestId,
             AtUtc = record.AtUtc,
         });
 

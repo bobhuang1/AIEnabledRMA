@@ -490,6 +490,11 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("refused");
 
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_id");
+
                     b.Property<int>("ResultCount")
                         .HasColumnType("integer")
                         .HasColumnName("result_count");
@@ -1087,6 +1092,11 @@ namespace AIEnabledRma.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("reason");
+
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_id");
 
                     b.Property<string>("Statement")
                         .IsRequired()

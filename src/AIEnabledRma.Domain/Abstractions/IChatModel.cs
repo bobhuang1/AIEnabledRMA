@@ -91,6 +91,9 @@ public sealed record KnowledgeRetrievalQuery
 
     /// <summary>Problem categories to boost, derived from the device's product category.</summary>
     public IReadOnlyList<string> CategoryHints { get; init; } = [];
+
+    /// <summary>The request id, so a retrieval log line joins the same trace as the triage.</summary>
+    public string? CorrelationId { get; init; }
 }
 
 public sealed record KnowledgeRetrievalResult
@@ -142,6 +145,12 @@ public sealed record TriageRequest
     public string? RegionCode { get; init; }
 
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// The id of the request that started this triage, when there is one. It reaches the logs,
+    /// the model provider's correlation header and the refusal audit row.
+    /// </summary>
+    public string? RequestId { get; init; }
 
     /// <summary>
     /// Names already known for this return (the matched customer). They are redacted from the

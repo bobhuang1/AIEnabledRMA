@@ -23,6 +23,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRmaDbContext(builder.Configuration);
 builder.Services.AddRmaData(builder.Configuration);
 builder.Services.AddRmaDataProtection(builder.Configuration);
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<IRequestContext, HttpContextRequestContext>();
 builder.Services.AddHostedService<ReviewQueueGaugeProbe>();
 builder.Services.AddHostedService<AIEnabledRma.Web.Security.RateLimitWindowSweep>();
 builder.Services.AddOptions<OperatorMoneyOptions>()
@@ -242,6 +244,10 @@ var metrics = new MetricsSnapshot();
 // same build argument, as the image label and the RAG host's first line. A container is what an
 // operator can ask, and `docker inspect` should not be the only way to get an answer.
 app.Logger.LogInformation("AIEnabledRma.Web revision {Revision}", BuildRevision.Value);
+
+// First in the pipeline: every response, including the error page and a static file, carries one
+// request id, and every log line written while the request runs has it in its scope.
+app.UseMiddleware<RequestIdMiddleware>();
 
 // Response headers for every request, including the static files and the error page. The
 // wizard renders no inline script or style, so a strict policy costs nothing: a page that

@@ -272,6 +272,9 @@ public sealed class McpToolCallConfiguration : IEntityTypeConfiguration<McpToolC
         // truncates to this width rather than letting a caller outgrow the column.
         builder.Property(c => c.Reason).HasMaxLength(500);
 
+        // The HTTP request that made the call, when there was one; stdio rows leave it null.
+        builder.Property(c => c.RequestId).HasMaxLength(64);
+
         // The audit trail is read by time and by tool, not by id: an operator asking "what did
         // agents look up yesterday" scans the newest rows first.
         builder.HasIndex(c => c.AtUtc).HasDatabaseName("ix_mcp_tool_calls_at");
@@ -309,6 +312,9 @@ public sealed class TriageRefusalConfiguration : IEntityTypeConfiguration<Triage
         // Redacted, and bounded to a sentence: this is a report of what was asked, not a copy of
         // the customer's conversation.
         builder.Property(r => r.Statement).HasMaxLength(1000).IsRequired();
+
+        // The Web request that produced the refusal, so the row joins that request's log lines.
+        builder.Property(r => r.RequestId).HasMaxLength(64);
 
         // The report reads a window and ranks inside it, and retention deletes by the same column,
         // so time leads the index and the reason is the second key the ranking groups on.

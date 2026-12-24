@@ -33,7 +33,8 @@ public sealed class ToolCallGuard(
     TimeProvider clock,
     ICallerIdentity caller,
     AuditArgumentHasher hasher,
-    ILogger<ToolCallGuard> logger)
+    ILogger<ToolCallGuard> logger,
+    IRequestContext? requestContext = null)
 {
     /// <summary>A stdio session has no identity provider and is recorded as one local caller.</summary>
     public const string CallerName = "stdio:local";
@@ -49,6 +50,10 @@ public sealed class ToolCallGuard(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next,
         CancellationToken cancellationToken)
     {
+        using var scope = requestContext?.RequestId is { Length: > 0 } requestId
+            ? logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId })
+            : null;
+
         var tool = request.Params?.Name ?? "(unnamed)";
         var arguments = request.Params?.Arguments;
         var reason = ReasonOf(arguments);
@@ -120,6 +125,7 @@ public sealed class ToolCallGuard(
             ResultCount = resultCount,
             LatencyMs = (long)Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds,
             Refused = wasRefused,
+            RequestId = requestContext?.RequestId,
             AtUtc = clock.GetUtcNow(),
         };
 
@@ -235,6 +241,7 @@ public static class ToolCallGuardRegistration
         services.AddSingleton<ICallerIdentity>(sp => new HttpContextCallerIdentity(
             sp.GetRequiredService<IHttpContextAccessor>(),
             supportScope));
+        services.TryAddSingleton<IRequestContext, HttpContextRequestContext>();
         services.AddSingleton<ToolCallGuard>();
 
         // The host registers the configured key first (AddRmaMcpServer); this default only serves

@@ -76,6 +76,12 @@ public sealed class HybridKnowledgeRetriever(
     {
         ArgumentNullException.ThrowIfNull(query);
 
+        // The same ambient scope the triage uses, so a fallback warning names the request even
+        // when it comes from the embedding store rather than from the pipeline.
+        using var scope = query.CorrelationId is { Length: > 0 } correlationId
+            ? logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = correlationId })
+            : null;
+
         var allowed = AllowedScopes(query.ScopeTokens, ragOptions.Value.EnabledProductFamilies);
 
         IReadOnlyList<KbChunkHit> hits;

@@ -83,6 +83,16 @@ public sealed partial class TriagePipeline(
         TriageRequest request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
+        // The ambient scope carries the request id into every log line this triage writes,
+        // including the retriever's and the provider's, without changing every call signature.
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["RequestId"] = string.IsNullOrWhiteSpace(request.RequestId) ? null : request.RequestId.Trim(),
+            ["CorrelationId"] = request.CorrelationId,
+        });
+
         var result = await TriageCoreAsync(request, cancellationToken);
 
         // Counted where every path leaves, rather than at each return: a verdict class added later
@@ -289,6 +299,7 @@ public sealed partial class TriagePipeline(
                     AtUtc = clock.UtcNow,
                     Reason = reason,
                     Statement = statement,
+                    RequestId = AuditRequestId(request),
                 },
                 cancellationToken);
         }
@@ -341,7 +352,7 @@ public sealed partial class TriagePipeline(
         {
             var names = await RecogniseNamesAsync(
                 [.. statement is null ? [] : new[] { statement }, .. turns.Select(t => t.Content)],
-                request.CorrelationId,
+                RequestCorrelation(request),
                 cancellationToken);
 
             if (names.Count > 0)
@@ -468,6 +479,7 @@ public sealed partial class TriagePipeline(
             ScopeTokens = scopeTokens,
             TopK = _options.RetrievalTopK,
             CategoryHints = categoryHints,
+            CorrelationId = RequestCorrelation(request),
         };
 
         try
@@ -523,6 +535,22 @@ public sealed partial class TriagePipeline(
         parts.AddRange(request.Devices.Select(d => $"{d.Model} {d.ProductName}".Trim()));
 
         return string.Join(' ', parts.Where(p => !string.IsNullOrWhiteSpace(p)));
+    }
+
+    /// <summary>The id a provider or retriever sees: the request id, or the return's own label.</summary>
+    private static string? RequestCorrelation(TriageRequest request) =>
+        string.IsNullOrWhiteSpace(request.RequestId) ? request.CorrelationId : request.RequestId.Trim();
+
+    /// <summary>The request id as an audit column holds it, bounded to the column width.</summary>
+    private static string? AuditRequestId(TriageRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestId))
+        {
+            return null;
+        }
+
+        var id = request.RequestId.Trim();
+        return id.Length <= RequestId.MaxLength ? id : id[..RequestId.MaxLength];
     }
 
     private ChatRequest BuildChatRequest(TriageRequest request, KnowledgeRetrievalResult retrieval)
@@ -601,7 +629,7 @@ public sealed partial class TriagePipeline(
             ResponseSchemaJson = TriageSchema.Json,
             Temperature = _options.Temperature,
             MaxOutputTokens = _options.MaxOutputTokens,
-            CorrelationId = request.CorrelationId,
+            CorrelationId = RequestCorrelation(request),
         };
     }
 

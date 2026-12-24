@@ -45,6 +45,25 @@ var app = builder.Build();
 // working tree that, inside the image, has no history in it.
 app.Logger.LogInformation("AIEnabledRma.Rag revision {Revision}", BuildRevision.Value);
 
+// One id per request, on the response and in the log scope, matching the Web host's rule.
+app.Use(async (context, next) =>
+{
+    var id = RequestId.Resolve(context.Request.Headers[RequestId.HeaderName]);
+    context.TraceIdentifier = id;
+    context.Items[RequestId.ItemKey] = id;
+    context.Response.Headers[RequestId.HeaderName] = id;
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers[RequestId.HeaderName] = id;
+        return Task.CompletedTask;
+    });
+
+    using (app.Logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = id }))
+    {
+        await next();
+    }
+});
+
 // Stays open: a liveness probe that says nothing about the corpus. Everything else below is
 // operational, and sits behind RagAdminGate.
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
@@ -102,7 +121,7 @@ operations.MapGet("/diagnostics", (KnowledgeIndexHolder holder) =>
 
 // Performs a real retrieval and returns the ranked, scoped result. Deterministic, so it is
 // usable as a test surface as well as an operational check.
-operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder holder) =>
+operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder holder, HttpContext context) =>
 {
     // Bounded like TopK below: the query and the scope list are tokenized and matched against
     // every article, so their size is what a single request makes the host spend (plan S11).
@@ -127,6 +146,7 @@ operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder h
         // lets one request ask for the entire corpus, which turns a health check into a
         // memory-amplification vector.
         TopK = Math.Clamp(request.TopK ?? 3, 1, 25),
+        CorrelationId = context.Items[RequestId.ItemKey] as string,
     });
 
     return Results.Ok(new

@@ -297,6 +297,7 @@ public sealed class McpHttpTransportTests
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token());
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        request.Headers.Add(RequestId.HeaderName, "mcp-audit-request-01");
 
         using var response = await client.SendAsync(
             request,
@@ -318,6 +319,30 @@ public sealed class McpHttpTransportTests
         Assert.Equal($"{ClientId}:agent-1", row.Caller);
         Assert.NotEqual(ToolCallGuard.CallerName, row.Caller);
         Assert.False(row.Refused);
+        Assert.Equal("mcp-audit-request-01", row.RequestId);
+    }
+
+    [Fact]
+    public async Task A_request_id_header_is_echoed_and_an_invalid_one_is_replaced()
+    {
+        using var app = await BuildHostAsync();
+        using var client = app.GetTestClient();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var valid = new HttpRequestMessage(HttpMethod.Get, "/health");
+        valid.Headers.Add(RequestId.HeaderName, "mcp-health-request-1");
+        using var answered = await client.SendAsync(valid, ct);
+
+        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        Assert.Equal("mcp-health-request-1", Assert.Single(answered.Headers.GetValues(RequestId.HeaderName)));
+
+        using var invalid = new HttpRequestMessage(HttpMethod.Get, "/health");
+        invalid.Headers.Add(RequestId.HeaderName, "bad/id");
+        using var replaced = await client.SendAsync(invalid, ct);
+
+        var generated = Assert.Single(replaced.Headers.GetValues(RequestId.HeaderName));
+        Assert.True(RequestId.IsAccepted(generated));
+        Assert.NotEqual("bad/id", generated);
     }
 
     private static RmaDbContext AuditContext(string connectionString) =>

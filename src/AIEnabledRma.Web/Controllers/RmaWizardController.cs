@@ -39,7 +39,8 @@ public sealed class RmaWizardController(
     IConfiguration configuration,
     TimeProvider timeProvider,
     Microsoft.Extensions.Options.IOptions<WizardOptions> wizardOptions,
-    IWizardOfferStore chooserOffers) : Controller
+    IWizardOfferStore chooserOffers,
+    IRequestContext requestContext) : Controller
 {
     private static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(15);
     /// <summary>Where the answer the assistant gave travels to the details step.</summary>
@@ -342,6 +343,7 @@ public sealed class RmaWizardController(
                     ? []
                     : new[] { customerName.FirstName, customerName.LastName },
                 CorrelationId = $"rma:{request.RmaNumber}",
+                RequestId = requestContext.RequestId,
             },
             cancellationToken);
 
