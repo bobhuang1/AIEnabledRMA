@@ -104,12 +104,21 @@ response, `/metrics` is 404 without the key and 200 with it, and an unsigned pay
 refused. Each check is guarded on the page answering 200, because a host that answers 404 to every
 path would otherwise pass the refusal checks for the wrong reason.
 
-Every Web and MCP HTTP response carries an `X-Request-ID` header. A caller may send a safe value
+Every Web, MCP and RAG HTTP response carries an `X-Request-ID` header. A caller may send a safe value
 (letters, digits, `.`, `_`, `-`; 8 to 64 characters); otherwise the host generates a 32-character
 hex id. The request's logs carry `RequestId` in their scope, triage passes it to model and
 retrieval calls, and `triage_refusals.request_id` and `mcp_tool_calls.request_id` store it (null for
 direct calls and stdio). To follow one failed return, take the value from the response header,
-search the host log for it, then look it up in those audit tables.
+search the host log for it, then read those rows in time order:
+
+```bash
+dotnet run --project tools/DbAdmin -- request-timeline <request-id>
+```
+
+The command prints the triage refusals and MCP tool calls for that id, oldest first. It only
+reads. Model calls are not stored as separate rows: a refusal is the model-side trail, and the
+host log holds the call details. It exits 2 for an id it does not accept (8 to 64 letters, digits,
+`.`, `_` or `-`).
 
 The browser half is a test, not a script: `BrowserChatTests` starts the built Web host on a loopback
 port, opens the customer pages in a Chromium-based browser the machine already has, fills the start
@@ -225,7 +234,9 @@ you have one of those; what must stay is that every alert reaches a person.
 Scheduled GitHub workflows use the same goal without an Alertmanager:
 `.github/workflows/nightly-alert.yml` and `scripts/nightly-alert.sh` open or comment on one issue
 per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
-or stale successful runs, including the weekly CodeQL scan. They use only the repository token. Host-side backup alerts also skip
+or stale successful runs, including the weekly CodeQL scan. The watchdog also checks `nightly-alert.yml` itself. A failed
+watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes it; it does not
+use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token. Host-side backup alerts also skip
 Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
 `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
@@ -933,11 +944,34 @@ migrate and `up` commands above instead.
 
 Release evidence: a tag `v*` runs `.github/workflows/release-evidence.yml`, which checks out the
 tagged commit (a manual run must name an existing `v*` tag), builds and scans
-the four images, writes `artifacts/release-manifest.json` (tag, commit, each image ID, revision
-label and SBOM SHA-256) and attaches the manifest and the four CycloneDX SBOMs to the GitHub Release
-for the tag. The manifest script refuses an image whose revision label does not match the commit.
-To do the same on a host: `KEEP_IMAGES=1 scripts/verify-image-scan.sh` then
-`scripts/release-manifest.sh <tag>`.
+the four images, writes `artifacts/release-manifest.json` (tag, commit, workflow provenance, each
+image ID, revision label and SBOM SHA-256) and attaches the manifest and the four CycloneDX SBOMs
+to the GitHub Release for the tag. The manifest script refuses an image whose revision label does
+not match the commit.
+
+The workflow then attests the manifest and the SBOMs as build provenance with GitHub artifact
+attestations, using its OIDC identity and no repository secret. Check an asset with:
+
+```bash
+gh attestation verify release-manifest.json --repo <owner/name>
+```
+
+After the upload, the workflow downloads the attached release assets and runs
+`scripts/release-manifest.sh --verify <tag>`. The check proves that the tag, the commit, the four
+images and every SBOM hash match what was built. To do the same on a host:
+`KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
+`scripts/release-manifest.sh --verify <tag>`.
+
+A tag signing key is never stored in this repository. Create a signed release tag with your own
+git signing key:
+
+```bash
+scripts/sign-release-tag.sh v1.2.3
+```
+
+The script refuses a tag that already exists. Set the repository variable
+`REQUIRE_SIGNED_RELEASE_TAG=true` to make the workflow refuse a tag with no valid signature. The
+check is off until the variable is set.
 
 Before using the second host, rehearse the rotation locally with synthetic values and no owner
 account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves the old/new

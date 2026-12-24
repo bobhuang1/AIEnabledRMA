@@ -6580,3 +6580,19 @@ work is committed on the local branch and not pushed.
   `artifacts/verify-all-20261224T032701Z-1632.log`.
 - **Gate:** `scripts/verify-all.sh secrets` exited 0 on `205d746`: 493 commits scanned, no leaks
   found. Wall time 30 s. Log: `artifacts/verify-all-20261224T034317Z-1142.log`.
+
+### 2026-12-24 (follow-ups: request timeline, watchdog, release evidence)
+
+- **Follow-ups.** Added the request timeline, the watchdog self-check, the production config drift
+  test, the release manifest verify mode with provenance attestation and a signed-tag helper, the
+  Trivy and layer cache reuse in the image scan, and the README layout row for `AIEnabledRma.Http`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `bae1650` plus the uncommitted follow-up
+  changes: **1432 tests passed, 0 failed, 0 skipped**; the dependency audit is clean. Suite time
+  12.29 min.
+- **Gate:** `scripts/verify-all.sh image-scan` exited 0 on the same tree: the four images (web,
+  mcp, rag, dbadmin) carry no HIGH or CRITICAL vulnerability with a published fix, and their SBOMs
+  are in `artifacts/sbom/`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 495 commits scanned, no
+  leaks found. Wall time 27 s.
+- **Combined log:** `artifacts/verify-all-20261224T043325Z-475.log` (three gates, exit 0, wall time
+  1484 s).

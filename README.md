@@ -51,6 +51,7 @@ ambiguous-identity path; `j.smith@example.com` resolves to exactly one customer.
 | `src/AIEnabledRma.Data` | PostgreSQL via EF Core 10, repositories, migrations, schema bootstrap, demo seed. |
 | `src/AIEnabledRma.Ai` | Provider selection, startup validation, the bundled fake payment gateway. |
 | `src/AIEnabledRma.Rag` | In-process knowledge index (BM25-ish retrieval) that feeds the AI with troubleshooting articles. |
+| `src/AIEnabledRma.Http` | Shared ASP.NET Core request-id middleware and HTTP request context used by the Web, MCP and RAG hosts. |
 | `src/AIEnabledRma.Mcp` | MCP tool server: the same policy and lookups exposed to an agent. |
 | `src/AIEnabledRma.Web` | Customer-facing return wizard (ASP.NET Core MVC). |
 | `tools/DbAdmin` | Migrate, seed, reset, prune and inspect the database from the command line. |
@@ -60,6 +61,12 @@ The Web and MCP hosts call the same `AddRmaData` registration, so the fuzzy-matc
 agent's lookup tool uses cannot drift apart from the ones the tests exercise. The RAG host
 serves the knowledge index and references the domain and privacy projects, not the data project, so
 it opens no database unless the vector store is enabled.
+
+The Web, MCP and RAG hosts share one request-id middleware from `AIEnabledRma.Http`. A caller may
+send an `X-Request-ID` header: a value of 8 to 64 letters, digits, `.`, `_` or `-` is kept and
+echoed; a missing or malformed value is replaced with a fresh 32-hex id instead of being refused.
+The resolved id is on the response header, in the log scope and in stored audit rows (triage
+refusals and MCP tool calls), so one request can be followed across hosts.
 
 The customer wizard is the deliberate exception. Its intake calls `LookupExactAsync`, which
 accepts only a serial number or alternate identifier (MAC, IMEI) the caller typed in full — no
@@ -127,7 +134,8 @@ for review, exits non-zero when any are due), `kb-mark-reviewed` (update an arti
 and `REVIEWED.sha256` in one step, dry run by default), `kb-cases` (turn resolved support cases
 into knowledge, dry run by default; publishing needs the approved case keys), `weekly-digest`
 (print open review items and failed customer messages, optionally queue one weekly email), and
-`gaps` (rank refused questions by shared words).
+`gaps` (rank refused questions by shared words), and `request-timeline <request-id>` (one view of
+triage refusals and MCP audit rows for that request id).
 
 ### Retention
 
@@ -324,6 +332,20 @@ where identifiers were typed rather than the identifiers themselves; it is trunc
 and `prune --triage-refusals` applies the 365-day window above. A refusal is a corpus gap rather than
 a fault, so the command exits 0 whatever it finds, and a window with nothing in it says so instead of
 printing a bare header.
+
+### One request across hosts
+
+Every Web, MCP and RAG HTTP response carries `X-Request-ID`: a safe value from the caller is kept,
+and a missing or malformed one is replaced with a fresh 32-hex id. The id is in the response header,
+in the log scope and in stored audit rows, so one request can be followed across hosts.
+`request-timeline <request-id>` prints every stored audit row that carries one id, oldest first:
+triage refusals (the model-side trail) and MCP tool calls. Model calls are not stored as separate
+rows. The command only reads. It exits 2 for an id it does not accept (8 to 64 letters, digits,
+`.`, `_` or `-`), and prints `(none)` when no row carries the id.
+
+```bash
+dotnet run --project tools/DbAdmin -- request-timeline 8f3c2a91
+```
 
 ### Database backups
 
@@ -964,6 +986,25 @@ rules hold until someone changes the workflow on purpose:
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 
+## Scheduled workflows and alerts
+
+A red scheduled run is silent until a person opens the Actions tab, and a schedule that stops
+running is silent even then. `.github/workflows/nightly-alert.yml` closes both gaps with the
+repository token:
+
+- After a scheduled run of a watched workflow fails, times out or is cancelled, it opens or updates
+  one issue for that workflow. A later success closes the issue. It watches `mutation`,
+  `mutation-trials-scheduled`, `browser-test-scheduled`, `dependency-audit-scheduled`,
+  `hybrid-scale-scheduled`, `restore-drill-scheduled`, `local-rehearsals-scheduled` and `codeql`.
+- A daily 07:17 UTC watchdog checks that each scheduled workflow on the watch list, `nightly-alert.yml`
+  included, has a recent successful scheduled run. It also checks the TLS certificates of
+  `RMA_WEB_HOST` and `RMA_MCP_HOST` when those repository variables are set, and the local drill
+  pass record in `progress.md`.
+- The watchdog watches itself. `nightly-alert.yml` is on its own check list, and a failed watchdog
+  run reports itself from a step in the same workflow. It does not use `workflow_run` for itself,
+  because that would start another run after each failure and could loop. A successful watchdog run
+  clears the issue.
+
 ## Dependency updates
 
 Three things here are pinned by hand and drift if nobody watches them: every action runs from a
@@ -1008,8 +1049,19 @@ docker run -p 8080:8080 -e ConnectionStrings__Rma="$ConnectionStrings__Rma" aien
 To push images to a registry, use `scripts/push-images.sh` (see owner check 6 in
 `docs/operations.md`). With `RMA_SIGN_IMAGES=1` and `COSIGN_KEY_FILE` set, the script signs each
 pushed image by digest with cosign. A release tag `v*` runs
-`.github/workflows/release-evidence.yml`, which builds and scans the four images and attaches
-`artifacts/release-manifest.json` and the four CycloneDX SBOMs to the GitHub Release for that tag.
+`.github/workflows/release-evidence.yml`. It checks out the tagged commit, builds and scans the
+four images, writes `artifacts/release-manifest.json` (tag, commit, workflow provenance, each
+image ID and revision label, and each SBOM SHA-256), and attaches the manifest and the four
+CycloneDX SBOMs to the GitHub Release for that tag. The workflow signs the manifest and SBOMs as
+build provenance with GitHub artifact attestations, using its own OIDC identity and no repository
+secret; check one with `gh attestation verify <file> --repo <owner/name>`. Then it downloads the
+attached assets and runs `scripts/release-manifest.sh --verify <tag>`, which checks the tag, the
+commit, the four images and every SBOM hash. To do the same on a host:
+`KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
+`scripts/release-manifest.sh --verify <tag>`. Create a signed tag with
+`scripts/sign-release-tag.sh <tag>`, which uses the operator's own git signing key. Set the
+repository variable `REQUIRE_SIGNED_RELEASE_TAG=true` to make the workflow refuse a tag without a
+valid signature; it is off by default.
 
 ## Configuration
 
