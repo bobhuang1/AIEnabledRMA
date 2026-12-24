@@ -16,6 +16,11 @@
 #   NOW_EPOCH           optional; the watchdog's clock, in seconds since the epoch
 #   HANDOVER_PROGRESS   optional; progress log for the watchdog's drill pass check, default
 #                       progress.md at the repository root
+#   RMA_WEB_HOST, RMA_MCP_HOST  optional; when set, the watchdog also checks their TLS
+#                       certificates with scripts/cert-expiry-check.sh and opens one issue when a
+#                       certificate is near expiry, expired or unreadable
+#   CERT_WARN_DAYS      optional; warn when a certificate has this many days or fewer left (default 14)
+#   CERT_EXPIRY_SCRIPT  optional; certificate check script (default scripts/cert-expiry-check.sh)
 #
 # The issue is looked up by title, so one scheduled workflow has one open failure issue no matter
 # how many runs fail before somebody reads it. A failed, timed-out or cancelled run opens or updates
@@ -183,6 +188,55 @@ check_local_drill_passes() {
     printf 'ok    handover local drills: fresh pass recorded for all %d drill(s).\n' "$drill_count"
 }
 
+check_certificate_expiry() {
+    local now=$1
+    local warn_days=${CERT_WARN_DAYS:-14}
+    local script=${CERT_EXPIRY_SCRIPT:-$REPO_ROOT/scripts/cert-expiry-check.sh}
+    local hosts=() host
+    local title="TLS certificate expiring or unreadable"
+
+    for host in "${RMA_WEB_HOST:-}" "${RMA_MCP_HOST:-}"; do
+        [ -n "$host" ] || continue
+        case " ${hosts[*]-} " in *" $host "*) continue ;; esac
+        hosts+=("$host")
+    done
+
+    if [ "${#hosts[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    local output status=0 checked lead
+    checked=$(handover_epoch_to_time "$now" '%Y-%m-%dT%H:%M:%SZ' || date -u +%Y-%m-%dT%H:%M:%SZ)
+    output=$("$script" --now "$now" --warn-days "$warn_days" "${hosts[@]}" 2>&1) || status=$?
+
+    if [ "$status" -eq 0 ]; then
+        close_if_open "$title" "$(printf '%s\n' \
+            "Every checked TLS certificate has more than ${warn_days} day(s) left." \
+            "" \
+            "- Hosts: ${hosts[*]}" \
+            "- Checked: ${checked}" \
+            "" \
+            "$output")"
+        printf 'ok    TLS certificates: more than %d day(s) left for %s.\n' "$warn_days" "${hosts[*]}"
+        return 0
+    fi
+
+    lead="A TLS certificate is expiring or could not be checked."
+    if [ "$status" -eq 2 ]; then
+        lead="The TLS certificate check could not run (exit 2)."
+    fi
+
+    open_or_comment "$title" "$(printf '%s\n' \
+        "$lead" \
+        "" \
+        "- Hosts: ${hosts[*]}" \
+        "- Warn limit: ${warn_days} day(s)" \
+        "- Checked: ${checked}" \
+        "" \
+        "$output")"
+    printf 'certificates: %s\n' "$lead"
+}
+
 run_mode() {
     : "${WORKFLOW_NAME:?set WORKFLOW_NAME}"
     local title="Scheduled run failed: ${WORKFLOW_NAME}"
@@ -304,6 +358,7 @@ watchdog_mode() {
     done
 
     check_local_drill_passes "$now"
+    check_certificate_expiry "$now"
 
     if [ "$failures" -ne 0 ]; then
         exit 1

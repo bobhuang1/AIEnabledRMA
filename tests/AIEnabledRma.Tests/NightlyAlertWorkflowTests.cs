@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -65,6 +66,16 @@ public sealed class NightlyAlertWorkflowTests
             Assert.Contains("schedule:", workflow, StringComparison.Ordinal);
             Assert.Contains("cron:", workflow, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void The_watchdog_passes_the_owner_host_variables_to_the_certificate_check()
+    {
+        var alert = RepositoryText(".github", "workflows", "nightly-alert.yml");
+
+        Assert.Contains("RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}", alert, StringComparison.Ordinal);
+        Assert.Contains("RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}", alert, StringComparison.Ordinal);
+        Assert.DoesNotContain("secrets.", alert, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -281,6 +292,138 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Equal(2, issue.Comments.Count);
     }
 
+    [Fact]
+    public async Task The_watchdog_alerts_on_an_expiring_certificate_and_clears_it_when_valid()
+    {
+        await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-certs-");
+
+        try
+        {
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            foreach (var name in ScheduledWorkflows)
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
+
+            var progress = WriteProgress(directory.FullName, "2026-12-15");
+            var fakeBin = CreateFakeOpenSsl(directory.FullName);
+            var env = new Dictionary<string, string>
+            {
+                ["NOW_EPOCH"] = now.ToString(CultureInfo.InvariantCulture),
+                ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
+                ["PATH"] = $"{fakeBin}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}",
+                ["RMA_WEB_HOST"] = "returns.example.net",
+                ["RMA_MCP_HOST"] = "mcp.example.net",
+                ["FAKE_CERT_END"] = CertEndDate(now + (5 * 86400) + 3600),
+            };
+
+            var first = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, first.ExitCode);
+            var issue = Assert.Single(github.Issues);
+            Assert.Equal("TLS certificate expiring or unreadable", issue.Title);
+            Assert.Equal("open", issue.State);
+            Assert.Contains("WARN  returns.example.net: certificate expires in 5 day(s)", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("WARN  mcp.example.net: certificate expires in 5 day(s)", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("Warn limit: 14 day(s)", issue.Body, StringComparison.Ordinal);
+
+            env["FAKE_CERT_END"] = CertEndDate(now + (30 * 86400) + 3600);
+
+            var second = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, second.ExitCode);
+            Assert.Equal("closed", issue.State);
+            Assert.Contains("more than 14 day(s) left", issue.Comments.Single(), StringComparison.Ordinal);
+            Assert.Contains("ok    TLS certificates", second.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_certificate_problem_does_not_hide_a_stale_workflow_issue()
+    {
+        await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-certs-both-");
+
+        try
+        {
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            const string stale = "2026-12-14T03:30:00Z";
+            foreach (var name in ScheduledWorkflows)
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
+
+            github.Runs["mutation.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
+            var progress = WriteProgress(directory.FullName, "2026-12-15");
+            var fakeBin = CreateFakeOpenSsl(directory.FullName);
+            var env = new Dictionary<string, string>
+            {
+                ["NOW_EPOCH"] = now.ToString(CultureInfo.InvariantCulture),
+                ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
+                ["PATH"] = $"{fakeBin}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}",
+                ["RMA_WEB_HOST"] = "returns.example.net",
+                ["FAKE_CERT_END"] = CertEndDate(now + (2 * 86400) + 3600),
+            };
+
+            var result = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(2, github.Issues.Count);
+            Assert.Contains(github.Issues, issue => issue.Title == "Scheduled run missing: mutation.yml");
+            Assert.Contains(github.Issues, issue => issue.Title == "TLS certificate expiring or unreadable");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_certificate_check_that_cannot_run_still_opens_an_issue()
+    {
+        await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-certs-bad-");
+
+        try
+        {
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            foreach (var name in ScheduledWorkflows)
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
+
+            var progress = WriteProgress(directory.FullName, "2026-12-15");
+            var env = new Dictionary<string, string>
+            {
+                ["NOW_EPOCH"] = now.ToString(CultureInfo.InvariantCulture),
+                ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
+                ["RMA_WEB_HOST"] = "bad host",
+            };
+
+            var result = await RunScriptAsync(github, ["watchdog"], env);
+
+            Assert.Equal(0, result.ExitCode);
+            var issue = Assert.Single(github.Issues);
+            Assert.Equal("TLS certificate expiring or unreadable", issue.Title);
+            Assert.Contains("could not run (exit 2)", issue.Body, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static Dictionary<string, string> WatchdogEnvironment(string directory, long now)
     {
         var progress = WriteProgress(directory, "2026-12-15");
@@ -289,6 +432,30 @@ public sealed class NightlyAlertWorkflowTests
             ["NOW_EPOCH"] = now.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["HANDOVER_PROGRESS"] = progress.Replace('\\', '/'),
         };
+    }
+
+    private static string CertEndDate(long epoch) =>
+        DateTimeOffset.FromUnixTimeSeconds(epoch).UtcDateTime
+            .ToString("MMM d HH:mm:ss yyyy 'GMT'", CultureInfo.InvariantCulture);
+
+    private static string CreateFakeOpenSsl(string directory)
+    {
+        var path = Path.Combine(directory, "openssl");
+        File.WriteAllText(path, """
+            #!/usr/bin/env bash
+            if [ "$1" = "s_client" ]; then
+                if [ "${FAKE_CERT_FAIL:-0}" = "1" ]; then exit 1; fi
+                echo "FAKE CERT"
+                exit 0
+            fi
+            if grep -q "FAKE CERT"; then
+                echo "notAfter=${FAKE_CERT_END}"
+                exit 0
+            fi
+            exit 1
+            """.ReplaceLineEndings("\n"));
+        TestRepo.MakeExecutable(path);
+        return directory;
     }
 
     private static string WriteProgress(string directory, string date, string fileName = "progress.md")

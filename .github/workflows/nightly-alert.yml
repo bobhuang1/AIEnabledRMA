@@ -6,7 +6,8 @@ name: nightly-alert
 #   - after a scheduled run, it opens or updates one issue per failed, timed-out or cancelled
 #     workflow, and closes that issue when the workflow succeeds again;
 #   - on its own daily schedule, it checks that every scheduled workflow has a recent successful
-#     scheduled run and opens an issue when one is missing or stale.
+#     scheduled run and opens an issue when one is missing or stale, and checks the TLS
+#     certificates of RMA_WEB_HOST and RMA_MCP_HOST when those repository variables are set.
 # The logic lives in scripts/nightly-alert.sh so the tests can run it against a local GitHub stub.
 on:
   workflow_run:
@@ -18,7 +19,7 @@ on:
       - hybrid-scale-scheduled
       - restore-drill-scheduled
       - local-rehearsals-scheduled
-      types: [completed]
+    types: [completed]
   schedule:
     # 07:17 UTC, after the nightly jobs and the Monday audit have had time to finish.
     - cron: "17 7 * * *"
@@ -61,4 +62,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}
+          RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}
         run: bash ./scripts/nightly-alert.sh watchdog
