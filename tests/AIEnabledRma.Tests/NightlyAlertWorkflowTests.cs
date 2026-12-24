@@ -85,6 +85,9 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("if: success()", alert, StringComparison.Ordinal);
         Assert.Contains("bash ./scripts/nightly-alert.sh run failure", alert, StringComparison.Ordinal);
         Assert.Contains("bash ./scripts/nightly-alert.sh run success", alert, StringComparison.Ordinal);
+        // The clear step names its own workflow file so a successful run also clears the
+        // missing-run issue the watchdog opened after a failed day.
+        Assert.Contains("WORKFLOW_FILE: nightly-alert.yml", alert, StringComparison.Ordinal);
         Assert.Contains("RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", alert, StringComparison.Ordinal);
         Assert.Contains("RUN_ID: ${{ github.run_id }}", alert, StringComparison.Ordinal);
         Assert.Contains("RUN_HEAD: ${{ github.sha }}", alert, StringComparison.Ordinal);
@@ -262,6 +265,68 @@ public sealed class NightlyAlertWorkflowTests
             Assert.Equal("closed", issue.State);
             Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
             Assert.Contains("ok    nightly-alert.yml:", second.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_watchdog_success_clears_both_its_failed_run_and_missing_run_issues()
+    {
+        await using var github = new FakeGitHub();
+        var directory = Directory.CreateTempSubdirectory("rma-nightly-self-clear-");
+
+        try
+        {
+            // 2026-12-16T07:17:00Z.
+            const long now = 1797405420;
+            const string fresh = "2026-12-16T03:30:00Z";
+            const string stale = "2026-12-14T03:30:00Z";
+            var env = WatchdogEnvironment(directory.FullName, now);
+
+            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            {
+                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
+            }
+
+            // Day one failed: the failure step opens the failed-run issue.
+            var failed = await RunScriptAsync(
+                github,
+                ["run", "failure"],
+                new Dictionary<string, string>
+                {
+                    ["WORKFLOW_NAME"] = "nightly-alert",
+                    ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/failed-day",
+                    ["RUN_ID"] = "10",
+                    ["RUN_HEAD"] = "abc123",
+                });
+            Assert.Equal(0, failed.ExitCode);
+
+            // Day two runs before a success is recorded, so the watchdog opens its own missing-run issue.
+            github.Runs["nightly-alert.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/self-old")];
+            var staleRun = await RunScriptAsync(github, ["watchdog"], env);
+            Assert.Equal(0, staleRun.ExitCode);
+            Assert.Equal(2, github.Issues.Count);
+
+            // Day two succeeds: one clear step closes both titles instead of leaving one open for a day.
+            var cleared = await RunScriptAsync(
+                github,
+                ["run", "success"],
+                new Dictionary<string, string>
+                {
+                    ["WORKFLOW_NAME"] = "nightly-alert",
+                    ["WORKFLOW_FILE"] = "nightly-alert.yml",
+                    ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/good-day",
+                    ["RUN_ID"] = "11",
+                    ["RUN_HEAD"] = "def456",
+                });
+
+            Assert.Equal(0, cleared.ExitCode);
+            Assert.Contains("Scheduled run failed: nightly-alert", cleared.Output, StringComparison.Ordinal);
+            Assert.Contains("Scheduled run missing: nightly-alert.yml", cleared.Output, StringComparison.Ordinal);
+            Assert.All(github.Issues, issue => Assert.Equal("closed", issue.State));
         }
         finally
         {

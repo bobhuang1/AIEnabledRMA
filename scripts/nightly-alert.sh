@@ -15,6 +15,8 @@
 #   GITHUB_REPOSITORY   required; owner/name
 #   GITHUB_API_URL      optional; defaults to https://api.github.com (the tests point it at a stub)
 #   WORKFLOW_NAME, RUN_URL, RUN_ID, RUN_HEAD  required for `run`
+#   WORKFLOW_FILE       optional; on `run success` also close the missing-run issue for this
+#                       workflow file, so the watchdog's own recovery clears both issue titles
 #   NOW_EPOCH           optional; the watchdog's clock, in seconds since the epoch
 #   HANDOVER_PROGRESS   optional; progress log for the watchdog's drill pass check, default
 #                       progress.md at the repository root
@@ -271,6 +273,18 @@ run_mode() {
         open_or_comment "$title" "$body"
     else
         close_if_open "$title" "$body"
+
+        # After a failed watchdog day, the next watchdog run can open the watching side's own
+        # missing-run issue before this clear step runs. Clear both titles in the same run so the
+        # issue is not left open for a day while the workflow is healthy again.
+        if [ -n "${WORKFLOW_FILE:-}" ]; then
+            close_if_open "Scheduled run missing: ${WORKFLOW_FILE}" "$(printf '%s\n' \
+                "The scheduled workflow '${WORKFLOW_NAME}' succeeded and the missing-run alert is cleared." \
+                "" \
+                "- Workflow: ${WORKFLOW_FILE}" \
+                "- Run: ${RUN_URL:-unknown}" \
+                "- Time: $(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+        fi
     fi
 }
 
