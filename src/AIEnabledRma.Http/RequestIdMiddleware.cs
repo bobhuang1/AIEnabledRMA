@@ -1,17 +1,19 @@
 using AIEnabledRma.Domain.Abstractions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
-namespace AIEnabledRma.Web.Security;
+namespace AIEnabledRma.Http;
 
 /// <summary>
-/// Gives every Web request one id and puts it on the response, in the log scope and in
-/// <see cref="HttpContext.Items"/> for the controllers and services below.
+/// Gives every HTTP request across Web, MCP and RAG one id and puts it on the response, in the
+/// log scope and in <see cref="HttpContext.Items"/> for the controllers and services below.
 /// </summary>
 /// <remarks>
-/// Registered before the security-header middleware so the error page, a static file and a
-/// capability page all carry the header. The log scope is ambient, so every log line written while
-/// the request runs (triage, retrieval, the model provider and the audit writes) names the same id
-/// without each of them having to pass it along.
+/// In Web it is registered before the security-header middleware so the error page, a static file
+/// and a capability page all carry the header. In MCP it runs before every refusal path, and in
+/// RAG it runs before the operational endpoints. The log scope is ambient, so every log line
+/// written while the request runs (triage, retrieval, the model provider and the audit writes)
+/// names the same id without each of them having to pass it along.
 /// </remarks>
 public sealed class RequestIdMiddleware(RequestDelegate next, ILogger<RequestIdMiddleware> logger)
 {
@@ -36,11 +38,4 @@ public sealed class RequestIdMiddleware(RequestDelegate next, ILogger<RequestIdM
             await next(context);
         }
     }
-}
-
-/// <summary>Reads the id the <see cref="RequestIdMiddleware"/> stored for this request.</summary>
-public sealed class HttpContextRequestContext(IHttpContextAccessor accessor) : IRequestContext
-{
-    public string? RequestId =>
-        accessor.HttpContext?.Items[AIEnabledRma.Domain.Abstractions.RequestId.ItemKey] as string;
 }

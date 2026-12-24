@@ -1,6 +1,7 @@
 using System.Net;
 using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
+using AIEnabledRma.Http;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -75,23 +76,7 @@ public static class McpHttpHost
         // One id per HTTP request, before any refusal path: a 401, a refused origin and a tool
         // call all carry it on the response and in the log scope, and the tool audit row reads it
         // from HttpContext.Items through HttpContextRequestContext.
-        app.Use(async (context, next) =>
-        {
-            var id = RequestId.Resolve(context.Request.Headers[RequestId.HeaderName]);
-            context.TraceIdentifier = id;
-            context.Items[RequestId.ItemKey] = id;
-            context.Response.Headers[RequestId.HeaderName] = id;
-            context.Response.OnStarting(() =>
-            {
-                context.Response.Headers[RequestId.HeaderName] = id;
-                return Task.CompletedTask;
-            });
-
-            using (app.Logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = id }))
-            {
-                await next();
-            }
-        });
+        app.UseMiddleware<RequestIdMiddleware>();
 
         // Behind the TLS proxy the request arrives as plain http addressed to the container. The
         // discovery document and the 401 challenge name the host a client reached, so a trusted

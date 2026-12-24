@@ -50,6 +50,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AIEnabledRma.Domain\AIEnabledRma.Domain.csproj" />
+    <ProjectReference Include="..\AIEnabledRma.Http\AIEnabledRma.Http.csproj" />
     <ProjectReference Include="..\AIEnabledRma.Data\AIEnabledRma.Data.csproj" />
   </ItemGroup>
 

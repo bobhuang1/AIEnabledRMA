@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AIEnabledRma.Domain\AIEnabledRma.Domain.csproj" />
+    <ProjectReference Include="..\AIEnabledRma.Http\AIEnabledRma.Http.csproj" />
     <ProjectReference Include="..\AIEnabledRma.Privacy\AIEnabledRma.Privacy.csproj" />
     <!-- No Data project: this host opens PostgreSQL through Npgsql and applies the shared Production
          database rule from Domain, so its image carries no ORM. PublishLayoutTests asserts the

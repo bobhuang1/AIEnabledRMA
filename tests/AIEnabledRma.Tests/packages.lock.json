@@ -554,11 +554,18 @@
           "Microsoft.Extensions.Options": "[10.0.12, )"
         }
       },
+      "aienabledrma.http": {
+        "type": "Project",
+        "dependencies": {
+          "AIEnabledRma.Domain": "[1.0.0, )"
+        }
+      },
       "aienabledrma.mcp": {
         "type": "Project",
         "dependencies": {
           "AIEnabledRma.Data": "[1.0.0, )",
           "AIEnabledRma.Domain": "[1.0.0, )",
+          "AIEnabledRma.Http": "[1.0.0, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.16, )",
           "ModelContextProtocol": "[2.2.0, )",
           "ModelContextProtocol.AspNetCore": "[2.2.0, )"
@@ -574,6 +581,7 @@
         "type": "Project",
         "dependencies": {
           "AIEnabledRma.Domain": "[1.0.0, )",
+          "AIEnabledRma.Http": "[1.0.0, )",
           "AIEnabledRma.Privacy": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }
@@ -592,6 +600,7 @@
           "AIEnabledRma.Ai": "[1.0.0, )",
           "AIEnabledRma.Data": "[1.0.0, )",
           "AIEnabledRma.Domain": "[1.0.0, )",
+          "AIEnabledRma.Http": "[1.0.0, )",
           "AIEnabledRma.Privacy": "[1.0.0, )",
           "AIEnabledRma.Rag": "[1.0.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.16, )"

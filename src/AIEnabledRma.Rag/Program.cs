@@ -1,6 +1,7 @@
 using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Configuration;
+using AIEnabledRma.Http;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Knowledge;
 
@@ -45,24 +46,9 @@ var app = builder.Build();
 // working tree that, inside the image, has no history in it.
 app.Logger.LogInformation("AIEnabledRma.Rag revision {Revision}", BuildRevision.Value);
 
-// One id per request, on the response and in the log scope, matching the Web host's rule.
-app.Use(async (context, next) =>
-{
-    var id = RequestId.Resolve(context.Request.Headers[RequestId.HeaderName]);
-    context.TraceIdentifier = id;
-    context.Items[RequestId.ItemKey] = id;
-    context.Response.Headers[RequestId.HeaderName] = id;
-    context.Response.OnStarting(() =>
-    {
-        context.Response.Headers[RequestId.HeaderName] = id;
-        return Task.CompletedTask;
-    });
-
-    using (app.Logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = id }))
-    {
-        await next();
-    }
-});
+// One id per request, on the response and in the log scope, from the same middleware the Web
+// and MCP hosts use.
+app.UseMiddleware<RequestIdMiddleware>();
 
 // Stays open: a liveness probe that says nothing about the corpus. Everything else below is
 // operational, and sits behind RagAdminGate.

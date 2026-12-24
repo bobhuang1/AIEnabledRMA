@@ -5,8 +5,8 @@ using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Domain.Triage;
+using AIEnabledRma.Http;
 using AIEnabledRma.Privacy;
-using AIEnabledRma.Web.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -121,12 +121,10 @@ public sealed class RequestIdTests
         var accessor = new HttpContextAccessor { HttpContext = context };
 
         Assert.Equal("context-request-01", new HttpContextRequestContext(accessor).RequestId);
-        Assert.Equal("context-request-01", new AIEnabledRma.Mcp.HttpContextRequestContext(accessor).RequestId);
 
         accessor.HttpContext = null;
 
         Assert.Null(new HttpContextRequestContext(accessor).RequestId);
-        Assert.Null(new AIEnabledRma.Mcp.HttpContextRequestContext(accessor).RequestId);
     }
 
     [Fact]

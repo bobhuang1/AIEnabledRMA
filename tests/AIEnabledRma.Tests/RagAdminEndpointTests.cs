@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Rag;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -108,6 +109,31 @@ public sealed class RagAdminEndpointTests
 
         Assert.Equal("status", property.Name);
         Assert.Equal("ok", property.Value.GetString());
+    }
+
+    [Fact]
+    public async Task A_request_id_header_is_echoed_and_an_invalid_one_is_replaced()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new RagFactory(adminKey: null, peer: Loopback);
+        using var client = factory.CreateClient();
+
+        using var valid = new HttpRequestMessage(HttpMethod.Get, "/health");
+        valid.Headers.Add(RequestId.HeaderName, "rag-health-request-01");
+        using var answered = await client.SendAsync(valid, ct);
+
+        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        Assert.Equal(
+            "rag-health-request-01",
+            Assert.Single(answered.Headers.GetValues(RequestId.HeaderName)));
+
+        using var invalid = new HttpRequestMessage(HttpMethod.Get, "/health");
+        invalid.Headers.Add(RequestId.HeaderName, "bad/id");
+        using var replaced = await client.SendAsync(invalid, ct);
+
+        var generated = Assert.Single(replaced.Headers.GetValues(RequestId.HeaderName));
+        Assert.True(RequestId.IsAccepted(generated));
+        Assert.NotEqual("bad/id", generated);
     }
 
     [Fact]

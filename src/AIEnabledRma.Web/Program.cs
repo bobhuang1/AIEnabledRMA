@@ -8,6 +8,7 @@ using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Triage;
+using AIEnabledRma.Http;
 using AIEnabledRma.Privacy;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Knowledge;
