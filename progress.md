@@ -6615,3 +6615,32 @@ work is committed on the local branch and not pushed.
   leaks found.
 - **Combined log:** `artifacts/verify-all-20261224T191657Z-1715.log` (suite and secrets, exit 0,
   wall time 2526 s).
+
+### 2026-12-24 (code review fixes: manifest verification, nightly clear, timeline arguments, shard parsing)
+
+- **Review fixes.** Closed the code review findings on `follow-ups-9`:
+  - `scripts/release-manifest.sh --verify` now requires each image to name `rma-scan-<name>:local`
+    with a `sha256:` 64-hex ID and a 64-hex SBOM hash. A GitHub Actions manifest must use the
+    `push` or `workflow_dispatch` event, the tag ref `refs/tags/<tag>`, a numeric run id and
+    attempt, and a run URL that matches the repository and run id. The release workflow pins
+    `GITHUB_REF` to the tag ref on the manifest write step, so a manual run records the tag ref.
+  - The nightly-alert clear step runs only on a scheduled run and passes `RUN_URL`, `RUN_ID` and
+    `RUN_HEAD`, so the closing comment names the recovery run. The watchdog script skips its own
+    stale check on a scheduled run, where that clear step owns the recovery, so it does not open
+    and close the missing-run issue in the same run. A manual run still checks the schedule itself.
+  - `DbAdmin request-timeline` argument parsing moved to `RequestTimelineReport.ParseArguments`
+    and has a test: `--json` in any order, a mistyped `--` flag, a missing or invalid id.
+    `RequestId.IsAccepted` uses `\z`, so a trailing newline is refused. Removed the pass-through
+    `RequestTimelineReport.IsAccepted`.
+  - `scripts/test-shard.sh` refuses a test-name line it cannot parse instead of skipping it.
+  - `MigrationRollbackTests` no longer pins the request-id migration as the newest migration.
+  - README and `docs/operations.md` state the manifest provenance rules exactly.
+  - Workflow tests extract the step block they assert on, and the release dry-run guards are
+    asserted per step. `release-evidence.yml` uses CRLF in the working tree like its siblings.
+- **Focused tests:** 59 tests in the six affected classes passed in Docker with PostgreSQL.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 with these changes: **1440 tests passed,
+  0 failed, 0 skipped**; the dependency audit is clean. Test time 14.95 min.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 510 commits scanned, no
+  leaks found.
+- **Combined log:** `artifacts/verify-all-20261224T220011Z-1139.log` (suite and secrets, exit 0,
+  wall time 1223 s).
