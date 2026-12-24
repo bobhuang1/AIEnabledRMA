@@ -6545,3 +6545,26 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite` exited 0 on `6a49b22`: **1344 tests passed, 0 failed,
   0 skipped**; the dependency audit is clean. Wall time 1416 s (23 min 36 s). Log:
   `artifacts/verify-all-20261223T224753Z-1085818.log`.
+### 2026-12-24 (nine ranked follow-ups and PR check fixes)
+
+- **Changes.** Nine follow-ups: `scripts/verify-all.sh` now runs `suite`, `auth`, `images`,
+  `restore`, `secrets` and `release`; `scripts/with-age.sh` pins the SHA-256 of the three age
+  v1.4.0 archives; release evidence workflow, manifest, SBOM upload and optional cosign signing;
+  Dependabot Docker ecosystems for the four Dockerfiles; CodeQL workflow for C# and
+  JavaScript/TypeScript; AI provider daily cap and circuit breaker with `rma_chat_refusals_total`
+  and the `RmaProviderCallsRefused` alert; TLS certificate expiry check in the nightly watchdog;
+  request IDs through Web, MCP, RAG, triage refusals and MCP tool calls with the `AddRequestIds`
+  migration; four CI test shards behind the required `build-and-test` aggregate job. Also fixed
+  the PR #27 check failures: updated the aspnet:10.0 base digest to the image with the fixed
+  shadow-utils package, and made the Prometheus work directory readable by promtool. Tests
+  normalize raw-string env files to LF for Linux preflight checks, and the scope mutation filter
+  includes the new tests that construct `ScopeGuard`.
+- **Evidence.** Focused Release build with `-warnaserror` clean; targeted tests for the fixes
+  pass; `scripts/verify-alerts.sh` exit 0; `scripts/test-shard.sh` splits the real
+  `--list-tests` output into 35/36/35/35 classes with no missing or duplicate class; CodeQL SHA
+  and age checksums checked against GitHub.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `dcc1aea`: **1410 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1018 s (16 min 58 s). Log:
+  `artifacts/verify-all-20261224T023227Z-1573.log`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on `dcc1aea`: 491 commits scanned, no leaks
+  found. Wall time 28 s. Log: `artifacts/verify-all-20261224T024936Z-1522.log`.
