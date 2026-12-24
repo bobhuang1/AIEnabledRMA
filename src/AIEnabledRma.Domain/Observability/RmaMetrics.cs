@@ -88,8 +88,27 @@ public static class RmaMetrics
     /// <summary>The model call threw; the duration histogram's label.</summary>
     public const string ChatFailed = "failed";
 
+    /// <summary>The daily call cap refused the model call; no provider call was made.</summary>
+    public const string RefusalDailyCap = "daily-cap";
+
+    /// <summary>The provider failed repeatedly and the breaker paused calls for its cooldown.</summary>
+    public const string RefusalCircuitOpen = "circuit-open";
+
+    /// <summary>Every reason the provider guard can refuse a model call.</summary>
+    public static readonly string[] ChatRefusalReasons = [RefusalDailyCap, RefusalCircuitOpen];
+
     /// <summary>Every result a model call can end with.</summary>
     public static readonly string[] ChatResults = [ChatOk, ChatFailed];
+
+    /// <summary>
+    /// Model calls the guard refused before reaching the provider, by reason. A refusal still ends
+    /// in the fail-closed fallback, so the alert on this counter is what tells an operator that the
+    /// provider is not being asked rather than answering badly.
+    /// </summary>
+    public static readonly Counter<long> ChatRefusals = Meter.CreateCounter<long>(
+        "rma.chat.refusals",
+        "{call}",
+        "Model calls refused before reaching the provider, by reason.");
 
     /// <summary>The two halves of a provider's reported usage.</summary>
     public static readonly string[] ChatDirections = ["prompt", "completion"];
@@ -200,6 +219,10 @@ public static class RmaMetrics
     /// <summary>Counts one request that fell back to the in-process rate-limit counter.</summary>
     public static void RecordRateLimitFallback() => RateLimitFallbacks.Add(1);
 
+    /// <summary>Counts one model call the guard refused before it reached the provider.</summary>
+    public static void RecordChatRefusal(string reason) =>
+        ChatRefusals.Add(1, new KeyValuePair<string, object?>("reason", reason));
+
     /// <summary>Counts one customer notification that failed, by the stage that failed.</summary>
     public static void RecordNotificationFailure(string stage) =>
         NotificationFailures.Add(1, new KeyValuePair<string, object?>("stage", stage));
@@ -264,6 +287,11 @@ public static class RmaMetrics
         }
 
         RateLimitFallbacks.Add(0);
+
+        foreach (var reason in ChatRefusalReasons)
+        {
+            ChatRefusals.Add(0, new KeyValuePair<string, object?>("reason", reason));
+        }
 
         foreach (var stage in NotificationStages)
         {

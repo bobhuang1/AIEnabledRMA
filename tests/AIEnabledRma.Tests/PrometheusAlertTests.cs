@@ -41,7 +41,7 @@ public sealed class PrometheusAlertTests
 
         Assert.NotEmpty(named);
 
-        // The five counters, each by its own name, so a rules file that lost one is a failure
+        // The six counters, each by its own name, so a rules file that lost one is a failure
         // rather than a shorter list.
         foreach (var counter in new[]
                  {
@@ -50,6 +50,7 @@ public sealed class PrometheusAlertTests
                      "rma.payments.failures",
                      "rma.notifications.failures",
                      "rma.rate_limit.fallbacks",
+                     "rma.chat.refusals",
                  })
         {
             Assert.Contains($"\"{counter}\"", metrics, StringComparison.Ordinal);
@@ -118,7 +119,11 @@ public sealed class PrometheusAlertTests
         var emitted = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
             ["outcome"] = ParseArray(metrics, "Outcomes", constants),
-            ["reason"] = ParseArray(metrics, "RetrievalFallbackReasons", constants),
+            ["reason"] =
+            [
+                .. ParseArray(metrics, "RetrievalFallbackReasons", constants),
+                .. ParseArray(metrics, "ChatRefusalReasons", constants),
+            ],
             // `stage` is shared by the payment counter and the notification counter.
             ["stage"] =
             [
@@ -247,8 +252,8 @@ public sealed class PrometheusAlertTests
         // One rule per counter, one for the model's own wait and one each for the review-queue and
         // overdue knowledge-review gauges, so a rule that stops existing is a missing alert and not
         // a shorter file: triage, retrieval, payment, notification, rate-limit fallback, slow
-        // provider, review backlog, overdue review.
-        Assert.Equal(8, alerts.Count);
+        // provider, provider refusals, review backlog, overdue review.
+        Assert.Equal(9, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {

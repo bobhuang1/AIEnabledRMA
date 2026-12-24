@@ -97,6 +97,26 @@ groups:
             `RmaTriageFailing` when calls start to time out, and rma.chat.tokens shows what the slow
             calls are costing.
 
+      # rma.chat.refusals{reason=...}: the guard refused a model call before it reached the
+      # provider. daily-cap means today's allowance is spent; circuit-open means the provider failed
+      # repeatedly and calls are paused for the cooldown. Both end in the fail-closed fallback, so
+      # five minutes of refusals is an outage an operator must see, while one request hitting the
+      # cap at midnight does not page anyone.
+      - alert: RmaProviderCallsRefused
+        expr: sum by (reason) (rate(rma_chat_refusals_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: AI provider calls are being refused ({{ $labels.reason }})
+          description: >-
+            At least one model call per minute on average over 15 minutes was refused before it
+            reached the provider ({{ $labels.reason }}). daily-cap means the daily call cap is
+            reached; circuit-open means the provider failed repeatedly and calls are paused for
+            the cooldown. Triage falls back to human review while calls are refused. Read "Signs
+            that the pack is healthy" in docs/operations.md and check
+            `docker compose logs web --tail 50`.
+
       # rma.notifications.failures{stage=...}: a customer message that could not be sent. The
       # outbox stores the row first, so a failure at `smtp` is a delivery that will be retried
       # until the attempt limit and a failure at `outbox` is a row that could not even be stored.
