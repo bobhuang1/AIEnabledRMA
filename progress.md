@@ -6596,3 +6596,22 @@ work is committed on the local branch and not pushed.
   leaks found. Wall time 27 s.
 - **Combined log:** `artifacts/verify-all-20261224T043325Z-475.log` (three gates, exit 0, wall time
   1484 s).
+
+### 2026-12-24 (brainstorm follow-ups: attestation verify, dry run, watchdog clear, secrets, rollback, provenance, cache, timeline JSON)
+
+- **Follow-ups.** The release workflow now verifies every attestation with `gh attestation verify`,
+  and its `dry_run` input builds, attests and verifies the files on disk without touching a
+  release. `release-manifest.sh --verify` also checks the provenance block (builder, repository,
+  workflow run URL). A successful watchdog run clears both its failed-run issue and its own
+  missing-run issue. `DATAVERSE_CLIENT_SECRET`, `SMTP_USERNAME` and `SMTP_PASSWORD` are classified
+  in `ExampleSettingsTests`, and `ProductionConfiguration` refuses the SMTP placeholders by name.
+  `MigrationRollbackTests` rolls back and re-applies whatever the newest migration is, with the
+  request-id column and index check kept separately. The Trivy database cache uses one key per
+  ISO week, so the cache history stays bounded. `DbAdmin request-timeline <id> --json` writes the
+  same rows as one compact object.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the working tree with these changes:
+  **1437 tests passed, 0 failed, 0 skipped**; the dependency audit is clean. Suite time 32.35 min.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 503 commits scanned, no
+  leaks found.
+- **Combined log:** `artifacts/verify-all-20261224T191657Z-1715.log` (suite and secrets, exit 0,
+  wall time 2526 s).

@@ -134,8 +134,8 @@ for review, exits non-zero when any are due), `kb-mark-reviewed` (update an arti
 and `REVIEWED.sha256` in one step, dry run by default), `kb-cases` (turn resolved support cases
 into knowledge, dry run by default; publishing needs the approved case keys), `weekly-digest`
 (print open review items and failed customer messages, optionally queue one weekly email), and
-`gaps` (rank refused questions by shared words), and `request-timeline <request-id>` (one view of
-triage refusals and MCP audit rows for that request id).
+`gaps` (rank refused questions by shared words), and `request-timeline <request-id> [--json]`
+(one view of triage refusals and MCP audit rows for that request id; `--json` writes one object).
 
 ### Retention
 
@@ -341,10 +341,12 @@ in the log scope and in stored audit rows, so one request can be followed across
 `request-timeline <request-id>` prints every stored audit row that carries one id, oldest first:
 triage refusals (the model-side trail) and MCP tool calls. Model calls are not stored as separate
 rows. The command only reads. It exits 2 for an id it does not accept (8 to 64 letters, digits,
-`.`, `_` or `-`), and prints `(none)` when no row carries the id.
+`.`, `_` or `-`), and prints `(none)` when no row carries the id. `--json` writes the same rows as
+one compact line with `request_id` and `entries` (`at`, `source`, `summary`), like `stats --json`.
 
 ```bash
 dotnet run --project tools/DbAdmin -- request-timeline 8f3c2a91
+dotnet run --project tools/DbAdmin -- request-timeline 8f3c2a91 --json
 ```
 
 ### Database backups
@@ -1003,7 +1005,7 @@ repository token:
 - The watchdog watches itself. `nightly-alert.yml` is on its own check list, and a failed watchdog
   run reports itself from a step in the same workflow. It does not use `workflow_run` for itself,
   because that would start another run after each failure and could loop. A successful watchdog run
-  clears the issue.
+  clears both its failed-run issue and its own missing-run issue.
 
 ## Dependency updates
 
@@ -1054,9 +1056,12 @@ four images, writes `artifacts/release-manifest.json` (tag, commit, workflow pro
 image ID and revision label, and each SBOM SHA-256), and attaches the manifest and the four
 CycloneDX SBOMs to the GitHub Release for that tag. The workflow signs the manifest and SBOMs as
 build provenance with GitHub artifact attestations, using its own OIDC identity and no repository
-secret; check one with `gh attestation verify <file> --repo <owner/name>`. Then it downloads the
-attached assets and runs `scripts/release-manifest.sh --verify <tag>`, which checks the tag, the
-commit, the four images and every SBOM hash. To do the same on a host:
+secret; check one with `gh attestation verify <file> --repo <owner/name>`, and the workflow runs
+that check itself for every attached file. Then it downloads the attached assets and runs
+`scripts/release-manifest.sh --verify <tag>`, which checks the tag, the commit, the four images,
+every SBOM hash and the provenance block (repository and run URL). A manual run with the
+`dry_run` input does the build, attestation and checks on disk without touching a release. To do
+the same on a host:
 `KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
 `scripts/release-manifest.sh --verify <tag>`. Create a signed tag with
 `scripts/sign-release-tag.sh <tag>`, which uses the operator's own git signing key. Set the

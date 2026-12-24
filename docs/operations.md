@@ -118,7 +118,8 @@ dotnet run --project tools/DbAdmin -- request-timeline <request-id>
 The command prints the triage refusals and MCP tool calls for that id, oldest first. It only
 reads. Model calls are not stored as separate rows: a refusal is the model-side trail, and the
 host log holds the call details. It exits 2 for an id it does not accept (8 to 64 letters, digits,
-`.`, `_` or `-`).
+`.`, `_` or `-`). Add `--json` for the same rows as one compact object (`request_id` and
+`entries` with `at`, `source` and `summary`), like `stats --json`.
 
 The browser half is a test, not a script: `BrowserChatTests` starts the built Web host on a loopback
 port, opens the customer pages in a Chromium-based browser the machine already has, fills the start
@@ -235,8 +236,8 @@ Scheduled GitHub workflows use the same goal without an Alertmanager:
 `.github/workflows/nightly-alert.yml` and `scripts/nightly-alert.sh` open or comment on one issue
 per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
 or stale successful runs, including the weekly CodeQL scan. The watchdog also checks `nightly-alert.yml` itself. A failed
-watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes it; it does not
-use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token. Host-side backup alerts also skip
+watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes both that issue and
+its own missing-run issue; it does not use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token. Host-side backup alerts also skip
 Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
 `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
@@ -956,11 +957,13 @@ attestations, using its OIDC identity and no repository secret. Check an asset w
 gh attestation verify release-manifest.json --repo <owner/name>
 ```
 
-After the upload, the workflow downloads the attached release assets and runs
-`scripts/release-manifest.sh --verify <tag>`. The check proves that the tag, the commit, the four
-images and every SBOM hash match what was built. To do the same on a host:
+The workflow runs the same check itself for every attached file. After the upload, it downloads
+the attached release assets and runs `scripts/release-manifest.sh --verify <tag>`. The check
+proves that the tag, the commit, the four images, every SBOM hash and the provenance block
+(repository and workflow run URL) match what was built. To do the same on a host:
 `KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
-`scripts/release-manifest.sh --verify <tag>`.
+`scripts/release-manifest.sh --verify <tag>`. A manual workflow run with the `dry_run` input
+builds, attests and verifies the files on disk without creating or changing a GitHub Release.
 
 A tag signing key is never stored in this repository. Create a signed release tag with your own
 git signing key:
