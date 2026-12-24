@@ -353,14 +353,36 @@ public sealed class ReleaseEvidenceTests
         Assert.Contains("name: Verify the manifest and SBOMs on disk (dry run)", workflow, StringComparison.Ordinal);
         Assert.Contains("cp artifacts/release-manifest.json \"$dir/\"", workflow, StringComparison.Ordinal);
 
-        // The release steps are the only ones the dry run skips; the upload and attestation steps
-        // stay unconditional so the dry run proves them too.
-        var uploadStep = workflow.IndexOf("name: Attach the manifest and SBOMs to the GitHub Release", StringComparison.Ordinal);
-        Assert.True(uploadStep >= 0, "the attach step is missing.");
+        // A manual run checks out the tag, but github.ref stays the dispatched branch, so the
+        // write step pins the tag ref the manifest verify step requires.
+        var writeStep = StepBlock(workflow, "Write the release manifest");
         Assert.Contains(
-            "if: ${{ !inputs.dry_run }}",
-            workflow[uploadStep..workflow.IndexOf("name: Verify the manifest and SBOMs on disk", StringComparison.Ordinal)],
+            "GITHUB_REF: refs/tags/${{ github.event.inputs.tag || github.ref_name }}",
+            writeStep,
             StringComparison.Ordinal);
+
+        // The two release steps are the only ones that create, upload or download the release, and
+        // both carry the dry-run guard. The attestation and dry-run verify steps stay unconditional.
+        var attachStep = StepBlock(workflow, "Attach the manifest and SBOMs to the GitHub Release");
+        Assert.Contains("if: ${{ !inputs.dry_run }}", attachStep, StringComparison.Ordinal);
+        Assert.Contains("gh release create", attachStep, StringComparison.Ordinal);
+        Assert.Contains("gh release upload", attachStep, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(workflow, "gh release create").OfType<Match>());
+        Assert.Single(Regex.Matches(workflow, "gh release upload").OfType<Match>());
+
+        var attachedVerifyStep = StepBlock(
+            workflow,
+            "Verify the attached manifest against the attached SBOMs and built images");
+        Assert.Contains("if: ${{ !inputs.dry_run }}", attachedVerifyStep, StringComparison.Ordinal);
+        Assert.Contains("gh release download", attachedVerifyStep, StringComparison.Ordinal);
+
+        var diskVerifyStep = StepBlock(workflow, "Verify the manifest and SBOMs on disk (dry run)");
+        Assert.Contains("if: ${{ inputs.dry_run }}", diskVerifyStep, StringComparison.Ordinal);
+        Assert.DoesNotContain("gh release", diskVerifyStep, StringComparison.Ordinal);
+
+        var attestationStep = StepBlock(workflow, "Verify the attestation of the manifest and SBOMs");
+        Assert.DoesNotContain("\n        if:", attestationStep, StringComparison.Ordinal);
+        Assert.Contains("gh attestation verify", attestationStep, StringComparison.Ordinal);
 
         foreach (Match match in Regex.Matches(workflow, @"uses:\s*(\S+)"))
         {
@@ -436,6 +458,96 @@ public sealed class ReleaseEvidenceTests
                 fixture.Env);
             Assert.Equal(1, builderExit);
             Assert.Contains("builder 'someone-else'", builderError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(fixture.Directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_release_manifest_verify_mode_refuses_loose_provenance_and_a_foreign_image_reference()
+    {
+        var fixture = WriteManifest("rma-release-verify-loose-");
+
+        try
+        {
+            var manifest = File.ReadAllText(fixture.Manifest);
+
+            void Refuses(string changedManifest, string expectedError)
+            {
+                Assert.NotEqual(manifest, changedManifest);
+                File.WriteAllText(fixture.Manifest, changedManifest);
+                var (exit, _, error) = TestRepo.RunScript(
+                    "scripts/release-manifest.sh",
+                    ["--verify", "v1.2.3"],
+                    fixture.Env);
+                Assert.Equal(1, exit);
+                Assert.Contains(expectedError, error, StringComparison.Ordinal);
+            }
+
+            // An image reference other than the local rma-scan-<name>:local build.
+            Refuses(
+                manifest.Replace(
+                    "\"image\" : \"rma-scan-web:local\"",
+                    "\"image\" : \"evil:latest\"",
+                    StringComparison.Ordinal),
+                "manifest image 'web' names 'evil:latest'");
+
+            // An image id that is not a sha256 digest.
+            Refuses(
+                manifest.Replace(
+                    "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "sha256:not-a-digest",
+                    StringComparison.Ordinal),
+                "manifest image 'web' id is not a sha256 digest");
+
+            // An SBOM hash that is not 64 lowercase hex characters.
+            var webHash = Regex.Match(
+                manifest,
+                "\"sbom_sha256\" : \"([0-9a-f]{64})\"");
+            Assert.True(webHash.Success, "the fixture has no SBOM hash.");
+            Refuses(
+                manifest.Replace(
+                    webHash.Value,
+                    "\"sbom_sha256\" : \"ABC\"",
+                    StringComparison.Ordinal),
+                "manifest image 'web' sbom_sha256 is not a SHA-256 hex digest");
+
+            // A non-push event on a release evidence manifest.
+            Refuses(
+                manifest.Replace(
+                    "\"event\" : \"push\"",
+                    "\"event\" : \"pull_request\"",
+                    StringComparison.Ordinal),
+                "manifest provenance event 'pull_request' is not push or workflow_dispatch");
+
+            // A branch ref instead of the release tag ref.
+            Refuses(
+                manifest.Replace(
+                    "\"ref\" : \"refs/tags/v1.2.3\"",
+                    "\"ref\" : \"refs/heads/main\"",
+                    StringComparison.Ordinal),
+                "manifest provenance ref 'refs/heads/main' does not match 'refs/tags/v1.2.3'");
+
+            // A run id that is not numeric, even though the URL still matches it.
+            var badRunId = manifest.Replace(
+                "\"workflow_run_id\" : \"42\"",
+                "\"workflow_run_id\" : \"42/attempts/1\"",
+                StringComparison.Ordinal);
+            badRunId = badRunId.Replace(
+                "/actions/runs/42\"",
+                "/actions/runs/42/attempts/1\"",
+                StringComparison.Ordinal);
+            Refuses(badRunId, "manifest provenance workflow_run_id '42/attempts/1' is not a run id");
+
+            // A run attempt that is not numeric.
+            Refuses(
+                manifest.Replace(
+                    "\"workflow_run_attempt\" : \"2\"",
+                    "\"workflow_run_attempt\" : \"x\"",
+                    StringComparison.Ordinal),
+                "manifest provenance workflow_run_attempt 'x' is not a run attempt");
         }
         finally
         {
@@ -695,6 +807,15 @@ public sealed class ReleaseEvidenceTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private static string StepBlock(string workflow, string name)
+    {
+        var start = workflow.IndexOf($"- name: {name}", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"the step '{name}' is missing.");
+        var next = workflow.IndexOf("\n      - ", start + 1, StringComparison.Ordinal);
+
+        return next < 0 ? workflow[start..] : workflow[start..next];
     }
 
     private static (string Directory, string SbomDir, string Manifest, Dictionary<string, string> Env) WriteManifest(

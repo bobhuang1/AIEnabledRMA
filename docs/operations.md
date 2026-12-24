@@ -959,8 +959,12 @@ gh attestation verify release-manifest.json --repo <owner/name>
 
 The workflow runs the same check itself for every attached file. After the upload, it downloads
 the attached release assets and runs `scripts/release-manifest.sh --verify <tag>`. The check
-proves that the tag, the commit, the four images, every SBOM hash and the provenance block
-(repository and workflow run URL) match what was built. To do the same on a host:
+proves that the tag, the commit, the four images (their `rma-scan-<name>:local` reference, sha256
+ID and revision), every SBOM hash and the provenance block match what was built. A GitHub Actions
+manifest must name the `push` or `workflow_dispatch` event, the tag ref `refs/tags/<tag>`, a
+numeric run id and attempt, the repository (when `GITHUB_REPOSITORY` is set) and a workflow run
+URL that matches that repository and run id. A local manifest must name its builder, repository,
+event and ref; its run fields stay empty. To do the same on a host:
 `KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
 `scripts/release-manifest.sh --verify <tag>`. A manual workflow run with the `dry_run` input
 builds, attests and verifies the files on disk without creating or changing a GitHub Release.

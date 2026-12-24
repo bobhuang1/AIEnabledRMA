@@ -12,11 +12,13 @@
 # produced the evidence, and the workflow attests the manifest and SBOMs as build provenance.
 #
 # --verify reads an existing manifest instead of writing one: the tag and commit must match, the
-# four expected images must each appear once, each SBOM hash must match the manifest, the
-# provenance block must be present and (when GITHUB_REPOSITORY is set) name that repository, a
-# GitHub Actions manifest must carry a workflow run URL that matches the repository and run id,
-# and local images (when Docker and the image are present) must have the recorded ID and revision
-# label.
+# four expected images must each appear once with their rma-scan-<name>:local reference, a sha256:
+# image ID and a SHA-256 SBOM hash, each SBOM hash must match the manifest, and the provenance
+# block must be complete (builder, repository, event and ref). A GitHub Actions manifest must also
+# name the push or workflow_dispatch event, the tag ref, a numeric run id and attempt, the
+# repository (when GITHUB_REPOSITORY is set) and a workflow run URL that matches that repository
+# and run id. Local images (when Docker and the image are present) must have the recorded ID and
+# revision label.
 # The release workflow downloads the attached release assets and runs this check, so the check
 # proves what was published matches what was built.
 #
@@ -71,6 +73,7 @@ fi
 DOCKER=${DOCKER:-docker}
 SBOM_DIR=${SBOM_DIR:-artifacts/sbom}
 MANIFEST_PATH=${MANIFEST_PATH:-artifacts/release-manifest.json}
+IMAGES=(web mcp rag dbadmin)
 
 command -v perl >/dev/null 2>&1 || { echo "release-manifest: perl is required for the JSON output." >&2; exit 2; }
 perl -MJSON::PP -e 1 >/dev/null 2>&1 || { echo "release-manifest: perl JSON::PP is required for the JSON output." >&2; exit 2; }
@@ -122,6 +125,7 @@ if [ "$mode" = verify ]; then
     if ! EXPECTED_TAG="$tag" EXPECTED_COMMIT="$revision" \
         EXPECTED_REPOSITORY="${GITHUB_REPOSITORY:-}" \
         EXPECTED_SERVER="${GITHUB_SERVER_URL:-https://github.com}" \
+        EXPECTED_IMAGES="${IMAGES[*]}" \
         perl -MJSON::PP -e '
         local $/;
         my $raw = <STDIN>;
@@ -145,7 +149,7 @@ if [ "$mode" = verify ]; then
             print STDERR "manifest has no images array\n";
             exit 1;
         }
-        my @expected = qw(web mcp rag dbadmin);
+        my @expected = split / /, $ENV{EXPECTED_IMAGES};
         my %want = map { $_ => 1 } @expected;
         my %seen;
         for my $image (@$images) {
@@ -162,8 +166,21 @@ if [ "$mode" = verify ]; then
                 print STDERR "manifest lists image \x27$name\x27 more than once\n";
                 exit 1;
             }
+            my $reference = $image->{image} // "";
+            if ($reference ne "rma-scan-$name:local") {
+                print STDERR "manifest image \x27$name\x27 names \x27$reference\x27 instead of \x27rma-scan-$name:local\x27\n";
+                exit 1;
+            }
+            if (($image->{id} // "") !~ /^sha256:[0-9a-f]{64}$/) {
+                print STDERR "manifest image \x27$name\x27 id is not a sha256 digest\n";
+                exit 1;
+            }
             if (($image->{revision} // "") ne $ENV{EXPECTED_COMMIT}) {
                 print STDERR "manifest image \x27$name\x27 revision does not match commit \x27$ENV{EXPECTED_COMMIT}\x27\n";
+                exit 1;
+            }
+            if (($image->{sbom_sha256} // "") !~ /^[0-9a-f]{64}$/) {
+                print STDERR "manifest image \x27$name\x27 sbom_sha256 is not a SHA-256 hex digest\n";
                 exit 1;
             }
             my @fields = map { defined $image->{$_} ? $image->{$_} : "" } qw(name image id revision sbom sbom_sha256);
@@ -181,7 +198,7 @@ if [ "$mode" = verify ]; then
             exit 1;
         }
         for my $field (qw(builder repository workflow_run_id workflow_run_attempt workflow_run_url event ref)) {
-            if (!exists $prov->{$field} || ref($prov->{$field})) {
+            if (!exists $prov->{$field} || !defined $prov->{$field} || ref($prov->{$field})) {
                 print STDERR "manifest provenance is missing $field\n";
                 exit 1;
             }
@@ -197,17 +214,34 @@ if [ "$mode" = verify ]; then
                 exit 1;
             }
         }
-        my $expected_repo = $ENV{EXPECTED_REPOSITORY} // "";
         if ($builder eq "github-actions") {
-            if ($expected_repo ne "" && $prov->{repository} ne $expected_repo) {
-                print STDERR "manifest provenance repository \x27$prov->{repository}\x27 does not match \x27$expected_repo\x27\n";
-                exit 1;
-            }
             for my $field (qw(workflow_run_id workflow_run_attempt workflow_run_url)) {
                 if ($prov->{$field} eq "") {
                     print STDERR "manifest provenance is missing $field\n";
                     exit 1;
                 }
+            }
+            if ($prov->{workflow_run_id} !~ /^[0-9]+$/) {
+                print STDERR "manifest provenance workflow_run_id \x27$prov->{workflow_run_id}\x27 is not a run id\n";
+                exit 1;
+            }
+            if ($prov->{workflow_run_attempt} !~ /^[0-9]+$/) {
+                print STDERR "manifest provenance workflow_run_attempt \x27$prov->{workflow_run_attempt}\x27 is not a run attempt\n";
+                exit 1;
+            }
+            if ($prov->{event} ne "push" && $prov->{event} ne "workflow_dispatch") {
+                print STDERR "manifest provenance event \x27$prov->{event}\x27 is not push or workflow_dispatch\n";
+                exit 1;
+            }
+            my $expected_ref = "refs/tags/$ENV{EXPECTED_TAG}";
+            if ($prov->{ref} ne $expected_ref) {
+                print STDERR "manifest provenance ref \x27$prov->{ref}\x27 does not match \x27$expected_ref\x27\n";
+                exit 1;
+            }
+            my $expected_repo = $ENV{EXPECTED_REPOSITORY} // "";
+            if ($expected_repo ne "" && $prov->{repository} ne $expected_repo) {
+                print STDERR "manifest provenance repository \x27$prov->{repository}\x27 does not match \x27$expected_repo\x27\n";
+                exit 1;
             }
             if ($expected_repo ne "") {
                 my $server = $ENV{EXPECTED_SERVER} // "https://github.com";
@@ -271,7 +305,7 @@ fi
 rows=$(mktemp)
 trap 'rm -f "$rows"' EXIT
 
-for name in web mcp rag dbadmin; do
+for name in "${IMAGES[@]}"; do
     image="rma-scan-$name:local"
     sbom="$SBOM_DIR/$name.cdx.json"
 

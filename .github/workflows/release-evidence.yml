@@ -104,6 +104,9 @@ jobs:
         run: ./scripts/verify-image-scan.sh
 
       - name: Write the release manifest
+        env:
+          # A manual run checks out the tag, but github.ref stays the branch it was dispatched on.
+          GITHUB_REF: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
         run: ./scripts/release-manifest.sh "$TAG"
 
       - name: Attest the manifest and SBOMs as build provenance

@@ -1058,8 +1058,10 @@ CycloneDX SBOMs to the GitHub Release for that tag. The workflow signs the manif
 build provenance with GitHub artifact attestations, using its own OIDC identity and no repository
 secret; check one with `gh attestation verify <file> --repo <owner/name>`, and the workflow runs
 that check itself for every attached file. Then it downloads the attached assets and runs
-`scripts/release-manifest.sh --verify <tag>`, which checks the tag, the commit, the four images,
-every SBOM hash and the provenance block (repository and run URL). A manual run with the
+`scripts/release-manifest.sh --verify <tag>`, which checks the tag, the commit, the four images
+(local reference, sha256 ID and revision), every SBOM hash and the provenance block: builder,
+repository, event and ref, plus a numeric run id and attempt, the tag ref and a run URL for a
+GitHub Actions manifest. A manual run with the
 `dry_run` input does the build, attestation and checks on disk without touching a release. To do
 the same on a host:
 `KEEP_IMAGES=1 scripts/verify-image-scan.sh`, `scripts/release-manifest.sh <tag>`, then
