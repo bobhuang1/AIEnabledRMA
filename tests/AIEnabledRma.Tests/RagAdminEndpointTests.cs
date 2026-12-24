@@ -241,6 +241,77 @@ public sealed class RagAdminEndpointTests
     }
 
     [Fact]
+    public async Task A_reload_audit_record_carries_the_request_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var audit = new CapturingReloadAudit();
+
+        using var factory = new RagFactory(AdminKey, peer: OffHost, reloadAudit: audit);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(RagAdminGate.HeaderName, AdminKey);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/rag/reload");
+        request.Headers.Add(RequestId.HeaderName, "rag-reload-request-01");
+        using var response = await client.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "rag-reload-request-01",
+            Assert.Single(response.Headers.GetValues(RequestId.HeaderName)));
+
+        // A reload changes what every customer is told. Without the request id on the attempt,
+        // the audit row cannot be matched to the logs of the call that caused it.
+        var attempt = Assert.Single(audit.Attempts);
+        Assert.Equal("rag-reload-request-01", attempt.RequestId);
+    }
+
+    [Fact]
+    public async Task A_retrieval_correlates_with_the_request_id_header_end_to_end()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new RagFactory(AdminKey, peer: OffHost);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(RagAdminGate.HeaderName, AdminKey);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/retrieve")
+        {
+            Content = JsonContent.Create(new { query = "screen stays black" }),
+        };
+        request.Headers.Add(RequestId.HeaderName, "rag-retrieve-request-01");
+        using var response = await client.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "rag-retrieve-request-01",
+            Assert.Single(response.Headers.GetValues(RequestId.HeaderName)));
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("rag-retrieve-request-01", json.RootElement.GetProperty("requestId").GetString());
+        Assert.True(json.RootElement.GetProperty("count").GetInt32() > 0);
+    }
+
+    [Fact]
+    public async Task A_retrieval_without_a_request_id_still_reports_the_generated_one()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new RagFactory(AdminKey, peer: OffHost);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(RagAdminGate.HeaderName, AdminKey);
+
+        using var response = await client.PostAsJsonAsync(
+            "/retrieve",
+            new { query = "screen stays black" },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var generated = Assert.Single(response.Headers.GetValues(RequestId.HeaderName));
+        Assert.True(RequestId.IsAccepted(generated));
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal(generated, json.RootElement.GetProperty("requestId").GetString());
+    }
+
+    [Fact]
     public async Task A_refused_reload_is_recorded_as_a_refusal()
     {
         var ct = TestContext.Current.CancellationToken;

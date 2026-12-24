@@ -137,6 +137,7 @@ operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder h
 
     return Results.Ok(new
     {
+        requestId = context.Items[RequestId.ItemKey] as string,
         result.CorpusOutOfScope,
         count = result.Articles.Count,
         articles = result.Articles,
@@ -164,6 +165,7 @@ operations.MapPost("/rag/reload", async (
     audit.Record(new RagReloadAttempt
     {
         AtUtc = DateTimeOffset.UtcNow,
+        RequestId = context.Items[RequestId.ItemKey] as string,
         Caller = RagAdminGate.DescribeCaller(adminKey),
         RemoteAddress = context.Connection.RemoteIpAddress?.ToString(),
         Succeeded = reloaded,

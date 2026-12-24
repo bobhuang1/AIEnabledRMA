@@ -17,6 +17,9 @@ public sealed record RagReloadAttempt
 {
     public required DateTimeOffset AtUtc { get; init; }
 
+    /// <summary>The request id the middleware resolved, so a reload can be tied to its caller's trace.</summary>
+    public string? RequestId { get; init; }
+
     /// <summary><c>admin-key</c> or <c>loopback</c>: the credential, not a person.</summary>
     public required string Caller { get; init; }
 
@@ -49,10 +52,12 @@ public sealed class LoggingRagReloadAudit(ILogger<LoggingRagReloadAudit> logger)
 {
     public void Record(RagReloadAttempt attempt) =>
         logger.LogInformation(
-            "Knowledge base reload by {Caller} from {RemoteAddress}: succeeded={Succeeded}, "
-            + "articles {ArticlesBefore} -> {ArticlesAfter}, {DurationMilliseconds} ms",
+            "Knowledge base reload by {Caller} from {RemoteAddress} for request {RequestId}: "
+            + "succeeded={Succeeded}, articles {ArticlesBefore} -> {ArticlesAfter}, "
+            + "{DurationMilliseconds} ms",
             attempt.Caller,
             attempt.RemoteAddress ?? "unknown",
+            attempt.RequestId ?? "unknown",
             attempt.Succeeded,
             attempt.ArticleCountBefore,
             attempt.ArticleCountAfter,
