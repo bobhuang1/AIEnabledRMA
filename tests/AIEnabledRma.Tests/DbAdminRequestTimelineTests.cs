@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AIEnabledRma.Data;
+using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Triage;
 using AIEnabledRma.Tools.DbAdmin;
@@ -117,11 +118,50 @@ public sealed class DbAdminRequestTimelineTests : IAsyncLifetime
     [Fact]
     public void An_id_must_match_the_accepted_request_id_shape()
     {
-        Assert.True(RequestTimelineReport.IsAccepted("request-001"));
-        Assert.False(RequestTimelineReport.IsAccepted("bad/id"));
-        Assert.False(RequestTimelineReport.IsAccepted("short"));
-        Assert.False(RequestTimelineReport.IsAccepted(new string('a', 65)));
-        Assert.False(RequestTimelineReport.IsAccepted(null));
+        Assert.True(RequestId.IsAccepted("request-001"));
+        Assert.False(RequestId.IsAccepted("bad/id"));
+        Assert.False(RequestId.IsAccepted("short"));
+        Assert.False(RequestId.IsAccepted(new string('a', 65)));
+        Assert.False(RequestId.IsAccepted(null));
+        // \z, not $: a trailing newline must not make an id acceptable.
+        Assert.False(RequestId.IsAccepted("request-001\n"));
+    }
+
+    [Fact]
+    public void The_command_line_accepts_the_id_and_json_in_any_order_and_refuses_bad_flags()
+    {
+        var plain = RequestTimelineReport.ParseArguments(["request-001"]);
+        Assert.Equal("request-001", plain.RequestId);
+        Assert.False(plain.AsJson);
+        Assert.Null(plain.Error);
+
+        var jsonAfter = RequestTimelineReport.ParseArguments(["request-001", "--json"]);
+        Assert.Equal("request-001", jsonAfter.RequestId);
+        Assert.True(jsonAfter.AsJson);
+        Assert.Null(jsonAfter.Error);
+
+        var jsonBefore = RequestTimelineReport.ParseArguments(["--json", "request-001"]);
+        Assert.Equal("request-001", jsonBefore.RequestId);
+        Assert.True(jsonBefore.AsJson);
+        Assert.Null(jsonBefore.Error);
+
+        var trimmed = RequestTimelineReport.ParseArguments(["  request-001  "]);
+        Assert.Equal("request-001", trimmed.RequestId);
+
+        // A mistyped flag exits 2 and prints the text report for nobody to parse.
+        var mistyped = RequestTimelineReport.ParseArguments(["request-001", "--jsn"]);
+        Assert.Null(mistyped.RequestId);
+        Assert.Contains("does not understand '--jsn'", mistyped.Error, StringComparison.Ordinal);
+
+        var missing = RequestTimelineReport.ParseArguments([]);
+        Assert.Contains("needs exactly one request id", missing.Error, StringComparison.Ordinal);
+
+        var extra = RequestTimelineReport.ParseArguments(["request-001", "request-002"]);
+        Assert.Contains("needs exactly one request id", extra.Error, StringComparison.Ordinal);
+
+        var badId = RequestTimelineReport.ParseArguments(["bad/id"]);
+        Assert.Null(badId.RequestId);
+        Assert.Contains("is not an accepted request id", badId.Error, StringComparison.Ordinal);
     }
 
     [Fact]

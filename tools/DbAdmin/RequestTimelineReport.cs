@@ -16,6 +16,12 @@ public sealed record RequestTimelineEntry(DateTimeOffset AtUtc, string Source, s
 public sealed record RequestTimeline(string RequestId, IReadOnlyList<RequestTimelineEntry> Entries);
 
 /// <summary>
+/// The parsed arguments of `DbAdmin request-timeline`: one accepted request id, an optional JSON
+/// flag, or the message that explains a bad command line.
+/// </summary>
+public sealed record RequestTimelineOptions(string? RequestId, bool AsJson, string? Error);
+
+/// <summary>
 /// What `DbAdmin request-timeline` prints, kept out of the top-level program so a test can pin it.
 /// </summary>
 /// <remarks>
@@ -37,7 +43,60 @@ public static class RequestTimelineReport
 
     private const int ReasonWidth = 60;
 
-    public static bool IsAccepted(string? requestId) => RequestId.IsAccepted(requestId);
+    /// <summary>
+    /// Parses the arguments after the command name. `--json` may come before or after the id, any
+    /// other `--` flag is refused so a typo cannot silently produce the text view, and the id must
+    /// be one that <see cref="RequestId.IsAccepted"/> accepts.
+    /// </summary>
+    public static RequestTimelineOptions ParseArguments(IEnumerable<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        var asJson = false;
+        var positional = new List<string>();
+
+        foreach (var arg in args)
+        {
+            if (arg.Equals("--json", StringComparison.OrdinalIgnoreCase))
+            {
+                asJson = true;
+                continue;
+            }
+
+            // A mistyped flag must not fall back to the text report: a script that asked for JSON
+            // and got padded lines parses nothing.
+            if (arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                return new(
+                    null,
+                    false,
+                    $"request-timeline does not understand '{arg}'. Use --json for the rows as one object, or nothing for the text view.");
+            }
+
+            positional.Add(arg);
+        }
+
+        if (positional.Count != 1)
+        {
+            return new(
+                null,
+                false,
+                "request-timeline needs exactly one request id, for example "
+                + "`DbAdmin request-timeline 8f3c2a91 [--json]`. It prints triage refusals and MCP audit rows for that id.");
+        }
+
+        var requestId = positional[0].Trim();
+        if (!RequestId.IsAccepted(requestId))
+        {
+            return new(
+                null,
+                false,
+                $"request-timeline: '{positional[0]}' is not an accepted request id "
+                + "(8 to 64 characters from letters, digits, '.', '_' or '-').");
+        }
+
+        return new(requestId, asJson, null);
+    }
 
     public static async Task<RequestTimeline> ReadAsync(
         RmaDbContext db,

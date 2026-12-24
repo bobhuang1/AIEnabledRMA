@@ -1041,49 +1041,17 @@ switch (command)
 
     case "request-timeline":
     {
-        var asJson = false;
-        var positional = new List<string>();
+        var parsed = RequestTimelineReport.ParseArguments(args.Skip(1));
 
-        foreach (var arg in args.Skip(1))
+        if (parsed.Error is not null)
         {
-            if (arg.Equals("--json", StringComparison.OrdinalIgnoreCase))
-            {
-                asJson = true;
-                continue;
-            }
-
-            // A mistyped flag must not fall back to the text report: a script that asked for JSON
-            // and got padded lines parses nothing.
-            if (arg.StartsWith("--", StringComparison.Ordinal))
-            {
-                Console.Error.WriteLine(
-                    $"request-timeline does not understand '{arg}'. Use --json for the rows as one object, or nothing for the text view.");
-                return 2;
-            }
-
-            positional.Add(arg);
-        }
-
-        if (positional.Count != 1)
-        {
-            Console.Error.WriteLine(
-                "request-timeline needs exactly one request id, for example "
-                + "`DbAdmin request-timeline 8f3c2a91 [--json]`. It prints triage refusals and MCP audit rows for that id.");
+            Console.Error.WriteLine(parsed.Error);
             return 2;
         }
 
-        var requestId = positional[0].Trim();
-        if (!RequestTimelineReport.IsAccepted(requestId))
-        {
-            Console.Error.WriteLine(
-                $"request-timeline: '{positional[0]}' is not an accepted request id "
-                + "(8 to 64 characters from letters, digits, '.', '_' or '-').");
-            return 2;
-        }
+        var timeline = await RequestTimelineReport.ReadAsync(db, parsed.RequestId!, CancellationToken.None);
 
-        var timeline = await RequestTimelineReport.ReadAsync(db, requestId, CancellationToken.None);
-
-        if (asJson)
+        if (parsed.AsJson)
         {
             Console.WriteLine(RequestTimelineReport.ToJson(timeline));
             return 0;

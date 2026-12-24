@@ -23,7 +23,7 @@ public static partial class RequestId
 
     private const int MinimumLength = 8;
 
-    [GeneratedRegex("^[A-Za-z0-9._-]{8,64}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{8,64}\z")]
     private static partial Regex Allowed();
 
     public static bool IsAccepted(string? value) =>
