@@ -6568,3 +6568,15 @@ work is committed on the local branch and not pushed.
   `artifacts/verify-all-20261224T023227Z-1573.log`.
 - **Gate:** `scripts/verify-all.sh secrets` exited 0 on `dcc1aea`: 491 commits scanned, no leaks
   found. Wall time 28 s. Log: `artifacts/verify-all-20261224T024936Z-1522.log`.
+
+### 2026-12-24 (review fixes and fresh gates)
+
+- **Review fixes.** Closed gaps found in the follow-up review: local `image-scan` gate, CodeQL
+  watchdog entry, release tag and image revision label checks, request-id indexes, refusal alert
+  threshold of five in 15 minutes, breaker generation tokens, browser install only on its shard,
+  and the `with-age.sh`, test environment and stale gate-list assertions.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `205d746`: **1412 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 970 s (16 min 10 s). Log:
+  `artifacts/verify-all-20261224T032701Z-1632.log`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on `205d746`: 493 commits scanned, no leaks
+  found. Wall time 30 s. Log: `artifacts/verify-all-20261224T034317Z-1142.log`.
