@@ -102,6 +102,114 @@ public sealed class GateScriptTests
         Assert.Contains("wall time: %s s; log: %s", script, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_local_gate_runs_the_secret_scan_and_the_release_rehearsal()
+    {
+        var script = Script("verify-all.sh");
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), ".github", "workflows", "secrets.yml"));
+
+        Assert.Contains("set -- suite auth images restore secrets release", script, StringComparison.Ordinal);
+        Assert.Contains("secrets) secrets ;;", script, StringComparison.Ordinal);
+        Assert.Contains("release) release ;;", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/release-rehearsal.sh", script, StringComparison.Ordinal);
+
+        // The local scan is the CI scan: same pinned scanner image, config and history range.
+        var digest = System.Text.RegularExpressions.Regex.Match(
+            workflow, @"zricethezav/gitleaks@sha256:[0-9a-f]{64}");
+        Assert.True(digest.Success, "secrets.yml no longer names a digest-pinned gitleaks image");
+        Assert.Contains(digest.Value, script, StringComparison.Ordinal);
+
+        foreach (var part in new[]
+                 {
+                     "--log-opts=--all",
+                     "--config /repo/.gitleaks.toml",
+                     "--redact",
+                     "--exit-code 1",
+                     "-e GIT_CONFIG_VALUE_0=/repo",
+                     "docker is required",
+                 })
+        {
+            Assert.Contains(part, script, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_seven_required_checks_on_main_are_workflow_jobs()
+    {
+        var root = RepositoryRoot();
+        var jobs = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in new[] { "ci.yml", "release-rehearsal.yml", "secrets.yml" })
+        {
+            foreach (var job in WorkflowJobs(File.ReadAllText(
+                         Path.Combine(root, ".github", "workflows", file))))
+            {
+                jobs.Add(job);
+            }
+        }
+
+        // The names branch protection requires on main. A rename in a workflow removes the check
+        // rather than failing it, which leaves every pull request blocked with no failing test.
+        foreach (var check in new[]
+                 {
+                     "build-and-test",
+                     "image-scan",
+                     "auth-flows",
+                     "runtime-images",
+                     "restore-drill",
+                     "release-rehearsal",
+                     "history",
+                 })
+        {
+            Assert.Contains(check, jobs);
+        }
+    }
+
+    private static IEnumerable<string> WorkflowJobs(string workflow)
+    {
+        var jobs = new List<string>();
+        var inJobs = false;
+
+        foreach (var raw in workflow.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+
+            if (line == "jobs:")
+            {
+                inJobs = true;
+                continue;
+            }
+
+            if (!inJobs)
+            {
+                continue;
+            }
+
+            if (line.Length > 0 && line[0] != ' ' && !line.StartsWith('#'))
+            {
+                break;
+            }
+
+            // A job is a two-space key under jobs; a job-level name: is four spaces.
+            if (line.Length > 3
+                && line[0] == ' '
+                && line[1] == ' '
+                && line[2] != ' '
+                && line.EndsWith(':')
+                && System.Text.RegularExpressions.Regex.IsMatch(line[2..^1], "^[A-Za-z0-9_-]+$"))
+            {
+                jobs.Add(line[2..^1]);
+            }
+            else if (line.StartsWith("    name: ", StringComparison.Ordinal))
+            {
+                jobs.Add(line[10..].Trim().Trim('"', '\''));
+            }
+        }
+
+        return jobs;
+    }
+
     /// <summary>
     /// The extra local rehearsals ran only by hand, so a path that broke from outside the repository
     /// had no schedule to notice it. This weekly job runs the same command the runbook gives, with

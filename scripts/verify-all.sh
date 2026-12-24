@@ -11,12 +11,16 @@
 #   scripts/verify-all.sh                # all gates, build-and-test first
 #   scripts/verify-all.sh suite auth     # a subset, in the order given
 #   scripts/verify-all.sh restore        # the backup drill: dump, restore, migrate, read back
+#   scripts/verify-all.sh secrets        # gitleaks over every commit and ref in this checkout
+#   scripts/verify-all.sh release        # deploy twice, roll back twice, check what the rollback promised
 #
-# `restore` is last in the default set because it is the slowest: it publishes DbAdmin and moves a
-# dump through two containers, which is minutes rather than seconds. It belongs in the set anyway.
-# Migrations here are forward-only and `reset --force` drops the database, so a dump that cannot be
-# restored into a scratch one is the failure with no other way back — and a drill nobody runs on
-# every change is a claim about the last time somebody remembered to.
+# `restore` is the slowest of the first four: it publishes DbAdmin and moves a dump through two
+# containers, which is minutes rather than seconds. It belongs in the set anyway. Migrations here
+# are forward-only and `reset --force` drops the database, so a dump that cannot be restored into a
+# scratch one is the failure with no other way back — and a drill nobody runs on every change is a
+# claim about the last time somebody remembered to. `secrets` and `release` are the other two jobs
+# branch protection requires on a pull request, so a clean local run now covers the same checks a
+# merge waits for.
 #
 # Environment:
 #   VERIFY_ALL_LOG  file that receives a copy of the output (default a new dated file under
@@ -26,6 +30,7 @@
 #              statement about which SDK the gate is about. CI installs whatever "10.0.x" resolves
 #              to, so a difference between the two is a real thing to look at, not noise.
 #   PG_IMAGE   default pgvector/pgvector:pg16 (PostgreSQL 16 with pgvector, for the knowledge-store suites)
+#   GITLEAKS_IMAGE  the secret scanner, pinned by digest; keep it in step with .github/workflows/secrets.yml
 #
 # Requirements: docker; auth and images need what their own scripts need.
 
@@ -36,6 +41,7 @@ cd "$REPO_ROOT"
 
 SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
+GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854}
 
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
@@ -202,8 +208,34 @@ restore() {
     ./scripts/restore-drill.sh
 }
 
+# The same history scan the `history` check runs on every pull request: the same pinned scanner
+# image and config, over every commit and ref in the checkout. The full history matters because a
+# credential removed by a later commit is still in the object store; a key that later reaches an
+# allowlist is why the scan prints the allowlist decision in its own output.
+secrets() {
+    step "secrets: gitleaks over every commit and ref with the pinned image"
+    command -v docker >/dev/null 2>&1 || fail "secrets" "docker is required"
+
+    MSYS2_ARG_CONV_EXCL='*' docker run --rm \
+        -e GIT_CONFIG_COUNT=1 \
+        -e GIT_CONFIG_KEY_0=safe.directory \
+        -e GIT_CONFIG_VALUE_0=/repo \
+        -v "$(hostpath "$REPO_ROOT"):/repo" \
+        "$GITLEAKS_IMAGE" \
+        detect --source /repo --log-opts=--all \
+          --config /repo/.gitleaks.toml --redact --exit-code 1 \
+        || fail "secrets" "gitleaks found a credential or could not scan; see the output above"
+}
+
+# The release rehearsal is a required check too: two deploys of one commit, a rollback and a second
+# rollback in its own compose project. It is the one path where a bad deploy can still be undone.
+release() {
+    step "release: deploy twice, roll back twice, and check what the rollback promised"
+    ./scripts/release-rehearsal.sh
+}
+
 if [ "$#" -eq 0 ]; then
-    set -- suite auth images restore
+    set -- suite auth images restore secrets release
 fi
 
 for requested in "$@"; do
@@ -212,7 +244,9 @@ for requested in "$@"; do
         auth) auth ;;
         images) images ;;
         restore) restore ;;
-        *) fail "unknown step" "$requested (expected suite, auth, images or restore)" ;;
+        secrets) secrets ;;
+        release) release ;;
+        *) fail "unknown step" "$requested (expected suite, auth, images or restore; secrets and release are also gates)" ;;
     esac
 done
 

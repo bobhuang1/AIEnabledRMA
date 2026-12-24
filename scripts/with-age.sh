@@ -12,16 +12,22 @@
 #   scripts/with-age.sh scripts/verify-all.sh restore
 #   scripts/with-age.sh scripts/restore-drill.sh
 #
+# The archive is verified against the SHA-256 of the official v1.4.0 release asset for the host's
+# platform and architecture before it is extracted. A mismatch stops the script with the expected
+# and actual digest, and an AGE_VERSION without a pinned digest is refused before the download.
+#
 # Environment:
-#   AGE_VERSION  release to download (default 1.4.0, the version the 2026-12-09 gate passed with)
+#   AGE_VERSION  release to download (default 1.4.0, the version the 2026-12-09 gate passed with);
+#                only versions with a pinned digest below are accepted
 #   TMPDIR       where the download goes (default /tmp)
 #
 # A host that already has both binaries runs the command with no download, so this is the same line
 # on a machine where age is installed and one where it is not.
 #
-# Requirements: curl (or wget), unzip on Windows or tar on Linux, and network access to
-# github.com/FiloSottile/age/releases. Install age from a package where one exists — on Debian and
-# Ubuntu, `sudo apt install age` — and this script becomes a passthrough.
+# Requirements: curl (or wget), unzip on Windows or tar on Linux, sha256sum, shasum or openssl to
+# verify the archive, and network access to github.com/FiloSottile/age/releases. Install age from a
+# package where one exists — on Debian and Ubuntu, `sudo apt install age` — and this script becomes
+# a passthrough.
 
 set -euo pipefail
 
@@ -68,6 +74,22 @@ case "$platform" in
         ;;
 esac
 
+# SHA-256 of the official v1.4.0 release assets, from
+# https://github.com/FiloSottile/age/releases/download/v1.4.0/.
+pinned_age_sha256() {
+    case "$AGE_VERSION:$platform:$architecture" in
+        1.4.0:windows:amd64) printf '%s\n' '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f' ;;
+        1.4.0:linux:amd64) printf '%s\n' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' ;;
+        1.4.0:linux:arm64) printf '%s\n' '2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436' ;;
+        *) return 1 ;;
+    esac
+}
+
+pinned=$(pinned_age_sha256) || {
+    echo "with-age: no pinned SHA-256 for age v$AGE_VERSION ($platform-$architecture); add its digest to scripts/with-age.sh or install age from a package" >&2
+    exit 1
+}
+
 if ! command -v curl >/dev/null 2>&1; then
     if command -v wget >/dev/null 2>&1; then
         downloader=wget
@@ -91,6 +113,26 @@ if [ "$downloader" = curl ]; then
 else
     wget -q -O "$archive" "$url"
 fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$archive" | awk '{print $1}' | tr 'A-F' 'a-f')
+elif command -v shasum >/dev/null 2>&1; then
+    actual=$(shasum -a 256 "$archive" | awk '{print $1}' | tr 'A-F' 'a-f')
+elif command -v openssl >/dev/null 2>&1; then
+    actual=$(openssl dgst -sha256 "$archive" | awk '{print $NF}' | tr 'A-F' 'a-f')
+else
+    echo "with-age: sha256sum, shasum or openssl is required to verify age v$AGE_VERSION" >&2
+    exit 1
+fi
+
+if [ "$actual" != "$pinned" ]; then
+    echo "with-age: SHA-256 mismatch for age v$AGE_VERSION ($platform-$architecture)" >&2
+    echo "with-age: expected $pinned" >&2
+    echo "with-age: actual   $actual" >&2
+    exit 1
+fi
+
+printf 'with-age: SHA-256 verified for age v%s (%s-%s)\n' "$AGE_VERSION" "$platform" "$architecture" >&2
 
 case "$extension" in
     zip) unzip -qo "$archive" -d "$download" ;;
