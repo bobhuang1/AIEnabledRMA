@@ -129,7 +129,12 @@ public sealed class ImageScanScriptTests
             job,
             StringComparison.Ordinal);
         Assert.Contains("path: .trivy-cache", job, StringComparison.Ordinal);
-        Assert.Contains("key: trivy-db-${{ runner.os }}-${{ github.run_number }}", job, StringComparison.Ordinal);
+        // One cache entry per ISO week, computed in a step, so the history stays bounded instead of
+        // growing by one entry for every run; old entries stop being read and expire.
+        Assert.Contains("id: trivy-week", job, StringComparison.Ordinal);
+        Assert.Contains("run: echo \"week=$(date -u +%G-W%V)\" >> \"$GITHUB_OUTPUT\"", job, StringComparison.Ordinal);
+        Assert.Contains("key: trivy-db-${{ runner.os }}-${{ steps.trivy-week.outputs.week }}", job, StringComparison.Ordinal);
+        Assert.DoesNotContain("key: trivy-db-${{ runner.os }}-${{ github.run_number }}", job, StringComparison.Ordinal);
         Assert.Contains("restore-keys:", job, StringComparison.Ordinal);
         Assert.Contains("if: steps.scope.outputs.documentation != 'true'", job, StringComparison.Ordinal);
 

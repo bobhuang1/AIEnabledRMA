@@ -448,15 +448,20 @@ jobs:
           echo "This change touches only documentation, so the steps below were skipped."
           echo "Nothing was built, tested, scanned or rehearsed in this job."
 
-      # A fresh key per run with a prefix restore: every run saves its database, and the next run
-      # restores the newest one. Trivy updates that copy itself, so a stale database cannot hide a
-      # new finding. The scanner is pinned by digest in the script; the cache only holds its data.
+      # One entry per ISO week instead of one per run: Trivy still updates the restored database
+      # online before it decides, and the old week's entry stops being read and expires, so the
+      # cache history stays bounded instead of growing by one entry for every run.
+      - name: Name this week's Trivy cache key
+        id: trivy-week
+        if: steps.scope.outputs.documentation != 'true'
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the Trivy vulnerability database
         if: steps.scope.outputs.documentation != 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .trivy-cache
-          key: trivy-db-${{ runner.os }}-${{ github.run_number }}
+          key: trivy-db-${{ runner.os }}-${{ steps.trivy-week.outputs.week }}
           restore-keys: |
             trivy-db-${{ runner.os }}-
 
