@@ -463,8 +463,10 @@ scripts/restore-drill.sh            # or: scripts/verify-all.sh restore
 ```
 
 The drill needs `age` and `age-keygen` on `PATH`. `scripts/with-age.sh` runs a command with both: when
-the host has neither, it downloads the official release archive, puts it in front of `PATH` and
-deletes it afterwards. Nothing is installed, and the same line runs on a host where age is present.
+the host has neither, it downloads the official release archive, checks it against the pinned
+SHA-256 digest for its platform, puts it in front of `PATH` and deletes it afterwards. Another
+`AGE_VERSION` is refused until its digest is added. Nothing is installed, and the same line runs on
+a host where age is present.
 
 ```bash
 scripts/with-age.sh scripts/verify-all.sh restore
@@ -477,10 +479,10 @@ sudo apt install age
 scripts/restore-drill.sh
 ```
 
-It is the last step of `scripts/verify-all.sh` and the `restore-drill` job in CI, because migrations
+It is a step of `scripts/verify-all.sh` and the `restore-drill` job in CI, because migrations
 are forward-only and `reset --force` drops the database rather than restoring it — a dump that cannot
 be restored into a scratch database is the failure with no other way back. It costs minutes rather
-than seconds (it publishes `DbAdmin` and moves a dump through two containers), so it runs last;
+than seconds (it publishes `DbAdmin` and moves a dump through two containers), so it runs near the end;
 `KEEP=1` leaves the container and the dump behind for inspection. It also runs from
 `.github/workflows/restore-drill-scheduled.yml` every night at 02:17 UTC and on demand, because a
 backup path breaks from outside the repository — a republished base image, a dump format change — on a
@@ -964,10 +966,11 @@ rules hold until someone changes the workflow on purpose:
 
 ## Dependency updates
 
-Two things here are pinned by hand and drift if nobody watches them: every action runs from a
-commit sha, and every package version lives in `Directory.Packages.props`. `.github/dependabot.yml`
-opens a pull request for both once a week — the action's sha and its version comment together, and
-the package version in the central props file.
+Three things here are pinned by hand and drift if nobody watches them: every action runs from a
+commit sha, every package version lives in `Directory.Packages.props`, and each Dockerfile pins its
+base image by digest. `.github/dependabot.yml` opens a pull request for all three once a week — the
+action's sha and its version comment together, the package version in the central props file, and
+the digest in each Dockerfile.
 
 - Each pull request is judged by the same gate as any other change: `ci.yml` runs on every pull
   request and ignores only `*.md` and `docs/**`, so restore, build, the model and migration check,
@@ -987,6 +990,10 @@ git status --short -- '**/packages.lock.json'
 - Dependabot's **security alerts and security updates** are a repository setting (Settings →
   Code security), not a file. Turning them on is what makes an advisory open a pull request
   between the weekly runs.
+- **Docker base images** are updated by Dependabot for the four Dockerfile directories. The image
+  scan still decides whether a new digest passes.
+- **Code scanning:** `.github/workflows/codeql.yml` runs GitHub CodeQL on pull requests, on `main`
+  and weekly for C# and the browser scripts. It is advisory and not one of the required checks.
 ## Containers
 
 Build and run the three shipped Dockerfiles:
@@ -997,6 +1004,12 @@ docker build -f src/AIEnabledRma.Mcp/Dockerfile -t aienabledrma-mcp .
 docker build -f src/AIEnabledRma.Rag/Dockerfile -t aienabledrma-rag .
 docker run -p 8080:8080 -e ConnectionStrings__Rma="$ConnectionStrings__Rma" aienabledrma-web
 ```
+
+To push images to a registry, use `scripts/push-images.sh` (see owner check 6 in
+`docs/operations.md`). With `RMA_SIGN_IMAGES=1` and `COSIGN_KEY_FILE` set, the script signs each
+pushed image by digest with cosign. A release tag `v*` runs
+`.github/workflows/release-evidence.yml`, which builds and scans the four images and attaches
+`artifacts/release-manifest.json` and the four CycloneDX SBOMs to the GitHub Release for that tag.
 
 ## Configuration
 
@@ -1029,6 +1042,10 @@ Ai:
   Provider:                  # example-local | openai-compatible; Production refuses example-local
   BaseUrl:                   # absolute URL, required + validated for openai-compatible
   ApiKey:                    # optional for local runtimes; never commit a real key
+  ProviderGuard:
+    MaxCallsPerDay: 2000     # per UTC day; 0 disables the daily cap
+    FailureThreshold: 5      # consecutive provider failures open the breaker
+    CooldownSeconds: 60      # paused time before one probe call is allowed
 
 Privacy:
   NamePass:
@@ -1068,6 +1085,13 @@ admit any loopback caller — and behind a reverse proxy on the same machine eve
 so a keyless Production would publish the corpus size, the load errors and the model name to whoever
 can reach the proxy. In Development an empty key admits loopback only, which is why the value is
 blank here and why a deployment sets it from its secret store rather than this file.
+
+`Ai:ProviderGuard` wraps the configured model. Once `MaxCallsPerDay` calls have been attempted in a
+UTC day, or `FailureThreshold` consecutive provider failures open the breaker for
+`CooldownSeconds`, triage does not call the provider and uses the fail-closed fallback. Both cases
+are counted in `rma_chat_refusals_total` with the label `reason` (`daily-cap` or `circuit-open`).
+The count is in memory per process, so a restart resets it. Set the values with environment
+overrides such as `Ai__ProviderGuard__MaxCallsPerDay`.
 
 ## Knowledge store (vector search)
 

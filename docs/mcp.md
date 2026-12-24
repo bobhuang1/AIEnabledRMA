@@ -27,7 +27,7 @@ The local gates mirror CI's checks and can be run here, in the order CI runs the
 runner and without a token for its logs:
 
 ```bash
-./scripts/verify-all.sh            # the suite, the auth flows, the images, then the restore drill
+./scripts/verify-all.sh            # suite, auth flows, images, restore drill, secret scan, release rehearsal
 ./scripts/verify-all.sh auth       # one of them, by name
 ```
 
@@ -48,6 +48,11 @@ allow-list; `204` preflights with CORS headers for the listed origin and none fo
 the PKCE authorization-code exchange with no secret; a code refused without its verifier; and a
 replayed code refused. It mints tokens from inside the compose network, where the issuer is
 `http://keycloak:8080/…`, because that is the hostname the transport validates.
+
+Every HTTP response carries an `X-Request-ID` header. A safe caller value is echoed and any other
+value is replaced with a generated one; browser clients can read it because it is in the CORS
+exposed headers. The MCP tool audit row stores the same id (`mcp_tool_calls.request_id`; null on
+stdio), and the request's logs carry `RequestId` in their scope.
 
 CI runs the same script on every pull request (`auth-flows` in `.github/workflows/ci.yml`), so the
 realm's validity and both flows are a check rather than a memory: the import has already failed once

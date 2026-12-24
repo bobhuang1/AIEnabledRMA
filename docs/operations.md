@@ -67,13 +67,19 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
 the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds eight alert rules: a triage failure, a retrieval fallback, a failed payment, a
+`rules.yml` holds nine alert rules: a triage failure, a retrieval fallback, a failed payment, a
 model that answers slower than twenty seconds, a human-review queue above ten items for thirty
-minutes, an overdue knowledge review, a failed customer notification, and a rate-limit fallback
-to the in-process counter. Each one names the section of this runbook to read next. The fourth reads the histogram
+minutes, an overdue knowledge review, a failed customer notification, a rate-limit fallback
+to the in-process counter, and refused model calls (`RmaProviderCallsRefused`). Each one names the section of this runbook to read next. The fourth reads the histogram
 beside the counters: `rma.chat.duration` is how long the model call took, and `rma.chat.tokens` is
 what the provider said it used, so the cost and the wait of a real provider are numbers rather
 than a guess.
+
+`RmaProviderCallsRefused` fires after five minutes of refused calls, grouped by reason: `daily-cap`
+means the day's allowance in `Ai:ProviderGuard:MaxCallsPerDay` is spent (raise it with
+`Ai__ProviderGuard__MaxCallsPerDay` if the cap is too low), and `circuit-open` means repeated
+provider failures paused calls for `CooldownSeconds`. The counter is in memory per process, so a
+restart resets it.
 
 The scrape target is rendered from `RMA_WEB_HOST` rather than committed; run this on the monitoring
 host, then reload Prometheus:
@@ -96,6 +102,13 @@ browser fails on first - the customer page answers 200, the four security header
 response, `/metrics` is 404 without the key and 200 with it, and an unsigned payment webhook is
 refused. Each check is guarded on the page answering 200, because a host that answers 404 to every
 path would otherwise pass the refusal checks for the wrong reason.
+
+Every Web and MCP HTTP response carries an `X-Request-ID` header. A caller may send a safe value
+(letters, digits, `.`, `_`, `-`; 8 to 64 characters); otherwise the host generates a 32-character
+hex id. The request's logs carry `RequestId` in their scope, triage passes it to model and
+retrieval calls, and `triage_refusals.request_id` and `mcp_tool_calls.request_id` store it (null for
+direct calls and stdio). To follow one failed return, take the value from the response header,
+search the host log for it, then look it up in those audit tables.
 
 The browser half is a test, not a script: `BrowserChatTests` starts the built Web host on a loopback
 port, opens the customer pages in a Chromium-based browser the machine already has, fills the start
@@ -472,6 +485,14 @@ $COMPOSE logs proxy --since 720h | grep -iE 'certificate|renew' | tail -10
 Run the same `openssl` command for `$RMA_MCP_HOST`. The RAG host has no certificate: it is
 internal only, and the Caddyfile does not publish it.
 
+The daily `nightly-alert` watchdog also checks the end dates of `RMA_WEB_HOST` and `RMA_MCP_HOST`
+when the repository variables of the same names are set. It runs `scripts/cert-expiry-check.sh` and
+opens one issue, `TLS certificate expiring or unreadable`, when a certificate has 14 days or fewer
+left, is expired or cannot be read. The issue closes when both certificates are valid again. Set
+the two repository variables to the real host names from owner check 1. To run the check by hand:
+`scripts/cert-expiry-check.sh --warn-days 14 <web-host> <mcp-host>` (exit 0 more than 14 days left;
+1 near expiry, expired or unreadable; 2 bad usage or missing openssl).
+
 ### Renew now
 
 Caddy renews what is due when it starts. To make it check now:
@@ -735,6 +756,9 @@ set -a; . /etc/aienabledrma/alert.env; set +a
 scripts/alert-webhook.sh rma-route-test.service
 ```
 
+Set the GitHub repository variables `RMA_WEB_HOST` and `RMA_MCP_HOST` to the same two host names
+so the nightly watchdog watches their certificate expiry (see "4. Renew the TLS certificate").
+
 ### 2. Stripe test-mode run and webhook
 
 The owner supplies a Stripe account in test mode and these values for `prod.env`:
@@ -890,7 +914,10 @@ scripts/push-images.sh
 ```
 
 The script builds and tags `rma-web`, `rma-mcp`, `rma-rag` and `rma-dbadmin` with the commit and
-pushes them. A host that pulls images uses the optional override file:
+pushes them. To sign every pushed image by digest with cosign, set `RMA_SIGN_IMAGES=1` and
+`COSIGN_KEY_FILE=<path-to-key>`; the script then requires `cosign` and signs each pushed digest, and
+`--dry-run` prints the signing commands with a placeholder digest. The signature covers the digest,
+not the mutable tag. A host that pulls images uses the optional override file:
 
 ```bash
 docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-file prod.env pull
@@ -902,6 +929,12 @@ docker compose -f docker-compose.prod.yml -f deploy/compose.registry.yml --env-f
 
 `scripts/prod-release.sh` remains the build-on-host deploy path. On a pulling host, run the pull,
 migrate and `up` commands above instead.
+
+Release evidence: a tag `v*` runs `.github/workflows/release-evidence.yml`, which builds and scans
+the four images, writes `artifacts/release-manifest.json` (tag, commit, each image ID, revision
+label and SBOM SHA-256) and attaches the manifest and the four CycloneDX SBOMs to the GitHub Release
+for the tag. To do the same on a host: `KEEP_IMAGES=1 scripts/verify-image-scan.sh` then
+`scripts/release-manifest.sh <tag>`.
 
 Before using the second host, rehearse the rotation locally with synthetic values and no owner
 account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves the old/new
