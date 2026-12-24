@@ -16,7 +16,8 @@
 #   GITHUB_API_URL      optional; defaults to https://api.github.com (the tests point it at a stub)
 #   WORKFLOW_NAME, RUN_URL, RUN_ID, RUN_HEAD  required for `run`
 #   WORKFLOW_FILE       optional; on `run success` also close the missing-run issue for this
-#                       workflow file, so the watchdog's own recovery clears both issue titles
+#                       workflow file, so the scheduled watchdog clear step closes both issue
+#                       titles with the same run in one step
 #   NOW_EPOCH           optional; the watchdog's clock, in seconds since the epoch
 #   HANDOVER_PROGRESS   optional; progress log for the watchdog's drill pass check, default
 #                       progress.md at the repository root
@@ -290,6 +291,7 @@ run_mode() {
 
 watchdog_mode() {
     local now=${NOW_EPOCH:-$(date -u +%s)}
+    local event_name=${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}
     local failures=0
     # The GitHub API addresses a workflow by its file name, so the suffix is part of the name.
     local checks=(
@@ -315,6 +317,14 @@ watchdog_mode() {
         max_hours=${entry##*:}
         max_seconds=$((max_hours * 3600))
         title="Scheduled run missing: ${name}"
+
+        # On a scheduled run of this workflow, the clear step in the job closes both titles with
+        # this run right after the check, so the self check would only open the missing-run issue
+        # and then close it in the same run. A manual run still checks the schedule itself,
+        # because no clear step runs there.
+        if [ "$name" = "nightly-alert.yml" ] && [ "$event_name" = "schedule" ]; then
+            continue
+        fi
 
         if ! runs=$(api_get "${API}/actions/workflows/${name}/runs?event=schedule&per_page=30"); then
             echo "FAIL  could not read scheduled runs for ${name}" >&2

@@ -69,15 +69,23 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}
           RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}
+          # The watchdog skips its own stale check on a scheduled run, because this job's clear
+          # step owns that recovery; a manual run still checks the schedule itself.
+          EVENT_NAME: ${{ github.event_name }}
         run: bash ./scripts/nightly-alert.sh watchdog
 
+      # Only a scheduled run clears the issues: a manual run can succeed while the scheduled runs
+      # are still failing, and must not close the alert an operator still needs.
       - name: Clear the watchdog failure issue after a successful run
-        if: success()
+        if: ${{ success() && github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           WORKFLOW_NAME: nightly-alert
           WORKFLOW_FILE: nightly-alert.yml
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_HEAD: ${{ github.sha }}
         run: bash ./scripts/nightly-alert.sh run success
 
       # workflow_run cannot name this workflow without starting another run after every failure,
