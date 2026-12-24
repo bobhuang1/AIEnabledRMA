@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using AIEnabledRma.Domain.Configuration;
 using AIEnabledRma.Mcp;
 using AIEnabledRma.Rag;
+using AIEnabledRma.Rag.Cases;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
@@ -30,6 +31,7 @@ public sealed class ExampleSettingsTests
     private static readonly Dictionary<string, string> SecretVariables = new(StringComparer.Ordinal)
     {
         ["POSTGRES_PASSWORD"] = "ConnectionStrings:Rma",
+        ["DATAVERSE_CLIENT_SECRET"] = "Dataverse:ClientSecret",
         ["RMA_OPERATIONS_KEY"] = RagAdminGate.ApiKeyConfigurationKey,
         ["RAG_ADMIN_KEY"] = RagAdminGate.ApiKeyConfigurationKey,
         ["OIDC_OPERATOR_CLIENT_SECRET"] = "OperatorAuth:ClientSecret",
@@ -39,6 +41,8 @@ public sealed class ExampleSettingsTests
         ["MCP_AUDIT_HASH_KEY"] = AuditArgumentHasher.ConfigurationKey,
         ["AI_API_KEY"] = "Ai:OpenAiCompatible:ApiKey",
         ["EMBEDDINGS_API_KEY"] = "Embeddings:ApiKey",
+        ["SMTP_USERNAME"] = "Notifications:Smtp:UserName",
+        ["SMTP_PASSWORD"] = "Notifications:Smtp:Password",
     };
 
     /// <summary>Everything else the example or the pack names: a host, an identifier, a mode.</summary>
@@ -151,6 +155,24 @@ public sealed class ExampleSettingsTests
                     () => RagAdminGate.EnsureStartupAllowed(value, isDevelopment: false));
 
                 Assert.Contains(configurationKey, error.Message, StringComparison.Ordinal);
+                break;
+            }
+
+            case "Dataverse:ClientSecret":
+            {
+                // The Dataverse settings are checked by their own validator, which names the
+                // operator's environment variable rather than the configuration key.
+                var errors = new DataverseOptions
+                {
+                    BaseUrl = "https://contoso.crm.dynamics.com",
+                    TenantId = "tenant-id-for-the-test",
+                    ClientId = "client-id-for-the-test",
+                    ClientSecret = value,
+                }.Validate();
+
+                Assert.Contains(
+                    errors,
+                    error => error.Contains("DATAVERSE_CLIENT_SECRET", StringComparison.Ordinal));
                 break;
             }
 

@@ -154,6 +154,17 @@ public static class ProductionConfiguration
             problems.Add(ProductionSecrets.Problem("Embeddings:ApiKey"));
         }
 
+        // Customer email is optional and off by default, but the example prints the SMTP user name
+        // and password as lines to uncomment. A copy that uncomments one sends this repository's
+        // placeholder as the credential, so refuse either placeholder by name.
+        foreach (var key in new[] { "Notifications:Smtp:UserName", "Notifications:Smtp:Password" })
+        {
+            if (ProductionSecrets.IsPlaceholder(configuration[key]))
+            {
+                problems.Add(ProductionSecrets.Problem(key));
+            }
+        }
+
         return problems;
     }
 
