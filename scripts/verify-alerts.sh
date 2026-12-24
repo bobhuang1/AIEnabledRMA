@@ -41,6 +41,10 @@ hostpath() {
 }
 
 work=$(mktemp -d)
+# The prometheus image runs promtool as an unprivileged user, and mktemp makes a 700 directory:
+# on a Linux runner the mounted directory is then unreadable and every check fails with a
+# permission error. The rendered files hold no secret, so let the container read the directory.
+chmod 0755 "$work"
 trap 'rm -rf "$work"' EXIT
 
 promtool() {

@@ -1,11 +1,11 @@
-# Weekly version updates for the two things this repository pins by hand: the commit each action
-# runs, and the versions in Directory.Packages.props.
+# Weekly version updates for the three things this repository pins by hand: the commit each action
+# runs, the versions in Directory.Packages.props, and the Docker base image digests.
 #
 # A pull request from here is judged by the same gate as any other change: ci.yml runs on every
-# pull request and ignores only *.md and docs/**, so a workflow, a project file or the central props
-# file starts restore, build, the model check, the suite, the skip guard, the vulnerability audit,
-# the two image jobs and the restore drill. Nothing is merged automatically, and nothing here needs
-# a secret.
+# pull request and ignores only *.md and docs/**, so a workflow, a project file, the central props
+# file or a Dockerfile starts restore, build, the model check, the suite, the skip guard, the
+# vulnerability audit, the two image jobs and the restore drill. Nothing is merged automatically,
+# and nothing here needs a secret.
 version: 2
 updates:
   # Actions run from a commit sha with the release in a comment (actions/checkout@11d5960a # v4.4.0).
@@ -25,6 +25,37 @@ updates:
   # changed one (dependabot-core#13950).
   - package-ecosystem: "nuget"
     directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"
+
+  # Base images are pinned by digest in each Dockerfile: a tag names whatever was published most
+  # recently, and an image that changes without a commit is not reproducible. Dependabot looks for
+  # a Dockerfile in each directory, so every Dockerfile has its own entry; the same image jobs build
+  # and scan the images on every pull request, so an update that leaves a fixed CVE in the runtime
+  # layer fails its scan instead of reaching a release. The build stage in every Dockerfile uses the
+  # same SDK digest, so its update lands in all four Dockerfiles at once.
+  - package-ecosystem: "docker"
+    directory: "/src/AIEnabledRma.Web"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"
+  - package-ecosystem: "docker"
+    directory: "/src/AIEnabledRma.Mcp"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"
+  - package-ecosystem: "docker"
+    directory: "/src/AIEnabledRma.Rag"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"
+  - package-ecosystem: "docker"
+    directory: "/tools/DbAdmin"
     schedule:
       interval: "weekly"
     commit-message:

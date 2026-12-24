@@ -28,7 +28,7 @@ RUN dotnet publish tools/DbAdmin -c Release -o /app --no-restore
 # The runtime layer carries no SDK. DbAdmin is a console tool, but it is built against
 # Microsoft.AspNetCore.App (configuration and hosting come from there), so aspnet is the smaller of
 # the two runtime images that can start it.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
 WORKDIR /app
 
 # The Ubuntu base image lags the security archive: it shipped libc6 and libc-bin 2.39-0ubuntu8.12

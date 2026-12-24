@@ -1,0 +1,62 @@
+name: release-evidence
+
+# Durable release evidence. The image-scan job in ci.yml uploads each image's CycloneDX SBOM as a
+# run artifact, and GitHub deletes run artifacts after a while; the manifest and SBOMs a release
+# should keep outlive the run that produced them. On a release tag this workflow builds and scans
+# the four images, writes artifacts/release-manifest.json (tag, commit, each image's local ID and
+# revision label, and each SBOM's SHA-256) and attaches the manifest and the four SBOMs to the
+# GitHub Release for that tag. A rerun replaces the assets in place.
+#
+# It runs only on a release tag or by hand: no pull request can create or change a release, and the
+# job needs contents: write only for the release it attaches the evidence to.
+#
+# A scan that finds a fixed HIGH or CRITICAL vulnerability fails this workflow before the manifest
+# is written, so a vulnerable image does not get release evidence attached.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the evidence to"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-evidence-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Build, scan and write the four SBOMs
+        env:
+          # Leave the four rma-scan-<name>:local images behind for the manifest step.
+          KEEP_IMAGES: "1"
+        run: ./scripts/verify-image-scan.sh
+
+      - name: Write the release manifest
+        run: ./scripts/release-manifest.sh "$TAG"
+
+      - name: Attach the manifest and SBOMs to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes "Release evidence for $TAG: image IDs, revision labels and CycloneDX SBOMs."
+          fi
+          gh release upload "$TAG" artifacts/release-manifest.json artifacts/sbom/*.cdx.json --clobber

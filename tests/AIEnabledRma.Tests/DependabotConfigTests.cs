@@ -1,18 +1,26 @@
 namespace AIEnabledRma.Tests;
 
 /// <summary>
-/// The two pins this repository keeps by hand now have an owner that watches them weekly: the commit
-/// each action runs from, and the versions in <c>Directory.Packages.props</c>. The configuration is
-/// the whole feature, so it is asserted here rather than trusted to survive the next edit: a deleted
-/// entry, a monthly interval or a directory that no longer holds the props file all stop the updates
-/// without failing anything else.
+/// The three pins this repository keeps by hand now have an owner that watches them weekly: the
+/// commit each action runs from, the versions in <c>Directory.Packages.props</c>, and the base
+/// image digests in the Dockerfiles. The configuration is the whole feature, so it is asserted here
+/// rather than trusted to survive the next edit: a deleted entry, a monthly interval or a directory
+/// that no longer holds the Dockerfile all stop the updates without failing anything else.
 /// </summary>
 public sealed class DependabotConfigTests
 {
     private const string ConfigPath = ".github/dependabot.yml";
 
+    private static readonly string[] DockerDirectories =
+    [
+        "/src/AIEnabledRma.Web",
+        "/src/AIEnabledRma.Mcp",
+        "/src/AIEnabledRma.Rag",
+        "/tools/DbAdmin",
+    ];
+
     [Fact]
-    public void Both_pins_are_updated_every_week()
+    public void All_three_pins_are_updated_every_week()
     {
         var config = File.ReadAllText(Path.Combine(RepositoryRoot(), ConfigPath));
 
@@ -25,15 +33,35 @@ public sealed class DependabotConfigTests
             .Skip(1)
             .ToArray();
 
-        Assert.Equal(2, blocks.Length);
+        Assert.Equal(2 + DockerDirectories.Length, blocks.Length);
 
         var actions = Assert.Single(blocks, block => block.Contains("\"github-actions\"", StringComparison.Ordinal));
         var nuget = Assert.Single(blocks, block => block.Contains("\"nuget\"", StringComparison.Ordinal));
+        var docker = blocks.Where(block => block.Contains("\"docker\"", StringComparison.Ordinal)).ToArray();
+
+        Assert.Equal(DockerDirectories.Length, docker.Length);
 
         foreach (var block in new[] { actions, nuget })
         {
             Assert.Contains("directory: \"/\"", block, StringComparison.Ordinal);
             Assert.Contains("interval: \"weekly\"", block, StringComparison.Ordinal);
+        }
+
+        foreach (var directory in DockerDirectories)
+        {
+            var block = Assert.Single(
+                docker,
+                entry => entry.Contains($"directory: \"{directory}\"", StringComparison.Ordinal));
+            Assert.Contains("interval: \"weekly\"", block, StringComparison.Ordinal);
+            Assert.Contains("prefix: \"build\"", block, StringComparison.Ordinal);
+
+            // Dependabot looks for a Dockerfile in the directory it is given; a directory that
+            // stopped holding one would silently stop receiving base image updates.
+            var dockerfile = Path.Combine(
+                RepositoryRoot(),
+                directory.TrimStart('/').Replace('/', Path.DirectorySeparatorChar),
+                "Dockerfile");
+            Assert.True(File.Exists(dockerfile), $"Dependabot watches {directory}, but it has no Dockerfile.");
         }
     }
 
