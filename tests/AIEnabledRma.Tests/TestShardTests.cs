@@ -103,6 +103,18 @@ public sealed class TestShardTests
 
         Assert.Equal(2, emptyExit);
         Assert.Contains("no test names", emptyError, StringComparison.Ordinal);
+
+        // A test name the script cannot parse is refused: skipping it would drop its class from
+        // every shard while all shards stayed green.
+        var (badExit, _, badError) = RunWithInput(
+            "    AIEnabledRma.Tests.FooTests.A\n    AIEnabledRma.Tests..BrokenTests.A\n",
+            "bash",
+            ScriptPath,
+            "1",
+            "4");
+
+        Assert.Equal(2, badExit);
+        Assert.Contains("cannot parse test name", badError, StringComparison.Ordinal);
     }
 
     [Fact]

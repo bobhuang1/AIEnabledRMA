@@ -70,6 +70,12 @@ while IFS= read -r raw || [ -n "$raw" ]; do
     # Keep only dotted identifiers: at least Namespace.Class.Method. Header lines such as
     # "The following Tests are available:" and "Test run for ..." contain spaces and fail this.
     if ! [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_+]*\.[A-Za-z0-9_+]+(\.[A-Za-z0-9_+]+)+$ ]]; then
+        # A line with no spaces is not a header: it is a test name this script cannot place.
+        # Refuse it instead of dropping the class from every shard without a signal.
+        if ! [[ "$line" =~ [[:space:]] ]]; then
+            echo "test-shard: cannot parse test name '$line'." >&2
+            exit 2
+        fi
         continue
     fi
 
