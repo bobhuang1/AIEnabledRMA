@@ -6644,3 +6644,48 @@ work is committed on the local branch and not pushed.
   leaks found.
 - **Combined log:** `artifacts/verify-all-20261224T220011Z-1139.log` (suite and secrets, exit 0,
   wall time 1223 s).
+### 2026-12-25 (follow-ups: rotation drill, host checks, shard weights, line endings, alert webhook)
+
+- **Changes.** The five follow-ups from the brainstorm, plus one fix the gate found:
+  - `scripts/rehearse-key-rotation.sh` now starts `rag` and proves all five compiled rotation keys
+    the runbook lists. It adds `RAG_ADMIN_KEY` (`/diagnostics` 200 with the new key, 404 with the
+    old) and `STRIPE_WEBHOOK_SECRET` (a signed webhook gets 200 with the new secret and 400 with the
+    old), beside the three it proved before. The runbook rotation section names the same five keys,
+    and `LocalRehearsalTests` requires each one in the script and the section.
+  - `DbAdmin prune --check` is a read-only mode: same dry-run report, no sweep ledger row, exit 1
+    when any table is past its window, and `--check --apply` is refused. Flags parse in
+    `PruneArguments` (`DbAdminPruneTests`). `scripts/retention-window-check.sh` runs it through the
+    pack's one-shot `migrate` service; the new `deploy/rma-retention-check.service` and `.timer`
+    (05:47) alert on failure through `rma-alert@%n.service`.
+  - `scripts/disk-space-check.sh` checks free space on the Docker volume store, the backup staging
+    directory and the checkout (`RMA_DISK_MIN_FREE_PERCENT`, default 10). The new
+    `deploy/rma-disk-space.service` and `.timer` (05:37) alert on failure.
+  - Test shards balance by measured cost: `scripts/test-shard-weights.tsv` records per-class time
+    from the 2026-12-24 suite log, `scripts/test-shard.sh` accepts the weights file and `ci.yml`
+    passes it. `TestShardTests` requires a row per test class. A class added later starts at 1 ms
+    until the next measurement.
+  - `scripts/check-line-endings.sh` checks the index for CRLF in pinned files, mixed endings and
+    non-executable `scripts/*.sh` (the sourced `*-lib.sh` files excepted). `verify-all.sh suite`
+    runs it on the checkout. It found 19 command scripts that were mode 100644 in the index; all
+    are 100755 now.
+  - `scripts/nightly-alert.sh` posts one Alertmanager-shaped payload (`RmaNightlyAlert`, `firing`
+    when a new issue opens, `resolved` when an open issue closes) to the optional
+    `RMA_ALERT_WEBHOOK_URL`. The workflow passes that secret to its four script steps. A bad URL or
+    a failed post is a warning; issue handling does not depend on it.
+  - The three age v1.4.0 archive digests in `scripts/with-age.sh` were re-checked against the
+    `digest` fields of the v1.4.0 assets in the GitHub releases API; all three matched.
+  - The first gate run failed `TestShardTests.Empty_or_malformed_input_is_refused` with a broken
+    pipe: the helper wrote input to a script that had already exited on bad arguments. The helper
+    now ignores that write error; the exit code and error message assertions are unchanged.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (DbAdminPrune,
+  LineEndingCheck, BackupAlert, LocalRehearsal, TestShard, NightlyAlertWorkflow, GateScript,
+  CiWorkflow, OperationsRunbook, ProductionPackReadiness, WithAge): 116 passed, 0 failed,
+  0 skipped. `TestShardTests` then passed 7 of 7 in three runs. `bash -n scripts/*.sh` clean;
+  `scripts/check-line-endings.sh` exit 0; both changed workflows parsed as YAML. The key-rotation
+  rehearsal and the host timers were not run (they need Docker builds and a Linux host).
+- **Not run, needs GitHub.** The release-evidence workflow was not run: `gh` is not installed here
+  and nothing was pushed. A manual `dry_run` run, a tagged release, the first CodeQL and Dependabot
+  runs, the branch-protection required checks and `REQUIRE_SIGNED_RELEASE_TAG` are for the owner.
+- **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1457 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean; 516 commits scanned, no leaks found. Wall time
+  1028 s. Log: `artifacts/verify-all-20261225T005401Z-1774.log`.
