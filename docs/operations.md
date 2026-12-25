@@ -26,7 +26,7 @@ key.
 | Database data | the `pgdata` volume | reach it through the `postgres` container; it publishes no port |
 | Certificates and ACME account | the `caddy-data` volume | deleting the volume means new issuance |
 | Data-protection keys | the `dataprotection` volume | operator sessions and antiforgery tokens survive a restart and several web instances (`DataProtection:KeyPath`) |
-| Backup, reconcile and alert units | `deploy/rma-backup.service`, `deploy/rma-backup.timer`, `deploy/rma-backup-freshness.service`, `deploy/rma-backup-freshness.timer`, `deploy/rma-reconcile.service`, `deploy/rma-reconcile.timer`, `rma-alert@.service` | backup 01:20 nightly, reconcile 02:40, freshness check 05:20; `OnFailure` sends one alert |
+| Backup, reconcile and alert units | `deploy/rma-backup.service`, `deploy/rma-backup.timer`, `deploy/rma-backup-freshness.service`, `deploy/rma-backup-freshness.timer`, `deploy/rma-disk-space.service`, `deploy/rma-disk-space.timer`, `deploy/rma-retention-check.service`, `deploy/rma-retention-check.timer`, `deploy/rma-reconcile.service`, `deploy/rma-reconcile.timer`, `rma-alert@.service` | backup 01:20 nightly, reconcile 02:40, freshness check 05:20, disk space 05:37, retention check 05:47; `OnFailure` sends one alert |
 
 The scheduled units run as `User=rma` in the `docker` group. Create that account once, and give it the
 backup directories and credentials it reads and writes:
@@ -237,12 +237,15 @@ Scheduled GitHub workflows use the same goal without an Alertmanager:
 per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
 or stale successful runs, including the weekly CodeQL scan. The watchdog also checks `nightly-alert.yml` itself. A failed
 watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes both that issue and
-its own missing-run issue; it does not use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token. Host-side backup alerts also skip
-Alertmanager: the backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
+its own missing-run issue; it does not use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token, plus an optional `RMA_ALERT_WEBHOOK_URL` repository secret: when it is set, opening an issue also posts one Alertmanager-shaped payload (alertname `RmaNightlyAlert`, `firing`) to that receiver and closing an open issue posts a `resolved` one. A URL that is not a real https URL, or a failed post, is a warning and does not stop the issue. Host-side backup alerts also skip
+Alertmanager: the backup, freshness, disk-space, retention-check and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
 `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
 daily at 05:20 and fails when the newest encrypted destination object is older than
-`BACKUP_MAX_AGE_HOURS` (default 26).
+`BACKUP_MAX_AGE_HOURS` (default 26). `deploy/rma-disk-space.timer` checks at 05:37 and fails when a
+filesystem drops under `RMA_DISK_MIN_FREE_PERCENT` free, and `deploy/rma-retention-check.timer`
+checks at 05:47 that no audit table holds rows past its window; the retention check runs
+`prune --check`, which deletes nothing and records no sweep run.
 
 Prove the path once on every host before launch, with a test alert rather than a real incident:
 
@@ -573,6 +576,8 @@ value works. Do the steps in this order, and revoke the old value last.
 | `backup.age.key` | `scripts/backup.sh` | `age-keygen` on the host | nothing | `backup` then `fetch` |
 | `rclone.conf` | `scripts/backup.sh` | the storage provider | nothing | `scripts/backup.sh list` |
 
+`scripts/rehearse-key-rotation.sh` proves the local restart path on a throwaway pack for `POSTGRES_PASSWORD`, `RMA_OPERATIONS_KEY`, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and `STRIPE_WEBHOOK_SECRET`: the new value is accepted, the old value is refused where the host has a check, and the recreated host is healthy. The other values in the table need the owner's provider or identity provider account and are proved by the proof in the last column.
+
 Recreate only the services in the table:
 
 ```bash
@@ -771,6 +776,8 @@ scripts/alert-webhook.sh rma-route-test.service
 
 Set the GitHub repository variables `RMA_WEB_HOST` and `RMA_MCP_HOST` to the same two host names
 so the nightly watchdog watches their certificate expiry (see "4. Renew the TLS certificate").
+Optionally set the repository secret `RMA_ALERT_WEBHOOK_URL` so the nightly alert issues also
+reach the alert receiver (see "Route an alert").
 
 ### 2. Stripe test-mode run and webhook
 
@@ -982,7 +989,8 @@ check is off until the variable is set.
 
 Before using the second host, rehearse the rotation locally with synthetic values and no owner
 account: `scripts/rehearse-key-rotation.sh` starts a throwaway pack and proves the old/new
-`RMA_OPERATIONS_KEY`, database password and `MCP_AUDIT_HASH_KEY` restart path.
+`RMA_OPERATIONS_KEY`, database password, `RAG_ADMIN_KEY`, `MCP_AUDIT_HASH_KEY` and
+`STRIPE_WEBHOOK_SECRET` restart path.
 `scripts/rehearse-local-registry.sh` starts a second pack from the pulled registry images and
 proves the old/new `RMA_OPERATIONS_KEY` there.
 

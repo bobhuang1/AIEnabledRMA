@@ -165,7 +165,10 @@ dotnet run --project tools/DbAdmin -- stats --json                       # the s
 dotnet run --project tools/DbAdmin -- prune                              # dry run: counts only
 dotnet run --project tools/DbAdmin -- prune --apply                      # delete what the dry run counted
 dotnet run --project tools/DbAdmin -- prune --webhook-events --apply     # one table at a time
+dotnet run --project tools/DbAdmin -- prune --check                      # exit 1 when any table is past its window
 ```
+
+`prune --check` is the read-only question the daily host timer runs (`deploy/rma-retention-check.timer` at 05:47): it prints the same dry-run report, records no sweep run, deletes nothing, and exits 1 when the total is not zero, which starts `rma-alert@rma-retention-check.service`. The prune itself stays an operator command.
 
 The dry run is the default and prints the cutoff it would use and the rows it would lose per table, so
 `--apply` is a decision about a number somebody has seen rather than a guess. Naming no table prunes
@@ -442,7 +445,12 @@ rehearsal and behave like every other night.
 before the reconciliation sweep, with `Persistent=true` so a night the host was down is not skipped.
 `deploy/rma-backup-freshness.service` and its daily timer at 05:20 check that the newest encrypted
 object at the destination is no older than `BACKUP_MAX_AGE_HOURS` (default 26).
-The backup, freshness and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
+`deploy/rma-disk-space.service` and its daily timer at 05:37 fail when the Docker volume store, the
+backup staging directory or the checkout keeps less than `RMA_DISK_MIN_FREE_PERCENT` (default 10)
+free. `deploy/rma-retention-check.service` and its daily timer at 05:47 run `prune --check` through
+the pack's one-shot `migrate` service and fail when any audit table holds rows past its window; the
+check deletes nothing and records no sweep run.
+The backup, freshness, disk-space, retention-check and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs `scripts/alert-webhook.sh` and sends an
 Alertmanager-shaped alert to the receiver named by `RMA_ALERT_WEBHOOK_URL` in
 `/etc/aienabledrma/alert.env`. The units run as `User=rma` in the `docker` group, so create that
 account and the directories it reads and writes. Install on the host that holds `prod.env` and
@@ -458,9 +466,10 @@ sudo chmod 640 /etc/aienabledrma/rclone.conf /etc/aienabledrma/backup.age.key
 sudo install -o root -g rma -m 640 deploy/alert.env.example /etc/aienabledrma/alert.env   # then edit the URL
 sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/
 sudo cp deploy/rma-backup-freshness.service deploy/rma-backup-freshness.timer deploy/rma-alert@.service /etc/systemd/system/
+sudo cp deploy/rma-disk-space.service deploy/rma-disk-space.timer deploy/rma-retention-check.service deploy/rma-retention-check.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now rma-backup.timer rma-backup-freshness.timer
-systemctl list-timers rma-backup.timer rma-backup-freshness.timer
+sudo systemctl enable --now rma-backup.timer rma-backup-freshness.timer rma-disk-space.timer rma-retention-check.timer
+systemctl list-timers rma-backup.timer rma-backup-freshness.timer rma-disk-space.timer rma-retention-check.timer
 journalctl -u rma-backup.service -n 50      # what the last run said
 journalctl -u rma-backup-freshness.service -n 50
 ```
@@ -490,7 +499,8 @@ The drill needs `age` and `age-keygen` on `PATH`. `scripts/with-age.sh` runs a c
 the host has neither, it downloads the official release archive, checks it against the pinned
 SHA-256 digest for its platform, puts it in front of `PATH` and deletes it afterwards. Another
 `AGE_VERSION` is refused until its digest is added. Nothing is installed, and the same line runs on
-a host where age is present.
+a host where age is present. The three pinned digests were re-checked on 2026-12-25 against the
+`digest` field of the v1.4.0 assets in the GitHub releases API, and all three matched.
 
 ```bash
 scripts/with-age.sh scripts/verify-all.sh restore
@@ -928,6 +938,17 @@ host) cannot be faked.
 end to end, including the paid-repair path that lands on the payment step and bills the
 per-product price.
 
+`scripts/check-line-endings.sh` checks the tracked index for line-ending and script-mode rules:
+scripts and corpus articles stay LF, no file has mixed endings, and every `scripts/*.sh` except the
+sourced `*-lib.sh` libraries is executable. `scripts/verify-all.sh suite` runs it before the
+container starts; `LineEndingCheckTests` covers each refusal in a throwaway repository.
+
+CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
+its measured cost in `scripts/test-shard-weights.tsv` (per-class times from the 2026-12-24 suite
+log), not by its count of test methods, so a class that starts databases does not land beside
+another one and set the wait on every pull request. A class with no weight row is weighted by its
+test count, and `TestShardTests` requires a row for every test class under `tests/`.
+
 Two evaluations run as ordinary tests, because a number nobody re-measures is a claim about
 last month. `eval/retrieval-golden.json` holds forty-eight questions with the articles that would
 answer them, and `RetrievalGoldenSetTests` scores whatever `IKnowledgeRetriever` the host
@@ -1006,6 +1027,12 @@ repository token:
   run reports itself from a step in the same workflow. It does not use `workflow_run` for itself,
   because that would start another run after each failure and could loop. A successful watchdog run
   clears both its failed-run issue and its own missing-run issue.
+- **Optional webhook.** Set the repository secret `RMA_ALERT_WEBHOOK_URL` to the same Alertmanager
+  webhook receiver the host alerts use. Opening a new issue then also posts one Alertmanager-shaped
+  payload (alertname `RmaNightlyAlert`, status `firing`), and closing an open issue posts a
+  `resolved` one; a comment on an already open issue does not notify again. A URL that is not a real
+  https URL, or a failed post, is printed as a warning and does not stop the issue from being
+  managed. Without the secret the workflow still uses only the repository token.
 
 ## Dependency updates
 

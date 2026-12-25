@@ -26,7 +26,7 @@ using Microsoft.Extensions.Options;
 //   DbAdmin reset --force        drop every table, then migrate and seed
 //   DbAdmin stats [--json]       row counts per table, including the four audit tables; --json
 //                                writes the same counts as one object, for a monitor
-//   DbAdmin prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events]
+//   DbAdmin prune [--check] [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events]
 //                 [--triage-refusals] [--business-records]
 //                                delete rows past their retention window; dry run by default
 //   DbAdmin erase-customer --email <email> [--apply] [--customer-id <guid>]
@@ -258,38 +258,16 @@ switch (command)
 
     case "prune":
     {
-        var tables = new Dictionary<string, RetentionTargets>(StringComparer.OrdinalIgnoreCase)
+        var parsed = PruneArguments.Parse(args.Skip(1));
+        if (parsed.Error is not null)
         {
-            ["--mcp-calls"] = RetentionTargets.McpToolCalls,
-            ["--operator-actions"] = RetentionTargets.OperatorActions,
-            ["--review-items"] = RetentionTargets.ReviewItems,
-            ["--webhook-events"] = RetentionTargets.WebhookEvents,
-            ["--triage-refusals"] = RetentionTargets.TriageRefusals,
-            ["--business-records"] = RetentionTargets.BusinessRecords,
-        };
-
-        var apply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
-        var targets = RetentionTargets.None;
-        foreach (var arg in args.Skip(1))
-        {
-            if (arg.Equals("--apply", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (tables.TryGetValue(arg, out var target))
-            {
-                targets |= target;
-                continue;
-            }
-
-            // A mistyped flag must not fall through to "no table named, so all four": with
-            // --apply that turns one table into the whole audit trail. Refuse it instead.
-            Console.Error.WriteLine(
-                $"prune does not understand '{arg}'. Use --apply and, optionally, "
-                + $"{string.Join(", ", tables.Keys)}; naming none prunes all six.");
+            Console.Error.WriteLine(parsed.Error);
             return 1;
         }
+
+        var apply = parsed.Apply;
+        var check = parsed.Check;
+        var targets = parsed.Targets;
 
         var sweeps = scope.ServiceProvider.GetRequiredService<ISweepLedger>();
         var clock = scope.ServiceProvider.GetRequiredService<IClock>();
@@ -307,29 +285,46 @@ switch (command)
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            if (!check)
+            {
+                await RecordAsync(sweeps, new SweepRun
+                {
+                    Id = Guid.NewGuid(),
+                    Source = SweepSources.RetentionPrune,
+                    AtUtc = clock.UtcNow,
+                    Succeeded = false,
+                    Detail = Truncate(failure.Message, 1000),
+                });
+            }
+
+            throw;
+        }
+
+        // --check is the timer's read-only question: no sweep row, so a check that finds rows is
+        // not recorded as a prune, and the ledger keeps only operator runs.
+        if (!check)
+        {
             await RecordAsync(sweeps, new SweepRun
             {
                 Id = Guid.NewGuid(),
                 Source = SweepSources.RetentionPrune,
                 AtUtc = clock.UtcNow,
-                Succeeded = false,
-                Detail = Truncate(failure.Message, 1000),
+                Succeeded = true,
+                Checked = report.Tables.Count,
+                Filed = report.TotalRows,
+                Detail = apply ? "applied" : "dry run",
             });
-            throw;
         }
 
-        await RecordAsync(sweeps, new SweepRun
-        {
-            Id = Guid.NewGuid(),
-            Source = SweepSources.RetentionPrune,
-            AtUtc = clock.UtcNow,
-            Succeeded = true,
-            Checked = report.Tables.Count,
-            Filed = report.TotalRows,
-            Detail = apply ? "applied" : "dry run",
-        });
-
         PrintPrune(report);
+
+        if (PruneArguments.CheckExitCode(check, report.TotalRows) != 0)
+        {
+            Console.Error.WriteLine(
+                $"retention check: {report.TotalRows} row(s) are past the retention window; review and run prune --apply.");
+            return 1;
+        }
+
         return 0;
     }
 
@@ -1188,7 +1183,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|request-timeline <request-id> [--json]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|request-timeline <request-id> [--json]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--check] [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
         return 1;
 }
 

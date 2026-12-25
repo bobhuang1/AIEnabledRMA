@@ -43,9 +43,14 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("github.event.workflow_run.event == 'schedule'", alert, StringComparison.Ordinal);
 
         // The repository token, not a personal access token: a secret nobody rotates is the way this
-        // check stops working without anyone noticing.
+        // check stops working without anyone noticing. The optional alert webhook is the one secret
+        // the workflow may name, and the issues themselves need no second credential.
         Assert.Contains("github.token", alert, StringComparison.Ordinal);
-        Assert.DoesNotContain("secrets.", alert, StringComparison.Ordinal);
+        var secretNames = Regex.Matches(alert, @"secrets\.([A-Z0-9_]+)")
+            .Select(match => match.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["RMA_ALERT_WEBHOOK_URL"], secretNames);
 
         Assert.Contains("contents: read", alert, StringComparison.Ordinal);
         Assert.Contains("actions: read", alert, StringComparison.Ordinal);
@@ -113,7 +118,28 @@ public sealed class NightlyAlertWorkflowTests
 
         Assert.Contains("RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}", alert, StringComparison.Ordinal);
         Assert.Contains("RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}", alert, StringComparison.Ordinal);
-        Assert.DoesNotContain("secrets.", alert, StringComparison.Ordinal);
+
+        // The optional alert webhook is the only secret the workflow names: the issues themselves
+        // still use only the repository token, and every step that runs the script passes it.
+        var secrets = Regex.Matches(alert, @"secrets\.([A-Z0-9_]+)")
+            .Select(match => match.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["RMA_ALERT_WEBHOOK_URL"], secrets);
+
+        foreach (var step in new[]
+                 {
+                     "Open, update or close the issue for this scheduled run",
+                     "Alert when a scheduled workflow has no recent successful run",
+                     "Clear the watchdog failure issue after a successful run",
+                     "Report a failed watchdog run",
+                 })
+        {
+            Assert.Contains(
+                "RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}",
+                WorkflowStep(alert, step),
+                StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -131,6 +157,82 @@ public sealed class NightlyAlertWorkflowTests
         {
             Assert.Matches(@"@[0-9a-f]{40}$", action);
         }
+    }
+
+    [Fact]
+    public async Task An_optional_webhook_receives_firing_and_resolved_without_a_github_failure()
+    {
+        await using var github = new FakeGitHub();
+        await using var receiver = new TestHttpServer(_ => TestHttpResponse.Text("ok", 200));
+        var env = new Dictionary<string, string>
+        {
+            ["WORKFLOW_NAME"] = "mutation",
+            ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/1",
+            ["RUN_ID"] = "1",
+            ["RUN_HEAD"] = "abc123",
+            ["RMA_ALERT_WEBHOOK_URL"] = receiver.Url + "/hook",
+        };
+
+        var failure = await RunScriptAsync(github, ["run", "failure"], env);
+
+        Assert.Equal(0, failure.ExitCode);
+        Assert.Single(github.Issues);
+        var firing = Assert.Single(receiver.Requests);
+        Assert.Equal("/hook", firing.Path);
+        using (var json = JsonDocument.Parse(firing.Body))
+        {
+            var root = json.RootElement;
+            Assert.Equal("firing", root.GetProperty("status").GetString());
+            Assert.Equal(
+                "RmaNightlyAlert",
+                root.GetProperty("commonLabels").GetProperty("alertname").GetString());
+            Assert.Equal(
+                "Scheduled run failed: mutation",
+                root.GetProperty("alerts")[0].GetProperty("annotations").GetProperty("summary").GetString());
+            Assert.Contains(
+                "https://github.com/owner/repo/actions/runs/1",
+                root.GetProperty("alerts")[0].GetProperty("annotations").GetProperty("description").GetString(),
+                StringComparison.Ordinal);
+        }
+
+        // A comment on the already open issue is not a new alert and must not notify again.
+        var second = await RunScriptAsync(github, ["run", "failure"], env);
+        Assert.Equal(0, second.ExitCode);
+        Assert.Single(receiver.Requests);
+
+        var success = await RunScriptAsync(github, ["run", "success"], env);
+
+        Assert.Equal(0, success.ExitCode);
+        Assert.Equal(2, receiver.Requests.Count);
+        using (var json = JsonDocument.Parse(receiver.Requests[1].Body))
+        {
+            Assert.Equal("resolved", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(
+                "Scheduled run failed: mutation",
+                json.RootElement.GetProperty("alerts")[0].GetProperty("annotations").GetProperty("summary").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task An_unusable_webhook_url_is_a_warning_and_the_issue_still_opens()
+    {
+        await using var github = new FakeGitHub();
+
+        var result = await RunScriptAsync(
+            github,
+            ["run", "failure"],
+            new Dictionary<string, string>
+            {
+                ["WORKFLOW_NAME"] = "mutation",
+                ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/1",
+                ["RUN_ID"] = "1",
+                ["RUN_HEAD"] = "abc123",
+                ["RMA_ALERT_WEBHOOK_URL"] = "https://alerts.example.com/rma",
+            });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("no webhook sent", result.Error, StringComparison.Ordinal);
+        Assert.Single(github.Issues);
     }
 
     [Fact]

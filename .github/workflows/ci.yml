@@ -194,7 +194,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests > list-tests.log
-          filter=$(bash ./scripts/test-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" list-tests.log)
+          filter=$(bash ./scripts/test-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}" list-tests.log scripts/test-shard-weights.tsv)
           if [ -z "$filter" ]; then
             echo "::error::scripts/test-shard.sh produced no filter for shard ${{ matrix.shard }}."
             exit 1

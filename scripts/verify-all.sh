@@ -98,6 +98,12 @@ trap cleanup EXIT
 suite() {
     step "suite: restore, build, EF model, tests against a throwaway PostgreSQL, dependency audit"
 
+    # The copy below leaves .git behind, so the line-ending and script-mode rules run here on the
+    # checkout itself: a CRLF script or a script that is not executable in the index works on a
+    # Windows edit and fails on the Linux runner.
+    step "line endings: tracked files follow the LF/CRLF rules and scripts are executable in the index"
+    ./scripts/check-line-endings.sh
+
     command -v docker >/dev/null 2>&1 || fail "suite" "docker is required"
 
     docker network create "$SUITE_NETWORK" >/dev/null 2>&1 || true

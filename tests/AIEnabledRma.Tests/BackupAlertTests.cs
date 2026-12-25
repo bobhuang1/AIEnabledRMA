@@ -140,6 +140,172 @@ public sealed class BackupAlertTests
         }
     }
 
+    [Fact]
+    public void The_disk_space_and_retention_units_alert_on_failure_and_never_prune()
+    {
+        var retentionService = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-retention-check.service"));
+        var retentionTimer = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-retention-check.timer"));
+        var diskService = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-disk-space.service"));
+        var diskTimer = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "rma-disk-space.timer"));
+
+        Assert.Contains("OnFailure=rma-alert@%n.service", retentionService, StringComparison.Ordinal);
+        Assert.Contains("scripts/retention-window-check.sh", retentionService, StringComparison.Ordinal);
+        Assert.Contains("Type=oneshot", retentionService, StringComparison.Ordinal);
+        Assert.Contains("OnCalendar=*-*-* 05:47:00", retentionTimer, StringComparison.Ordinal);
+        Assert.Contains("Persistent=true", retentionTimer, StringComparison.Ordinal);
+        Assert.Contains("WantedBy=timers.target", retentionTimer, StringComparison.Ordinal);
+
+        Assert.Contains("OnFailure=rma-alert@%n.service", diskService, StringComparison.Ordinal);
+        Assert.Contains("scripts/disk-space-check.sh", diskService, StringComparison.Ordinal);
+        Assert.Contains("EnvironmentFile=/srv/aienabledrma/prod.env", diskService, StringComparison.Ordinal);
+        Assert.Contains("OnCalendar=*-*-* 05:37:00", diskTimer, StringComparison.Ordinal);
+        Assert.Contains("Persistent=true", diskTimer, StringComparison.Ordinal);
+
+        // The timer's script must ask the read-only question: the delete stays with the operator.
+        var script = TestRepo.Script("retention-window-check.sh");
+        Assert.Contains("run --rm migrate prune --check", script, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0, "no audit table holds rows past its retention window")]
+    [InlineData(1, "rows are past their retention window")]
+    public void The_retention_check_runs_prune_check_and_fails_when_rows_are_past_the_window(
+        int dockerExit,
+        string expectedMessage)
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-retention-check-");
+
+        try
+        {
+            var scripts = Directory.CreateDirectory(Path.Combine(directory.FullName, "scripts"));
+            File.Copy(
+                Path.Combine(RepositoryRoot(), "scripts", "retention-window-check.sh"),
+                Path.Combine(scripts.FullName, "retention-window-check.sh"));
+            File.WriteAllText(Path.Combine(directory.FullName, "prod.env"), "POSTGRES_USER=rma_app\n");
+
+            var bin = Directory.CreateDirectory(Path.Combine(directory.FullName, "bin"));
+            var arguments = Path.Combine(directory.FullName, "docker-args.log");
+            var fakeDocker = Path.Combine(bin.FullName, "docker");
+            File.WriteAllText(
+                fakeDocker,
+                "#!/usr/bin/env bash\n"
+                + "printf '%s\\n' \"$@\" >> \"$DOCKER_ARGS_LOG\"\n"
+                + "if [ \"${FAKE_DOCKER_EXIT:-0}\" = 0 ]; then\n"
+                + "  printf 'Retention (dry run): nothing is deleted until you re-run with --apply.\\n'\n"
+                + "  printf '  total: 0 row(s) would be deleted.\\n'\n"
+                + "else\n"
+                + "  printf 'Retention (dry run): nothing is deleted until you re-run with --apply.\\n'\n"
+                + "  printf '  total: 2 row(s) would be deleted.\\n'\n"
+                + "fi\n"
+                + "exit \"${FAKE_DOCKER_EXIT:-0}\"\n");
+            TestRepo.MakeExecutable(fakeDocker);
+
+            var environment = new Dictionary<string, string>
+            {
+                ["PATH"] = bin.FullName.Replace('\\', '/') + ":" + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty),
+                ["DOCKER_ARGS_LOG"] = arguments.Replace('\\', '/'),
+                ["FAKE_DOCKER_EXIT"] = dockerExit.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            };
+
+            var (exit, output, error) = RunBash(directory.FullName, environment, "scripts/retention-window-check.sh");
+
+            Assert.Equal(dockerExit, exit);
+            Assert.Contains(expectedMessage, output + error, StringComparison.OrdinalIgnoreCase);
+
+            var called = File.ReadAllLines(arguments);
+            Assert.Contains("--profile", called);
+            Assert.Contains("ops", called);
+            Assert.Contains("run", called);
+            Assert.Contains("migrate", called);
+            Assert.Contains("prune", called);
+            Assert.Contains("--check", called);
+            Assert.DoesNotContain("--apply", called);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_disk_space_check_fails_when_a_filesystem_is_near_full_or_unreadable()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-disk-space-");
+
+        try
+        {
+            var scripts = Directory.CreateDirectory(Path.Combine(directory.FullName, "scripts"));
+            File.Copy(
+                Path.Combine(RepositoryRoot(), "scripts", "disk-space-check.sh"),
+                Path.Combine(scripts.FullName, "disk-space-check.sh"));
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "data"));
+
+            var bin = Directory.CreateDirectory(Path.Combine(directory.FullName, "bin"));
+            var fakeDf = Path.Combine(bin.FullName, "df");
+            File.WriteAllText(
+                fakeDf,
+                "#!/usr/bin/env bash\n"
+                + "if [ \"${FAKE_DF_FAIL:-0}\" = 1 ]; then exit 1; fi\n"
+                + "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+                + "printf 'fakefs 100000 90000 10000 %s%% /mnt/fake\\n' \"${FAKE_DF_USED:-50}\"\n");
+            TestRepo.MakeExecutable(fakeDf);
+
+            var path = bin.FullName.Replace('\\', '/') + ":" + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
+            var data = Path.Combine(directory.FullName, "data").Replace('\\', '/');
+
+            Dictionary<string, string> Env(string used, string extraPath = "") => new()
+            {
+                ["PATH"] = path,
+                ["RMA_DISK_PATHS"] = extraPath.Length > 0 ? extraPath : data,
+                ["RMA_DISK_MIN_FREE_PERCENT"] = "10",
+                ["FAKE_DF_USED"] = used,
+            };
+
+            var ok = RunBash(directory.FullName, Env("45"), "scripts/disk-space-check.sh");
+            Assert.Equal(0, ok.ExitCode);
+            Assert.Contains("within the 90% limit", ok.Output, StringComparison.Ordinal);
+
+            var full = RunBash(directory.FullName, Env("95"), "scripts/disk-space-check.sh");
+            Assert.Equal(1, full.ExitCode);
+            Assert.Contains("under the 10% limit", full.Error, StringComparison.Ordinal);
+
+            var missing = RunBash(
+                directory.FullName,
+                Env("45", Path.Combine(directory.FullName, "not-there").Replace('\\', '/')),
+                "scripts/disk-space-check.sh");
+            Assert.Equal(1, missing.ExitCode);
+            Assert.Contains("does not exist", missing.Error, StringComparison.Ordinal);
+
+            var unreadable = RunBash(
+                directory.FullName,
+                new Dictionary<string, string>
+                {
+                    ["PATH"] = path,
+                    ["RMA_DISK_PATHS"] = data,
+                    ["FAKE_DF_FAIL"] = "1",
+                },
+                "scripts/disk-space-check.sh");
+            Assert.Equal(1, unreadable.ExitCode);
+            Assert.Contains("could not read", unreadable.Error, StringComparison.Ordinal);
+
+            var badLimit = RunBash(
+                directory.FullName,
+                new Dictionary<string, string>
+                {
+                    ["PATH"] = path,
+                    ["RMA_DISK_PATHS"] = data,
+                    ["RMA_DISK_MIN_FREE_PERCENT"] = "0",
+                },
+                "scripts/disk-space-check.sh");
+            Assert.Equal(2, badLimit.ExitCode);
+            Assert.Contains("between 1 and 99", badLimit.Error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static (int ExitCode, string Output, string Error) RunBash(
         string workingDirectory,
         Dictionary<string, string> environment,

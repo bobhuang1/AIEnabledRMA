@@ -173,6 +173,41 @@ public sealed class LocalRehearsalTests
     }
 
     [Fact]
+    public void The_key_rotation_rehearsal_proves_the_five_keys_the_runbook_names()
+    {
+        var script = TestRepo.Script("rehearse-key-rotation.sh");
+        var runbook = TestRepo.RepositoryText("docs/operations.md").ReplaceLineEndings("\n");
+        var start = runbook.IndexOf("## 5. Rotate a key", StringComparison.Ordinal);
+        Assert.True(start >= 0, "docs/operations.md no longer has a rotation section.");
+        var end = runbook.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+        var section = end < 0 ? runbook[start..] : runbook[start..end];
+
+        var keys = new[]
+        {
+            "POSTGRES_PASSWORD",
+            "RMA_OPERATIONS_KEY",
+            "RAG_ADMIN_KEY",
+            "MCP_AUDIT_HASH_KEY",
+            "STRIPE_WEBHOOK_SECRET",
+        };
+
+        foreach (var key in keys)
+        {
+            Assert.Contains($"replace_env {key} ", script, StringComparison.Ordinal);
+            Assert.Contains(key, section, StringComparison.Ordinal);
+        }
+
+        // The two keys without an old check on a public endpoint have their own proof: the RAG
+        // admin gate answers 404 to the old key, and the webhook endpoint answers 400 to a payload
+        // signed with the old secret.
+        Assert.Contains("rehearsal_http_status rag /diagnostics", script, StringComparison.Ordinal);
+        Assert.Contains("post_signed_webhook", script, StringComparison.Ordinal);
+        Assert.Contains("rotated RAG_ADMIN_KEY: new key 200, old key 404", script, StringComparison.Ordinal);
+        Assert.Contains("rotated STRIPE_WEBHOOK_SECRET: new secret 200, old secret 400", script, StringComparison.Ordinal);
+        Assert.Contains("scripts/rehearse-key-rotation.sh", section, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_extra_rehearsal_scripts_parse_and_share_the_rehearsal_library()
     {
         foreach (var script in new[]

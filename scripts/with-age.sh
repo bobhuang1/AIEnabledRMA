@@ -15,6 +15,9 @@
 # The archive is verified against the SHA-256 of the official v1.4.0 release asset for the host's
 # platform and architecture before it is extracted. A mismatch stops the script with the expected
 # and actual digest, and an AGE_VERSION without a pinned digest is refused before the download.
+# The three pinned digests were re-checked on 2026-12-25 against the `digest` field of the v1.4.0
+# assets in the GitHub releases API (https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0),
+# and all three matched.
 #
 # Environment:
 #   AGE_VERSION  release to download (default 1.4.0, the version the 2026-12-09 gate passed with);

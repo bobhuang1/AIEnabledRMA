@@ -53,6 +53,7 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+          RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}
         run: bash ./scripts/nightly-alert.sh run "${{ github.event.workflow_run.conclusion }}"
 
   watchdog:
@@ -72,6 +73,7 @@ jobs:
           # The watchdog skips its own stale check on a scheduled run, because this job's clear
           # step owns that recovery; a manual run still checks the schedule itself.
           EVENT_NAME: ${{ github.event_name }}
+          RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}
         run: bash ./scripts/nightly-alert.sh watchdog
 
       # Only a scheduled run clears the issues: a manual run can succeed while the scheduled runs
@@ -86,6 +88,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_ID: ${{ github.run_id }}
           RUN_HEAD: ${{ github.sha }}
+          RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}
         run: bash ./scripts/nightly-alert.sh run success
 
       # workflow_run cannot name this workflow without starting another run after every failure,
@@ -101,4 +104,5 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_ID: ${{ github.run_id }}
           RUN_HEAD: ${{ github.sha }}
+          RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}
         run: bash ./scripts/nightly-alert.sh run failure

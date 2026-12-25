@@ -1,0 +1,26 @@
+# Daily check that the filesystems the production pack writes to keep free space.
+#
+# The backup freshness check catches a missing backup; it cannot catch a full disk, which stops
+# the database and the backup in the same way. This unit fails when the Docker volume store, the
+# backup staging directory or the checkout is over the used-percent limit, and starts
+# rma-alert@rma-disk-space.service.
+#
+# Install beside the checkout that holds prod.env:
+#   sudo cp deploy/rma-disk-space.service deploy/rma-disk-space.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now rma-disk-space.timer
+
+[Unit]
+Description=Check that the RMA host filesystems keep free space
+Documentation=file:///srv/aienabledrma/README.md
+After=docker.service network-online.target
+Wants=network-online.target
+OnFailure=rma-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/aienabledrma
+EnvironmentFile=/srv/aienabledrma/prod.env
+ExecStart=/usr/bin/bash /srv/aienabledrma/scripts/disk-space-check.sh
+User=rma
+Group=docker

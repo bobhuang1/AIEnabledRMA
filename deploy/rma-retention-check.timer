@@ -1,0 +1,16 @@
+# Daily retention-window check, after the backup and freshness checks.
+#
+# 05:47 is off the hour like the other timers and after 05:20, so a night's backup is done and the
+# freshness question has already been answered when this asks whether anything is older than it
+# should be.
+
+[Unit]
+Description=Daily RMA retention-window check
+
+[Timer]
+OnCalendar=*-*-* 05:47:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

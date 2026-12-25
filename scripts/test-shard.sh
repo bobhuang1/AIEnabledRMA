@@ -11,14 +11,17 @@
 # Usage:
 #   dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests |
 #       scripts/test-shard.sh <shard> <count>
-#   scripts/test-shard.sh <shard> <count> list-tests.log
+#   scripts/test-shard.sh <shard> <count> list-tests.log [weights.tsv]
 #
-# <shard> is 1..count. Classes are ordered by listed method count (largest first), then by class
-# name, and each one is placed on the shard with the fewest listed methods so far; a tie goes to
-# the lowest shard number. The output is deterministic and balanced by the listed tests.
+# <shard> is 1..count. With a weights file, each class is weighted by its measured cost in that
+# file (Class<TAB>milliseconds, as scripts/test-shard-weights.tsv records); a class with no row is
+# weighted by its listed test count instead, which is the old balance. Without a weights file every
+# class is weighted by its listed method count. Classes are ordered by weight (largest first), then
+# by class name, and each one is placed on the shard with the least weight so far; a tie goes to
+# the lowest shard number. The output is deterministic.
 #
-# Exit: 0 with the filter on one line; 2 for bad arguments, a missing list file, or a list with no
-# test names.
+# Exit: 0 with the filter on one line; 2 for bad arguments, a missing list or weights file, a
+# malformed weight row, or a list with no test names.
 
 set -euo pipefail
 
@@ -27,7 +30,7 @@ usage() {
     exit 2
 }
 
-if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
+if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
     usage
 fi
 
@@ -44,7 +47,34 @@ if [ "$shard" -gt "$count" ]; then
     exit 2
 fi
 
-if [ "$#" -eq 3 ]; then
+weights_file=${4:-}
+declare -A weights=()
+
+if [ -n "$weights_file" ]; then
+    if [ ! -f "$weights_file" ]; then
+        echo "test-shard: $weights_file does not exist." >&2
+        exit 2
+    fi
+
+    while IFS= read -r raw || [ -n "$raw" ]; do
+        line=${raw%$'\r'}
+        line=${line#"${line%%[![:space:]]*}"}
+        line=${line%"${line##*[![:space:]]}"}
+        [ -n "$line" ] || continue
+        case "$line" in
+            \#*) continue ;;
+        esac
+
+        if [[ ! "$line" =~ ^([A-Za-z0-9_]+)[[:space:]]+([1-9][0-9]*)$ ]]; then
+            echo "test-shard: cannot parse weight row '$line'; expected Class<TAB>milliseconds." >&2
+            exit 2
+        fi
+
+        weights["${BASH_REMATCH[1]}"]=${BASH_REMATCH[2]}
+    done < "$weights_file"
+fi
+
+if [ "$#" -ge 3 ]; then
     if [ ! -f "$3" ]; then
         echo "test-shard: $3 does not exist." >&2
         exit 2
@@ -93,10 +123,12 @@ if [ "$total" -eq 0 ]; then
     exit 2
 fi
 
-# Largest classes first, then by name, so the greedy balance below is deterministic.
+# Largest weights first, then by name, so the greedy balance below is deterministic.
 ordered=$(
     for class in "${!methods[@]}"; do
-        printf '%d %s\n' "${methods[$class]}" "$class"
+        simple=${class##*.}
+        weight=${weights["$simple"]:-${methods[$class]}}
+        printf '%d %s\n' "$weight" "$class"
     done | sort -k1,1nr -k2,2
 )
 

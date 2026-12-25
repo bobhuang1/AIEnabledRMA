@@ -26,6 +26,12 @@
 #                       certificate is near expiry, expired or unreadable
 #   CERT_WARN_DAYS      optional; warn when a certificate has this many days or fewer left (default 14)
 #   CERT_EXPIRY_SCRIPT  optional; certificate check script (default scripts/cert-expiry-check.sh)
+#   RMA_ALERT_WEBHOOK_URL  optional; the Alertmanager webhook receiver the host alerts use. When
+#                       set, opening a new issue also posts one Alertmanager-shaped payload
+#                       (RmaNightlyAlert, firing) and closing an open issue posts a resolved one.
+#                       Comments on an open issue do not notify again. A URL that is not a real
+#                       https URL, or a failed post, is reported as a warning and does not stop the
+#                       issue from being managed.
 #
 # The issue is looked up by title, so one scheduled workflow has one open failure issue no matter
 # how many runs fail before somebody reads it. A failed, timed-out or cancelled run opens or updates
@@ -64,6 +70,8 @@ command -v perl >/dev/null 2>&1 || { echo "nightly-alert: perl is required" >&2;
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=scripts/handover-lib.sh
 . "$REPO_ROOT/scripts/handover-lib.sh"
+# shellcheck source=scripts/validation-lib.sh
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 API_BASE=${GITHUB_API_URL:-https://api.github.com}
 API="${API_BASE%/}/repos/${GITHUB_REPOSITORY}"
@@ -98,6 +106,76 @@ json_from_pairs() {
     ' -- "$@"
 }
 
+# The webhook the host alerts already use, with the same rules: a real https URL, or a loopback
+# address for tests, and never a published example host.
+valid_webhook_url() {
+    local url=$1 host
+    case "$url" in
+        https://*) ;;
+        http://127.0.0.1:*|http://localhost:*) ;;
+        *) return 1 ;;
+    esac
+    host=${url#*://}
+    host=${host%%/*}
+    host=${host#*@}
+    host=${host%%:*}
+    ! is_example_host "$host"
+}
+
+# One Alertmanager-shaped payload per alert change, so a receiver built for the Prometheus alerts
+# needs no second parser. It never prints the URL: the URL can be a credential.
+notify_webhook() {
+    local status=$1 title=$2 body=$3
+    local url=${RMA_ALERT_WEBHOOK_URL:-}
+    local payload
+
+    [ -n "$url" ] || return 0
+
+    if ! valid_webhook_url "$url"; then
+        echo "nightly-alert: warning: RMA_ALERT_WEBHOOK_URL is not a real https URL; no webhook sent." >&2
+        return 0
+    fi
+
+    payload=$(STATUS="$status" TITLE="$title" BODY="$body" ALERTNAME="RmaNightlyAlert" SERVICE="nightly-alert" HOST="github-actions" \
+        perl -MJSON::PP -MPOSIX=strftime -e '
+            my $now = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime);
+            my $status = $ENV{STATUS};
+            my $labels = {
+                alertname => $ENV{ALERTNAME},
+                severity => "warning",
+                service => $ENV{SERVICE},
+                host => $ENV{HOST},
+            };
+            my $annotations = { summary => $ENV{TITLE}, description => $ENV{BODY} };
+            my $alert = {
+                status => $status,
+                labels => $labels,
+                annotations => $annotations,
+                startsAt => ($status eq "firing" ? $now : "0001-01-01T00:00:00Z"),
+                endsAt => ($status eq "firing" ? "0001-01-01T00:00:00Z" : $now),
+                generatorURL => "",
+                fingerprint => $ENV{HOST} . ":" . $ENV{SERVICE},
+            };
+            my $doc = {
+                version => "4",
+                groupKey => "{}:{alertname=\"$ENV{ALERTNAME}\"}",
+                status => $status,
+                receiver => "operator",
+                groupLabels => { alertname => $ENV{ALERTNAME} },
+                commonLabels => $labels,
+                commonAnnotations => $annotations,
+                externalURL => "",
+                alerts => [$alert],
+            };
+            print JSON::PP->new->utf8->canonical->encode($doc);
+        ')
+
+    if ! printf '%s' "$payload" | curl -fsSL --max-time 15 -X POST \
+        -H 'Content-Type: application/json' --data-binary @- "$url" >/dev/null; then
+        echo "nightly-alert: warning: the alert webhook could not be sent for '${title}'." >&2
+    fi
+}
+
 find_issue() {
     local title=$1
     api_get "${API}/issues?state=open&per_page=100" | TITLE="$title" perl -MJSON::PP -e '
@@ -122,6 +200,7 @@ open_or_comment() {
     else
         api_post "${API}/issues" "$(json_from_pairs title "$title" body "$body")"
         echo "opened issue: ${title}"
+        notify_webhook firing "$title" "$body"
     fi
 }
 
@@ -137,6 +216,7 @@ close_if_open() {
     api_post "${API}/issues/${existing}/comments" "$(json_from_pairs body "$body")"
     api_patch "${API}/issues/${existing}" "$(json_from_pairs state closed state_reason completed)"
     echo "closed issue #${existing}: ${title}"
+    notify_webhook resolved "$title" "$body"
 }
 
 check_local_drill_passes() {

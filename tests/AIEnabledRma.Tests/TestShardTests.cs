@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace AIEnabledRma.Tests;
 
 /// <summary>
@@ -126,6 +128,119 @@ public sealed class TestShardTests
         Assert.Contains("does not exist", error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Every_test_class_has_a_measured_weight_and_no_row_is_stale()
+    {
+        var weightsPath = Path.Combine(RepositoryRoot(), "scripts", "test-shard-weights.tsv");
+        var weights = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var raw in File.ReadAllLines(weightsPath))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(2, parts.Length);
+            Assert.True(
+                int.TryParse(parts[1], out var weight) && weight > 0,
+                $"scripts/test-shard-weights.tsv has a bad weight row: {raw}");
+            Assert.True(
+                weights.TryAdd(parts[0], weight),
+                $"scripts/test-shard-weights.tsv repeats {parts[0]}.");
+        }
+
+        var classes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(
+                     Path.Combine(RepositoryRoot(), "tests", "AIEnabledRma.Tests"), "*Tests.cs"))
+        {
+            foreach (Match match in Regex.Matches(
+                         File.ReadAllText(file),
+                         @"public\s+(?:sealed\s+|abstract\s+|static\s+|partial\s+)*class\s+([A-Za-z0-9_]+Tests)\b"))
+            {
+                classes.Add(match.Groups[1].Value);
+            }
+        }
+
+        classes.Remove("HybridScaleTests");
+
+        Assert.NotEmpty(classes);
+        Assert.Equal(classes.Order(StringComparer.Ordinal), weights.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Measured_weights_balance_by_cost_not_by_test_count()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-shard-weights-");
+
+        try
+        {
+            var list = Path.Combine(directory.FullName, "list-tests.log");
+            var rows = Enumerable.Range(1, 10).Select(index => $"    AIEnabledRma.Tests.BigTests.Test{index}")
+                .Concat(new[]
+                {
+                    "    AIEnabledRma.Tests.SlowTests.Test1",
+                    "    AIEnabledRma.Tests.SmallTests.Test1",
+                    "    AIEnabledRma.Tests.SmallTests.Test2",
+                });
+            File.WriteAllLines(list, rows);
+
+            var weights = Path.Combine(directory.FullName, "weights.tsv");
+            File.WriteAllLines(weights, new[]
+            {
+                "# measured",
+                "SlowTests\t1000",
+                "BigTests\t100",
+                "SmallTests\t50",
+            });
+
+            var (exit, first, error) = Run("bash", ScriptPath, "1", "2", Slash(list), Slash(weights));
+            Assert.True(exit == 0, error);
+            Assert.Equal("FullyQualifiedName~AIEnabledRma.Tests.SlowTests", first.Trim());
+
+            var (secondExit, second, secondError) = Run("bash", ScriptPath, "2", "2", Slash(list), Slash(weights));
+            Assert.True(secondExit == 0, secondError);
+            Assert.Contains("FullyQualifiedName~AIEnabledRma.Tests.BigTests", second, StringComparison.Ordinal);
+            Assert.Contains("FullyQualifiedName~AIEnabledRma.Tests.SmallTests", second, StringComparison.Ordinal);
+            Assert.DoesNotContain("SlowTests", second, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_missing_or_malformed_weights_file_is_refused()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-shard-weights-bad-");
+
+        try
+        {
+            var list = Path.Combine(directory.FullName, "list-tests.log");
+            File.WriteAllText(list, "    AIEnabledRma.Tests.FooTests.A\n");
+            var bad = Path.Combine(directory.FullName, "bad.tsv");
+            File.WriteAllText(bad, "FooTests not-a-number\n");
+
+            var (missingExit, _, missingError) = Run(
+                "bash", ScriptPath, "1", "2", Slash(list), Slash(Path.Combine(directory.FullName, "missing.tsv")));
+            Assert.Equal(2, missingExit);
+            Assert.Contains("does not exist", missingError, StringComparison.Ordinal);
+
+            var (badExit, _, badError) = Run("bash", ScriptPath, "1", "2", Slash(list), Slash(bad));
+            Assert.Equal(2, badExit);
+            Assert.Contains("cannot parse weight row", badError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static string Slash(string path) => path.Replace('\\', '/');
+
     private static (int ExitCode, string Output, string Error) RunWithInput(
         string input, string file, params string[] arguments)
     {
@@ -135,8 +250,16 @@ public sealed class TestShardTests
         using var process = System.Diagnostics.Process.Start(start)
             ?? throw new InvalidOperationException($"{file} could not be started.");
 
-        process.StandardInput.Write(input);
-        process.StandardInput.Close();
+        try
+        {
+            process.StandardInput.Write(input);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // The script refused the arguments before it read any input, so the pipe is already
+            // closed. The exit code and the error message are what these tests assert.
+        }
 
         var output = process.StandardOutput.ReadToEnd();
         var error = process.StandardError.ReadToEnd();

@@ -1,0 +1,24 @@
+# Daily read-only check that no audit table holds rows past its retention window.
+#
+# `prune` stays operator-run: this check never deletes. It runs `prune --check` through the pack's
+# one-shot `migrate` service, because the production postgres publishes no port, and exits 1 when
+# any table has rows past its window. On failure it starts rma-alert@rma-retention-check.service.
+#
+# Install beside the checkout that holds prod.env:
+#   sudo cp deploy/rma-retention-check.service deploy/rma-retention-check.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now rma-retention-check.timer
+
+[Unit]
+Description=Check that no RMA table holds rows past its retention window
+Documentation=file:///srv/aienabledrma/README.md
+After=docker.service network-online.target
+Wants=network-online.target
+OnFailure=rma-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/aienabledrma
+ExecStart=/usr/bin/bash /srv/aienabledrma/scripts/retention-window-check.sh
+User=rma
+Group=docker

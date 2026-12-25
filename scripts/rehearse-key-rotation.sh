@@ -10,7 +10,14 @@
 #   2. rotating POSTGRES_PASSWORD changes the database role, old credentials are refused and the
 #      recreated web host still answers /health/ready with 200;
 #   3. rotating MCP_AUDIT_HASH_KEY recreates mcp and its /health answers 200. The keyed fingerprint
-#      difference itself is covered by AuditHashAndReturnsTests.
+#      difference itself is covered by AuditHashAndReturnsTests;
+#   4. rotating RAG_ADMIN_KEY recreates rag; /diagnostics answers 200 with the new key and 404 with
+#      the old key;
+#   5. rotating STRIPE_WEBHOOK_SECRET recreates web; a webhook signed with the new secret answers
+#      200 and one signed with the old secret answers 400.
+#
+# The five values are the ones the runbook's rotation section names with a local restart proof.
+# The other values there need the owner's provider or identity provider account.
 #
 # Usage:
 #   scripts/rehearse-key-rotation.sh
@@ -64,14 +71,43 @@ replace_env() {
     mv "$tmp" "$ENV_FILE"
 }
 
+post_signed_webhook() {
+    local secret=$1 event_id=$2 timestamp payload signature header
+    timestamp=$(date +%s)
+    payload=$(printf '{"id":"%s","type":"customer.created","data":{"object":{}}}' "$event_id")
+
+    if command -v openssl >/dev/null 2>&1; then
+        signature=$(printf '%s.%s' "$timestamp" "$payload" | openssl dgst -sha256 -hmac "$secret" \
+            | awk '{print $NF}' | tr 'A-F' 'a-f')
+    elif command -v perl >/dev/null 2>&1; then
+        signature=$(DATA="$timestamp.$payload" SECRET="$secret" \
+            perl -MDigest::SHA=hmac_sha256_hex -e 'print hmac_sha256_hex($ENV{DATA}, $ENV{SECRET})')
+    else
+        echo "post_signed_webhook: openssl or perl is required to sign the webhook rehearsal" >&2
+        return 1
+    fi
+
+    header="t=$timestamp,v1=$signature"
+
+    # The web service publishes no port, so the request is sent from inside its container over
+    # loopback, the way rehearsal_http_status asks its questions.
+    compose exec -T \
+        -e PAYLOAD="$payload" -e HEADER="$header" web bash -c '
+            exec 3<>/dev/tcp/127.0.0.1/8080 || exit 1
+            len=${#PAYLOAD}
+            printf "POST /payments/stripe/webhook HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nStripe-Signature: %s\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s" "$HEADER" "$len" "$PAYLOAD" >&3
+            head -1 <&3
+        ' 2>/dev/null | tr -d '\r' | awk '{print $2}'
+}
+
 printf '\n== key-rotation rehearsal: local production pack, no owner account\n'
 
-if ! GIT_REVISION=rotation-rehearsal compose build web mcp migrate >"$WORK/build.log" 2>&1; then
+if ! GIT_REVISION=rotation-rehearsal compose build web mcp rag migrate >"$WORK/build.log" 2>&1; then
     fail "the local pack builds" "last lines of the build log:"
     tail -12 "$WORK/build.log" | sed 's/^/          /' >&2
     rehearsal_finish
 fi
-pass "web, mcp and migrate images build from this checkout"
+pass "web, mcp, rag and migrate images build from this checkout"
 
 if ! compose up -d --wait postgres >"$WORK/postgres.log" 2>&1; then
     fail "postgres starts" "$(tail -6 "$WORK/postgres.log")"
@@ -86,8 +122,8 @@ if ! compose run --rm migrate migrate >"$WORK/migrate.log" 2>&1; then
 fi
 pass "migrations apply on the throwaway database"
 
-if ! compose up -d --wait --no-build web mcp >"$WORK/up.log" 2>&1; then
-    fail "web and mcp start" "last lines:"
+if ! compose up -d --wait --no-build web mcp rag >"$WORK/up.log" 2>&1; then
+    fail "web, mcp and rag start" "last lines:"
     tail -12 "$WORK/up.log" | sed 's/^/          /' >&2
     rehearsal_finish
 fi
@@ -102,6 +138,12 @@ if [ "$(rehearsal_http_status mcp /health)" = 200 ]; then
     pass "the initial mcp host answers /health with 200"
 else
     fail "the initial mcp host is ready" "$(compose logs mcp --tail 12 2>&1 | tr '\n' ' ')"
+fi
+
+if [ "$(rehearsal_http_status rag /health)" = 200 ]; then
+    pass "the initial rag host answers /health with 200"
+else
+    fail "the initial rag host is ready" "$(compose logs rag --tail 12 2>&1 | tr '\n' ' ')"
 fi
 
 old_operator=rotation-rehearsal-operator-key
@@ -149,6 +191,36 @@ elif [ "$(rehearsal_http_status mcp /health)" = 200 ]; then
     pass "rotated MCP_AUDIT_HASH_KEY: mcp recreates and /health is 200"
 else
     fail "mcp is healthy after rotating MCP_AUDIT_HASH_KEY" "$(rehearsal_http_status mcp /health)"
+fi
+
+old_rag=rotation-rehearsal-rag-key
+new_rag=rotation-rehearsal-new-rag-key
+replace_env RAG_ADMIN_KEY "$new_rag"
+if ! compose up -d --wait --no-build --force-recreate rag >"$WORK/rag-rotate.log" 2>&1; then
+    fail "rag recreates with the new admin key" "$(tail -8 "$WORK/rag-rotate.log")"
+elif [ "$(rehearsal_http_status rag /diagnostics "$new_rag")" = 200 ] \
+    && [ "$(rehearsal_http_status rag /diagnostics "$old_rag")" = 404 ]; then
+    pass "rotated RAG_ADMIN_KEY: new key 200, old key 404"
+else
+    fail "rotated RAG_ADMIN_KEY is enforced" \
+        "new=$(rehearsal_http_status rag /diagnostics "$new_rag") old=$(rehearsal_http_status rag /diagnostics "$old_rag")"
+fi
+
+old_webhook=whsec_rotation_rehearsal_key
+new_webhook=whsec_rotation_rehearsal_new_key
+replace_env STRIPE_WEBHOOK_SECRET "$new_webhook"
+if ! compose up -d --wait --no-build --force-recreate web >"$WORK/web-webhook.log" 2>&1; then
+    fail "web recreates with the new webhook secret" "$(tail -8 "$WORK/web-webhook.log")"
+elif ! rehearsal_wait_web_ready; then
+    fail "web is ready with the new webhook secret" "$(compose logs web --tail 12 2>&1 | tr '\n' ' ')"
+else
+    new_status=$(post_signed_webhook "$new_webhook" "evt_rotation_new") || new_status=""
+    old_status=$(post_signed_webhook "$old_webhook" "evt_rotation_old") || old_status=""
+    if [ "$new_status" = 200 ] && [ "$old_status" = 400 ]; then
+        pass "rotated STRIPE_WEBHOOK_SECRET: new secret 200, old secret 400"
+    else
+        fail "rotated STRIPE_WEBHOOK_SECRET is enforced" "new=$new_status old=$old_status"
+    fi
 fi
 
 rehearsal_finish "all key-rotation rehearsal checks passed"

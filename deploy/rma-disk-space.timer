@@ -1,0 +1,15 @@
+# Daily disk-space check for the production pack's filesystems.
+#
+# 05:37 is off the hour and after the 01:20 backup, so a night whose backup filled the disk is
+# reported by the same morning as the stale-backup check.
+
+[Unit]
+Description=Daily RMA host disk-space check
+
+[Timer]
+OnCalendar=*-*-* 05:37:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
