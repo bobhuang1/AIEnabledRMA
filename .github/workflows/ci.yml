@@ -245,8 +245,12 @@ jobs:
         if: steps.scope.outputs.documentation != 'true'
         run: |
           set +e
+          started=$(date +%s)
           dotnet test AIEnabledRma.slnx --no-build --filter "($TEST_FILTER)&FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
+          # The shard time is the measurement scripts/test-shard-weights.tsv is refreshed from: a
+          # shard that grew slow shows on the run page beside its test count.
+          echo "### Test shard ${{ matrix.shard }} of ${{ strategy.job-total }}: $(( $(date +%s) - started )) s" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
             echo "::error::dotnet test failed with exit code $status; the failing tests follow."
             grep -E '^  Failed ' test.log | sed 's/^ *//' | sort -u | head -40 |

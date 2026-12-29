@@ -239,7 +239,8 @@ internal sealed class RecordingNotificationOutbox : INotificationOutbox
     public Task<bool> EnqueueAsync(
         CustomerNotification notification,
         string dedupeKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? customerId = null)
     {
         if (Failure is not null)
         {

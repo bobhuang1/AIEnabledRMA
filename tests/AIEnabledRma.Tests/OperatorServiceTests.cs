@@ -917,6 +917,9 @@ public sealed class OperatorServiceTests
         public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Items.Values.Count(item => item.Status == ReviewStatuses.Open));
 
+        public Task<NotificationOutboxHealth> NotificationOutboxHealthAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new NotificationOutboxHealth(0, null));
+
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);
 

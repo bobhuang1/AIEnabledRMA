@@ -82,6 +82,18 @@ public static class RmaMetrics
         "{article}",
         "Knowledge articles whose next review date has passed.");
 
+    /// <summary>Customer messages that reached the attempt limit and will not be retried, set by the hosted probe.</summary>
+    public static readonly Gauge<long> NotificationOutboxFailed = Meter.CreateGauge<long>(
+        "rma.notifications.outbox.failed",
+        "{message}",
+        "Customer messages that reached the attempt limit and will not be retried.");
+
+    /// <summary>The age of the oldest customer message still waiting to send, set by the hosted probe.</summary>
+    public static readonly Gauge<long> NotificationOutboxOldestPending = Meter.CreateGauge<long>(
+        "rma.notifications.outbox.oldest_pending_seconds",
+        "s",
+        "Age in seconds of the oldest customer message still waiting to send; zero when none.");
+
     /// <summary>The model call succeeded; the duration histogram's label.</summary>
     public const string ChatOk = "ok";
 
@@ -215,6 +227,14 @@ public static class RmaMetrics
     /// <summary>Sets the overdue knowledge-review article count read by the review alert.</summary>
     public static void RecordKnowledgeReviewOverdue(int count) =>
         KnowledgeReviewOverdue.Record(Math.Max(0, count));
+
+    /// <summary>Sets the failed outbox message count read by the outbox alert.</summary>
+    public static void RecordNotificationOutboxFailed(long count) =>
+        NotificationOutboxFailed.Record(Math.Max(0, count));
+
+    /// <summary>Sets the oldest pending outbox message's age in whole seconds read by the stuck-outbox alert.</summary>
+    public static void RecordNotificationOutboxOldestPending(TimeSpan age) =>
+        NotificationOutboxOldestPending.Record((long)Math.Max(0, age.TotalSeconds));
 
     /// <summary>Counts one request that fell back to the in-process rate-limit counter.</summary>
     public static void RecordRateLimitFallback() => RateLimitFallbacks.Add(1);

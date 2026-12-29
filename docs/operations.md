@@ -67,10 +67,12 @@ does not check the database. Read `/health/ready` for that.
 
 `/metrics` is read by Prometheus, configured in `deploy/prometheus/`. `prometheus.yml.tmpl` scrapes
 the web host every 15 seconds, with `RMA_OPERATIONS_KEY` read from a file on the monitoring host, and
-`rules.yml` holds nine alert rules: a triage failure, a retrieval fallback, a failed payment, a
+`rules.yml` holds eleven alert rules: a triage failure, a retrieval fallback, a failed payment, a
 model that answers slower than twenty seconds, a human-review queue above ten items for thirty
 minutes, an overdue knowledge review, a failed customer notification, a rate-limit fallback
-to the in-process counter, and refused model calls (`RmaProviderCallsRefused`). Each one names the section of this runbook to read next. The fourth reads the histogram
+to the in-process counter, refused model calls (`RmaProviderCallsRefused`), a customer message
+stuck in the outbox (`RmaNotificationOutboxStuck`) and a customer message that failed for good
+(`RmaNotificationOutboxFailed`). Each one names the section of this runbook to read next. The fourth reads the histogram
 beside the counters: `rma.chat.duration` is how long the model call took, and `rma.chat.tokens` is
 what the provider said it used, so the cost and the wait of a real provider are numbers rather
 than a guess.
@@ -174,7 +176,9 @@ $COMPOSE run --rm reconcile-payments prune --business-records --apply
 
 A customer's personal details are anonymised in place and their address rows removed with
 `erase-customer`; returns stay for accounting. Outbox messages addressed to the customer are
-redacted in the same transaction. The dry run prints the masked match first:
+redacted in the same transaction, matched by the customer id stored with the message and by the
+customer's current and secondary address, so a message sent before an address change is redacted
+too. The dry run prints the masked match first:
 
 ```bash
 $COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com
@@ -1064,7 +1068,14 @@ new entry on a temporary copy first. The weekly
 the ready entry into the run summary. A person must paste that entry into `progress.md`, or copy the lines inside the block, without the fence lines, into `drill.log` and run `scripts/record-drill-pass.sh`; the
 workflow has read-only permission and never changes the repository. `progress.md` keeps older
 drill records as history. A pass turns stale 30 days after its heading date, so run the drill
-again and paste the new entry to refresh it. The daily `nightly-alert` watchdog opens an issue when
+again and paste the new entry to refresh it. The scheduled workflows are the recurring proof, and
+`progress.md` is the record: when `scripts/handover-status.sh` shows a pass as stale and the
+matching scheduled workflow (`local-rehearsals-scheduled`, `restore-drill-scheduled` or
+`release-rehearsal`) has a green run, append a dated `###` entry to `progress.md` that names the
+drill script, the word `passed` and the run URL, for example
+``- `scripts/restore-drill.sh` passed in <run-url>.``; `scripts/handover-status.sh` then lists that
+entry as the latest pass. A pass older than 30 days with no green scheduled run is a drill to run
+again. The daily `nightly-alert` watchdog opens an issue when
 a drill pass in `progress.md` is missing or older than 30 days, and closes it when a fresh pass is
 recorded.
 

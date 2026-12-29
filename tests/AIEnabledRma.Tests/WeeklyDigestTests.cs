@@ -207,6 +207,9 @@ public sealed class WeeklyDigestTests
         public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
             Task.FromResult(OpenItems.Count);
 
+        public Task<NotificationOutboxHealth> NotificationOutboxHealthAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new NotificationOutboxHealth(Failed.Count, null));
+
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);
 

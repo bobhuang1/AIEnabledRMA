@@ -249,6 +249,27 @@ public sealed class MetricsTests
     }
 
     [Fact]
+    public void The_document_reports_the_outbox_gauges()
+    {
+        using var snapshot = new MetricsSnapshot();
+
+        RmaMetrics.RecordNotificationOutboxFailed(2);
+        RmaMetrics.RecordNotificationOutboxOldestPending(TimeSpan.FromMinutes(5));
+        var text = snapshot.Render();
+
+        Assert.Contains("# TYPE rma_notifications_outbox_failed gauge", text, StringComparison.Ordinal);
+        Assert.Contains("rma_notifications_outbox_failed 2", text, StringComparison.Ordinal);
+        Assert.Contains("# TYPE rma_notifications_outbox_oldest_pending_seconds gauge", text, StringComparison.Ordinal);
+        Assert.Contains("rma_notifications_outbox_oldest_pending_seconds 300", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("rma_notifications_outbox_failed_total", text, StringComparison.Ordinal);
+
+        RmaMetrics.RecordNotificationOutboxFailed(0);
+        RmaMetrics.RecordNotificationOutboxOldestPending(TimeSpan.Zero);
+        Assert.Contains("rma_notifications_outbox_failed 0", snapshot.Render(), StringComparison.Ordinal);
+        Assert.Contains("rma_notifications_outbox_oldest_pending_seconds 0", snapshot.Render(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_document_reports_every_counter_before_the_first_request()
     {
         using var snapshot = new MetricsSnapshot();

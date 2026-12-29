@@ -6729,3 +6729,42 @@ work is committed on the local branch and not pushed.
   dependency audit clean; 517 commits scanned, no leaks. Wall time 4401 s (long: another project's gate ran
   at the same time). Log: `artifacts/verify-all-20261229T022650Z-22823.log`.
 - **Key-rotation rehearsal run on this host.** `scripts/rehearse-key-rotation.sh` exited 0 with Docker on the local pack: all five rotations passed, including the rag check asked from the `web` container (new `RAG_ADMIN_KEY` 200, old key 404). The run took about 13 minutes under heavy host load from another project. The first start was cut by a tool time limit and left four stopped containers; they were removed.
+### 2026-12-29 (follow-ups: outbox alerts, outbox erasure by customer, age proofs, gate shards)
+
+- **Outbox alerts.** `RmaMetrics` has two new gauges: `rma_notifications_outbox_failed` and
+  `rma_notifications_outbox_oldest_pending_seconds`. `OperationsGaugeProbe` (was
+  `ReviewQueueGaugeProbe`) polls the review queue and the outbox health (`NotificationOutboxHealthAsync`).
+  `deploy/prometheus/rules.yml` now has 11 alert rules, including `RmaNotificationOutboxStuck`
+  (oldest pending over 1 h for 15 min) and `RmaNotificationOutboxFailed` (a failed message in 1 h,
+  for 5 min), each with fire and quiet cases in `rules_test.yml`. `scripts/verify-alerts.sh` passed.
+- **Outbox erasure by customer.** `notification_outbox` has a nullable `customer_id` column (migration
+  `AddNotificationOutboxCustomerId`, index `ix_notification_outbox_customer`), filled by the workflow
+  and operator notifications. `CustomerEraser` redacts rows that match the customer id, the current
+  email or a secondary email. `CustomerErasureTests` covers all three and a row of another customer.
+- **Drill pass staleness.** `docs/operations.md` says how a green scheduled restore-drill run
+  refreshes a stale pass in this file: record the run URL in the row.
+- **Age proof signatures verified.** The age v1.4.0 `.proof` files are Sigsum transparency proofs, not
+  minisign signatures. `scripts/verify-age-proof.sh` downloads the three archives and their proofs
+  and runs `sigsum-verify` v0.13.1 with the two keys age publishes (`sigsum-generic-2025-1`). It
+  passed for all three archives in a Go container. `restore-drill-scheduled.yml` installs
+  `sigsum-verify` and runs the script.
+- **Faster local gate (optional shards).** `verify-all.sh` accepts `RMA_GATE_SHARDS` (default 1):
+  with a number above 1 it splits the test classes with `test-shard.sh` and the weights file, runs
+  the shards in parallel and fails if any shard fails. `ci.yml` writes `Test shard N of M: <secs> s`
+  to the run page. `scripts/test-shard-weights.tsv` was regenerated from the 2026-12-29 serial gate
+  log. `mutation/trials/operations-service.txt` row lines were updated after `Operations.cs` moved;
+  `scripts/mutation-trials.sh --check` passes.
+- **Owner request note.** The email draft was folded into `docs/owner-request.md` as a send-ready
+  note with a Subject line; the untracked `docs/owner-request-email.md` was deleted.
+- **Evidence.** Focused tests passed for the changed areas; `scripts/verify-alerts.sh` exit 0;
+  `bash -n scripts/verify-all.sh` exit 0; `check-line-endings.sh` exit 0. Serial gate
+  `scripts/verify-all.sh suite secrets` exited 0: **1466 tests passed, 0 failed, 0 skipped**;
+  dependency audit clean; no leaks found. Wall time 1233 s. Log:
+  `artifacts/verify-all-20261229T061146Z-6608.log`. Two-shard measurement
+  `RMA_GATE_SHARDS=2 scripts/verify-all.sh suite secrets` exited 0: all gates passed, wall time
+  1078 s (155 s shorter, about 13%). Log: `artifacts/verify-all-20261229T063414Z-1872.log`. The shard
+  count echo printed `0 test class(es)` in that run (display only; the filter was correct); it was
+  fixed after the run.
+- **Not done, needs the owner.** Item 2: run `release-evidence.yml` on a real `v*` tag, and set the
+  GitHub repository settings (CodeQL, Dependabot, required checks, `REQUIRE_SIGNED_RELEASE_TAG`).
+  `gh` is not installed here.

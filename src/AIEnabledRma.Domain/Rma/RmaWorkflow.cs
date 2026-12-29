@@ -1016,7 +1016,8 @@ public sealed partial class RmaWorkflow(
             await outbox.EnqueueAsync(
                 CustomerNotifications.Confirmed(customer.Email, customer.FirstName, request.RmaNumber),
                 CustomerNotifications.ConfirmedKey(request.RmaNumber),
-                cancellationToken);
+                cancellationToken,
+                customerId);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {

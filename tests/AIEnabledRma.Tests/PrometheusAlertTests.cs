@@ -249,11 +249,12 @@ public sealed class PrometheusAlertTests
 
         var alerts = Alerts();
 
-        // One rule per counter, one for the model's own wait and one each for the review-queue and
-        // overdue knowledge-review gauges, so a rule that stops existing is a missing alert and not
-        // a shorter file: triage, retrieval, payment, notification, rate-limit fallback, slow
-        // provider, provider refusals, review backlog, overdue review.
-        Assert.Equal(9, alerts.Count);
+        // One rule per counter, one for the model's own wait and one each for the review-queue,
+        // overdue knowledge-review and two outbox gauges, so a rule that stops existing is a missing
+        // alert and not a shorter file: triage, retrieval, payment, notification, rate-limit
+        // fallback, slow provider, provider refusals, review backlog, overdue review, stuck outbox,
+        // permanently failed message.
+        Assert.Equal(11, alerts.Count);
 
         foreach (var (name, body) in alerts)
         {

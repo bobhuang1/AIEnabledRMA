@@ -187,3 +187,37 @@ groups:
             At least one knowledge article is past its next review date and has stayed overdue for
             an hour. Read "Signs that the pack is healthy" in docs/operations.md, then open the
             operator dashboard to see the owner and next review date of each article.
+
+      # rma.notifications.outbox.oldest_pending: the age of the oldest customer message still
+      # waiting to send, published by the web host's probe every minute. A sender that is running
+      # drains a pending row inside its backoff, so an hour of waiting means the outbox is stuck:
+      # the worker is not running, the lease keeps expiring or the database refuses the update.
+      - alert: RmaNotificationOutboxStuck
+        expr: rma_notifications_outbox_oldest_pending_seconds > 3600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Customer messages are stuck in the outbox
+          description: >-
+            The oldest customer message still waiting to send is more than an hour old. The
+            sender drains a pending row within its backoff, so this is a stuck outbox. Read
+            "Signs that the pack is healthy" in docs/operations.md and check
+            `docker compose logs web --tail 50`.
+
+      # rma.notifications.outbox.failed: customer messages that reached the attempt limit and will
+      # not be retried. The gauge stays above zero while the row is kept (90 days), so the rule
+      # watches an increase over the last hour: one message that stops retrying is reported once,
+      # not every day until retention removes it.
+      - alert: RmaNotificationOutboxFailed
+        expr: increase(rma_notifications_outbox_failed[1h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A customer message failed for good
+          description: >-
+            At least one customer message reached the attempt limit in the last hour and will not
+            be retried. Read "Signs that the pack is healthy" in docs/operations.md, check the
+            failed customer messages on the operator dashboard, and read
+            `docker compose logs web --tail 50`.

@@ -380,3 +380,66 @@ tests:
       - eval_time: 25m
         alertname: RmaProviderCallsRefused
         exp_alerts: []
+
+  # ---- rma.notifications.outbox.oldest_pending: a pending message waits over an hour. ---------
+  - name: a stuck outbox fires
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_outbox_oldest_pending_seconds'
+        values: '0 7200x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaNotificationOutboxStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Customer messages are stuck in the outbox
+              description: >-
+                The oldest customer message still waiting to send is more than an hour old. The
+                sender drains a pending row within its backoff, so this is a stuck outbox. Read
+                "Signs that the pack is healthy" in docs/operations.md and check
+                `docker compose logs web --tail 50`.
+
+  # A pending message waiting exactly one hour has not crossed the threshold.
+  - name: a pending message inside the hour does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_outbox_oldest_pending_seconds'
+        values: '0 3600x45'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RmaNotificationOutboxStuck
+        exp_alerts: []
+
+  # ---- rma.notifications.outbox.failed: a message stopped retrying. ---------------------------
+  - name: a permanently failed message fires once on the increase
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_outbox_failed'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: RmaNotificationOutboxFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: A customer message failed for good
+              description: >-
+                At least one customer message reached the attempt limit in the last hour and will not
+                be retried. Read "Signs that the pack is healthy" in docs/operations.md, check the
+                failed customer messages on the operator dashboard, and read
+                `docker compose logs web --tail 50`.
+
+  # A failed row that stays counted for days does not re-alert once the hour of its increase is
+  # past: the gauge is flat again, so the rule stays quiet.
+  - name: an old failed row does not fire again
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_outbox_failed'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: RmaNotificationOutboxFailed
+        exp_alerts: []

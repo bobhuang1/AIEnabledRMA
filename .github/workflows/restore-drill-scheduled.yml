@@ -31,6 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # scripts/with-age.sh checks the archive digest against a value copied here; the Sigsum proof
+      # is the age project's own log record that it released those bytes. Go is on the runner, so
+      # the verifier is installed from the pinned module version on each run.
+      - name: Verify the age release archives against their Sigsum proofs
+        run: |
+          set -euo pipefail
+          go install sigsum.org/sigsum-go/cmd/sigsum-verify@v0.13.1
+          PATH="$(go env GOPATH)/bin:$PATH" ./scripts/verify-age-proof.sh
+
       # The cipher is age, and the image on the runner does not carry it. The repository's own
       # wrapper puts both binaries on PATH and runs the command, so the schedule uses the same
       # command the docs give a machine without age.

@@ -26,7 +26,7 @@ builder.Services.AddRmaData(builder.Configuration);
 builder.Services.AddRmaDataProtection(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IRequestContext, HttpContextRequestContext>();
-builder.Services.AddHostedService<ReviewQueueGaugeProbe>();
+builder.Services.AddHostedService<OperationsGaugeProbe>();
 builder.Services.AddHostedService<AIEnabledRma.Web.Security.RateLimitWindowSweep>();
 builder.Services.AddOptions<OperatorMoneyOptions>()
     .Bind(builder.Configuration.GetSection(OperatorMoneyOptions.SectionName))

@@ -110,11 +110,20 @@ public static class CustomerEraser
             .ToListAsync(cancellationToken);
 
         // Outbox rows keep the address, the name and the message text of every customer
-        // notification, sent, pending or failed. They belong to the same person and are redacted in
-        // the same transaction; the delivery state stays for the operator's failed-message list.
+        // notification, sent, pending or failed. A row is matched by the customer id it was stored
+        // with and by every address the customer has now, so a message sent before an address
+        // change is redacted too. They belong to the same person and are redacted in the same
+        // transaction; the delivery state stays for the operator's failed-message list.
         var originalEmail = customer.Email.Trim().ToLowerInvariant();
+        var knownEmails = new List<string> { originalEmail };
+        if (!string.IsNullOrWhiteSpace(customer.SecondaryEmail))
+        {
+            knownEmails.Add(customer.SecondaryEmail.Trim().ToLowerInvariant());
+        }
+
         var outboxMessages = await db.NotificationOutbox
-            .Where(message => message.RecipientEmail.ToLower() == originalEmail)
+            .Where(message => message.CustomerId == customerId
+                || knownEmails.Contains(message.RecipientEmail.ToLower()))
             .ToListAsync(cancellationToken);
 
         var addresses = customer.Addresses.Count;

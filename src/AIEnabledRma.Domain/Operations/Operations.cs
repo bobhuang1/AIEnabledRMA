@@ -193,6 +193,12 @@ public interface IOperationsRepository
     Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    /// The failed count and the oldest pending message's created time, for the outbox gauges and
+    /// their alerts: a message that stopped retrying, and a sender that stopped draining.
+    /// </summary>
+    Task<NotificationOutboxHealth> NotificationOutboxHealthAsync(CancellationToken cancellationToken);
+
+    /// <summary>
     /// The newest recorded run of one scheduled sweep, or null when it never recorded one: the row
     /// that tells a quiet night from a timer that stopped, for the health detail and the dashboard.
     /// </summary>
@@ -586,7 +592,8 @@ public sealed class OperatorService(
                     request.RmaNumber,
                     request.Status),
                 CustomerNotifications.StatusChangedKey(request.RmaNumber, request.Status),
-                cancellationToken);
+                cancellationToken,
+                customerId);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {

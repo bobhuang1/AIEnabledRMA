@@ -103,10 +103,52 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             {
                 Id = Guid.NewGuid(),
                 DedupeKey = "erasure-notice-1",
+                CustomerId = customerId,
                 RecipientEmail = "Jane.Smith@Example.com",
                 RecipientName = "Jane Smith",
                 Subject = "Return RMA-ERASE-00001 received",
                 Body = "Hello Jane, we received your return.",
+                CreatedAtUtc = Now,
+                NextAttemptAtUtc = Now,
+            });
+
+            // A message sent before the customer changed address, and one to her secondary
+            // address: neither matches the current email, and both belong to the same person.
+            seed.NotificationOutbox.Add(new NotificationOutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                DedupeKey = "erasure-notice-old-address",
+                CustomerId = customerId,
+                RecipientEmail = "jane.old@example.com",
+                RecipientName = "Jane Smith",
+                Subject = "Return RMA-ERASE-00001 status",
+                Body = "Hello Jane, this went to your old address.",
+                CreatedAtUtc = Now,
+                NextAttemptAtUtc = Now,
+            });
+
+            seed.NotificationOutbox.Add(new NotificationOutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                DedupeKey = "erasure-notice-secondary",
+                RecipientEmail = "jane.alt@example.com",
+                RecipientName = "Jane Smith",
+                Subject = "Return RMA-ERASE-00001 update",
+                Body = "Hello Jane, this went to your secondary address.",
+                CreatedAtUtc = Now,
+                NextAttemptAtUtc = Now,
+            });
+
+            // Another customer's message must stay untouched by this erasure.
+            seed.NotificationOutbox.Add(new NotificationOutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                DedupeKey = "erasure-notice-other-customer",
+                CustomerId = Guid.NewGuid(),
+                RecipientEmail = "sam@example.com",
+                RecipientName = "Sam Other",
+                Subject = "Return RMA-ERASE-00002 received",
+                Body = "Hello Sam, we received your return.",
                 CreatedAtUtc = Now,
                 NextAttemptAtUtc = Now,
             });
@@ -142,7 +184,7 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.Equal(1, result.ReturnsRedacted);
             Assert.Equal(1, result.LinesRedacted);
             Assert.Equal(1, result.ReviewItemsRedacted);
-            Assert.Equal(1, result.OutboxMessagesRedacted);
+            Assert.Equal(3, result.OutboxMessagesRedacted);
             Assert.StartsWith("erased+", result.NewEmail, StringComparison.Ordinal);
             Assert.EndsWith("@invalid", result.NewEmail, StringComparison.Ordinal);
         }
@@ -182,6 +224,22 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.Equal("Erased Customer", outbox.RecipientName);
             Assert.Equal("[erased]", outbox.Subject);
             Assert.Equal("[erased]", outbox.Body);
+
+            foreach (var key in new[] { "erasure-notice-1", "erasure-notice-old-address", "erasure-notice-secondary" })
+            {
+                var message = await check.NotificationOutbox.AsNoTracking().SingleAsync(m => m.DedupeKey == key, cancellationToken);
+                Assert.StartsWith("erased+", message.RecipientEmail, StringComparison.Ordinal);
+                Assert.Equal("Erased Customer", message.RecipientName);
+                Assert.Equal("[erased]", message.Subject);
+                Assert.Equal("[erased]", message.Body);
+            }
+
+            var other = await check.NotificationOutbox.AsNoTracking().SingleAsync(
+                message => message.DedupeKey == "erasure-notice-other-customer",
+                cancellationToken);
+            Assert.Equal("sam@example.com", other.RecipientEmail);
+            Assert.Equal("Sam Other", other.RecipientName);
+            Assert.Equal("Hello Sam, we received your return.", other.Body);
 
             var review = await check.ReviewItems.AsNoTracking().SingleAsync(item => item.Id == reviewId, cancellationToken);
             Assert.Equal("[erased]", review.Explanation);

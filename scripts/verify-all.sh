@@ -30,6 +30,11 @@
 #              statement about which SDK the gate is about. CI installs whatever "10.0.x" resolves
 #              to, so a difference between the two is a real thing to look at, not noise.
 #   PG_IMAGE   default pgvector/pgvector:pg16 (PostgreSQL 16 with pgvector, for the knowledge-store suites)
+#   RMA_GATE_SHARDS  test processes the suite runs at once (default 1). 2 or 3 splits the classes
+#              with scripts/test-shard.sh and scripts/test-shard-weights.tsv, the same split CI
+#              uses across jobs, inside one container against the same throwaway database server.
+#              Each test class is in one shard and owns its own databases, so the shards share no
+#              state; a failed shard fails the gate.
 #   GITLEAKS_IMAGE  the secret scanner, pinned by digest; keep it in step with .github/workflows/secrets.yml
 #
 # Requirements: docker; auth and images need what their own scripts need.
@@ -132,6 +137,7 @@ suite() {
         -v rma-verify-all-playwright:/root/.cache/ms-playwright \
         -v "$mount:/build" -w /build \
         -e RMA_TEST_CONNECTION="Host=$SUITE_DB;Port=5432;Database=rmadev;Username=rmauser;Password=rmapassword" \
+        -e RMA_GATE_SHARDS="${RMA_GATE_SHARDS:-1}" \
         "$SDK_IMAGE" bash -lc '
             set -euo pipefail
             dotnet restore AIEnabledRma.slnx --locked-mode
@@ -161,7 +167,33 @@ suite() {
             # questions, which is a measurement rather than a gate, and it is the slowest thing in
             # the suite by an order of magnitude. Run it by name, on the commit that changes the
             # retriever: dotnet test tests/AIEnabledRma.Tests --filter "FullyQualifiedName~HybridScaleTests"
-            dotnet test AIEnabledRma.slnx --no-build --filter "FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" | tee test.log
+            if [ "${RMA_GATE_SHARDS:-1}" -gt 1 ]; then
+                dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests > list-tests.log
+                shard_pids=()
+                for shard in $(seq 1 "$RMA_GATE_SHARDS"); do
+                    filter=$(bash ./scripts/test-shard.sh "$shard" "$RMA_GATE_SHARDS" list-tests.log scripts/test-shard-weights.tsv)
+                    if [ -z "$filter" ]; then
+                        echo "scripts/test-shard.sh produced no filter for shard $shard" >&2
+                        exit 1
+                    fi
+                    classes=0
+                    for c in ${filter//|/ }; do classes=$((classes + 1)); done
+                    echo "shard $shard of $RMA_GATE_SHARDS: $classes test class(es)"
+                    dotnet test AIEnabledRma.slnx --no-build --filter "($filter)&FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" > "test-shard-$shard.log" 2>&1 &
+                    shard_pids+=($!)
+                done
+                shard_failed=0
+                for pid in "${shard_pids[@]}"; do
+                    wait "$pid" || shard_failed=1
+                done
+                cat test-shard-*.log > test.log
+                if [ "$shard_failed" -ne 0 ]; then
+                    echo "a test shard failed; see test-shard-*.log and test.log" >&2
+                    exit 1
+                fi
+            else
+                dotnet test AIEnabledRma.slnx --no-build --filter "FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" | tee test.log
+            fi
 
             if grep -Eq "Skipped:[[:space:]]+[1-9]" test.log; then
                 echo "tests were skipped: the live suites must run against the service database" >&2

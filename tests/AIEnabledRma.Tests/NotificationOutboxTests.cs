@@ -32,13 +32,14 @@ public sealed class NotificationOutboxTests : IAsyncLifetime
         var cancellationToken = TestContext.Current.CancellationToken;
         var notification = CustomerNotifications.Confirmed("jane@example.com", "Jane", "RMA-2026-00001");
         var key = CustomerNotifications.ConfirmedKey("RMA-2026-00001");
+        var customerId = Guid.NewGuid();
 
         await using (var db = _database.CreateContext())
         {
             var outbox = new EfNotificationOutbox(db, new FakeClock(Now));
 
-            Assert.True(await outbox.EnqueueAsync(notification, key, cancellationToken));
-            Assert.False(await outbox.EnqueueAsync(notification, key, cancellationToken));
+            Assert.True(await outbox.EnqueueAsync(notification, key, cancellationToken, customerId));
+            Assert.False(await outbox.EnqueueAsync(notification, key, cancellationToken, customerId));
         }
 
         await using (var check = _database.CreateContext())
@@ -46,6 +47,7 @@ public sealed class NotificationOutboxTests : IAsyncLifetime
             var row = Assert.Single(await check.NotificationOutbox.AsNoTracking().ToListAsync(cancellationToken));
 
             Assert.Equal(key, row.DedupeKey);
+            Assert.Equal(customerId, row.CustomerId);
             Assert.Equal("jane@example.com", row.RecipientEmail);
             Assert.Equal("Jane", row.RecipientName);
             Assert.Equal(notification.Subject, row.Subject);
@@ -183,6 +185,60 @@ public sealed class NotificationOutboxTests : IAsyncLifetime
             var row = Assert.Single(failed);
             Assert.Equal(key, row.DedupeKey);
             Assert.Contains("smtp down", row.LastError, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Outbox_health_counts_failed_messages_and_reports_the_oldest_pending_one()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using (var db = _database.CreateContext())
+        {
+            db.NotificationOutbox.AddRange(
+                new NotificationOutboxMessage
+                {
+                    Id = Guid.NewGuid(),
+                    DedupeKey = "health-pending-newer",
+                    RecipientEmail = "jane@example.com",
+                    RecipientName = "Jane",
+                    Subject = "Newer",
+                    Body = "Body",
+                    CreatedAtUtc = Now.AddMinutes(5),
+                    NextAttemptAtUtc = Now.AddMinutes(5),
+                },
+                new NotificationOutboxMessage
+                {
+                    Id = Guid.NewGuid(),
+                    DedupeKey = "health-pending-oldest",
+                    RecipientEmail = "jane@example.com",
+                    RecipientName = "Jane",
+                    Subject = "Oldest",
+                    Body = "Body",
+                    CreatedAtUtc = Now,
+                    NextAttemptAtUtc = Now,
+                },
+                new NotificationOutboxMessage
+                {
+                    Id = Guid.NewGuid(),
+                    DedupeKey = "health-failed",
+                    RecipientEmail = "jane@example.com",
+                    RecipientName = "Jane",
+                    Subject = "Failed",
+                    Body = "Body",
+                    CreatedAtUtc = Now,
+                    NextAttemptAtUtc = Now,
+                    Status = NotificationStatuses.Failed,
+                });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        await using (var db = _database.CreateContext())
+        {
+            var health = await new EfOperationsRepository(db).NotificationOutboxHealthAsync(cancellationToken);
+
+            Assert.Equal(1, health.Failed);
+            Assert.Equal(Now, health.OldestPendingCreatedAtUtc);
         }
     }
 

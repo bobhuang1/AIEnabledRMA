@@ -367,9 +367,14 @@ public sealed class OperationsRunbookTests
     {
         var alerts = Regex.Matches(RepositoryFile(RulesPath), @"(?m)^ *- alert: ").Count;
 
-        // A count below eleven is written as a word, and the sentence wraps at eighty columns, so
+        // A count below twenty is written as a word, and the sentence wraps at eighty columns, so
         // the line breaks go and the word is what is looked for.
-        string[] words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+        string[] words =
+        [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+            "eighteen", "nineteen",
+        ];
 
         Assert.InRange(alerts, 1, words.Length);
 

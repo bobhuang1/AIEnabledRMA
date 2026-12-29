@@ -461,6 +461,10 @@ public sealed class NotificationOutboxMessageConfiguration : IEntityTypeConfigur
         builder.HasIndex(message => message.DedupeKey).IsUnique().HasDatabaseName("ux_notification_outbox_dedupe");
         builder.HasIndex(message => new { message.Status, message.NextAttemptAtUtc }).HasDatabaseName("ix_notification_outbox_due");
         builder.HasIndex(message => new { message.Status, message.CreatedAtUtc }).HasDatabaseName("ix_notification_outbox_status_created");
+
+        // Erasure finds a customer's messages by this id, including rows sent before the address
+        // changed; the index answers that lookup without reading the table.
+        builder.HasIndex(message => message.CustomerId).HasDatabaseName("ix_notification_outbox_customer");
     }
 }
 

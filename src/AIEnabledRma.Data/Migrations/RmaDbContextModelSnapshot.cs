@@ -511,11 +511,11 @@ namespace AIEnabledRma.Data.Migrations
                     b.HasIndex("AtUtc")
                         .HasDatabaseName("ix_mcp_tool_calls_at");
 
-                    b.HasIndex("Tool", "AtUtc")
-                        .HasDatabaseName("ix_mcp_tool_calls_tool_at");
-
                     b.HasIndex("RequestId")
                         .HasDatabaseName("ix_mcp_tool_calls_request_id");
+
+                    b.HasIndex("Tool", "AtUtc")
+                        .HasDatabaseName("ix_mcp_tool_calls_tool_at");
 
                     b.ToTable("mcp_tool_calls", (string)null);
                 });
@@ -539,6 +539,10 @@ namespace AIEnabledRma.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
 
                     b.Property<string>("DedupeKey")
                         .IsRequired()
@@ -589,6 +593,9 @@ namespace AIEnabledRma.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_notification_outbox");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_notification_outbox_customer");
 
                     b.HasIndex("DedupeKey")
                         .IsUnique()
@@ -1113,11 +1120,11 @@ namespace AIEnabledRma.Data.Migrations
                     b.HasIndex("AtUtc")
                         .HasDatabaseName("ix_triage_refusals_at");
 
-                    b.HasIndex("Reason", "AtUtc")
-                        .HasDatabaseName("ix_triage_refusals_reason_at");
-
                     b.HasIndex("RequestId")
                         .HasDatabaseName("ix_triage_refusals_request_id");
+
+                    b.HasIndex("Reason", "AtUtc")
+                        .HasDatabaseName("ix_triage_refusals_reason_at");
 
                     b.ToTable("triage_refusals", (string)null);
                 });

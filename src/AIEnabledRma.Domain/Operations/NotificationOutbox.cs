@@ -22,6 +22,13 @@ public sealed class NotificationOutboxMessage
 
     public required string RecipientEmail { get; set; }
 
+    /// <summary>
+    /// The customer the message belongs to, when the sender knew one: erasure finds the rows by
+    /// this id even after the customer's address changed. Null for a message with no customer
+    /// behind it, such as a knowledge-review reminder.
+    /// </summary>
+    public Guid? CustomerId { get; set; }
+
     public required string RecipientName { get; set; }
 
     public required string Subject { get; set; }
@@ -77,15 +84,20 @@ public sealed class NotificationOutboxOptions
     }
 }
 
+/// <summary>What the outbox gauges read: messages that stopped retrying, and the oldest message still waiting.</summary>
+public sealed record NotificationOutboxHealth(int Failed, DateTimeOffset? OldestPendingCreatedAtUtc);
+
 /// <summary>Stores customer messages before any sender sees them.</summary>
 public interface INotificationOutbox
 {
     /// <summary>
     /// Stores one message. A message with the same <paramref name="dedupeKey"/> is not stored twice,
-    /// so a repeated action or a retried request cannot create a second copy.
+    /// so a repeated action or a retried request cannot create a second copy. <paramref name="customerId"/>
+    /// is the customer the message is about, when there is one, so erasure can find the row later.
     /// </summary>
     Task<bool> EnqueueAsync(
         CustomerNotification notification,
         string dedupeKey,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        Guid? customerId = null);
 }

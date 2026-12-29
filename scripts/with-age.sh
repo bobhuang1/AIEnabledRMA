@@ -18,13 +18,14 @@
 # The three pinned digests were re-checked on 2026-12-25 against the `digest` field of the v1.4.0
 # assets in the GitHub releases API (https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0),
 # and all three matched.
-# The release also publishes a `.proof` file beside each archive. On 2026-12-25 the three matching
-# proof files were downloaded and their SHA-256 recorded here: windows-amd64.zip.proof
-# b126e9c46afc129590843203abe6774d81a4e973fc4d46bc835a1b00f6a68737 (1921 bytes),
-# linux-amd64.tar.gz.proof ceca6514c1e74e3e17de97e17736b0b1cfc59deab9a11bb9ac12ef4b2477f865
+# The release also publishes a Sigsum `.proof` file beside each archive: a log-inclusion proof that
+# the age project released those bytes, checked with the two public keys in its SIGSUM.md. On
+# 2026-12-25 the three matching proof files were downloaded and their SHA-256 recorded here:
+# windows-amd64.zip.proof b126e9c46afc129590843203abe6774d81a4e973fc4d46bc835a1b00f6a68737
+# (1921 bytes), linux-amd64.tar.gz.proof ceca6514c1e74e3e17de97e17736b0b1cfc59deab9a11bb9ac12ef4b2477f865
 # (1996 bytes), linux-arm64.tar.gz.proof a44288eeefa0fa2a03dcd2bab72ad44224964c9511aabbe02c56f64fce43df2e
-# (1921 bytes). No minisign binary was on the host, so the proof signatures themselves were not
-# verified; the archive digests above are the check the script enforces.
+# (1921 bytes). The proofs are checked by `scripts/verify-age-proof.sh` (the restore-drill-scheduled
+# workflow runs it); the archive digests above are the check this script enforces on every run.
 #
 # Environment:
 #   AGE_VERSION  release to download (default 1.4.0, the version the 2026-12-09 gate passed with);
