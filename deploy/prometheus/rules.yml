@@ -202,7 +202,7 @@ groups:
           description: >-
             The oldest customer message still waiting to send is more than an hour old. The
             sender drains a pending row within its backoff, so this is a stuck outbox. Read
-            "Signs that the pack is healthy" in docs/operations.md and check
+            "When the outbox is stuck or a message fails" in docs/operations.md and check
             `docker compose logs web --tail 50`.
 
       # rma.notifications.outbox.failed: customer messages that reached the attempt limit and will
@@ -218,6 +218,6 @@ groups:
           summary: A customer message failed for good
           description: >-
             At least one customer message reached the attempt limit in the last hour and will not
-            be retried. Read "Signs that the pack is healthy" in docs/operations.md, check the
-            failed customer messages on the operator dashboard, and read
+            be retried. Read "When the outbox is stuck or a message fails" in docs/operations.md,
+            check the failed customer messages on the operator dashboard, and read
             `docker compose logs web --tail 50`.

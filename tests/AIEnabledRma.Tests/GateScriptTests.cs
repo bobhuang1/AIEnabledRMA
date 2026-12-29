@@ -104,6 +104,36 @@ public sealed class GateScriptTests
     }
 
     [Fact]
+    public void The_optional_shard_gate_prints_its_log_and_fails_on_a_failed_shard()
+    {
+        var script = Script("verify-all.sh");
+
+        // Opt-in shard mode: every shard gets its own filter and log, the logs are joined into the
+        // log the guards read, and the joined log is printed before any failure exit so a failed
+        // shard can be diagnosed after the temporary copy is gone.
+        Assert.Contains("RMA_GATE_SHARDS", script, StringComparison.Ordinal);
+        Assert.Contains("scripts/test-shard.sh", script, StringComparison.Ordinal);
+        Assert.Contains("scripts/test-shard-weights.tsv", script, StringComparison.Ordinal);
+        Assert.Contains("cat test-shard-*.log > test.log", script, StringComparison.Ordinal);
+        Assert.Contains("cat test.log", script, StringComparison.Ordinal);
+        Assert.Contains("wait \"$pid\" || shard_failed=1", script, StringComparison.Ordinal);
+        Assert.Contains("shard_failed", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_scheduled_drill_verifies_the_age_proofs_with_a_pinned_verifier()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
+        var script = Script("verify-age-proof.sh");
+
+        Assert.Contains("sigsum.org/sigsum-go/cmd/sigsum-verify@v0.13.1", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-age-proof.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("sigsum-generic-2025-1", script, StringComparison.Ordinal);
+        Assert.Contains("tampered copy is refused", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_local_gate_runs_the_secret_scan_and_the_release_rehearsal()
     {
         var script = Script("verify-all.sh");

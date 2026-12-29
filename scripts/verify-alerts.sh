@@ -11,9 +11,10 @@
 # rule has one case that must fire and one that must stay quiet.
 #
 # A rule that fires is still a red row on a page nobody has open until an Alertmanager receives it,
-# so the last three checks are the routing path: the template renders with a synthetic receiver,
-# `amtool check-config` accepts what it renders, and the renderer refuses the two values that would
-# make the file look configured while dropping every alert - an empty URL and a published example.
+# so the routing checks are the rest of the script: the template renders with a synthetic receiver,
+# `amtool check-config` accepts what it renders, the two outbox alerts route to the operator
+# receiver, and the renderer refuses the two values that would make the file look configured while
+# dropping every alert - an empty URL and a published example.
 #
 # Usage:
 #   scripts/verify-alerts.sh
@@ -93,6 +94,18 @@ RMA_ALERT_WEBHOOK_URL="https://alerts.rehearsal.test/rma" \
     bash ./scripts/render-alertmanager-config.sh "$rendered" >/dev/null
 
 amtool "$rendered" check-config /etc/alertmanager/alertmanager.yml
+
+# The two outbox alerts must reach the receiver too: a rule that fires and has no route is silent.
+for alert in RmaNotificationOutboxStuck RmaNotificationOutboxFailed; do
+    if route=$(amtool "$rendered" config routes test \
+        --config.file=/etc/alertmanager/alertmanager.yml \
+        alertname="$alert" severity=warning 2>&1) && printf '%s' "$route" | grep -q 'operator'; then
+        printf 'ok    %s routes to the operator receiver\n' "$alert"
+    else
+        printf 'FAIL  %s does not route to the operator receiver: %s\n' "$alert" "$route" >&2
+        exit 1
+    fi
+done
 
 # The first refusal: no receiver at all. Alertmanager accepts an empty URL and sends nothing, which
 # is the failure this script exists to catch, so the renderer must not write the file.

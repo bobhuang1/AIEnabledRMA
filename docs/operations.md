@@ -178,7 +178,10 @@ A customer's personal details are anonymised in place and their address rows rem
 `erase-customer`; returns stay for accounting. Outbox messages addressed to the customer are
 redacted in the same transaction, matched by the customer id stored with the message and by the
 customer's current and secondary address, so a message sent before an address change is redacted
-too. The dry run prints the masked match first:
+too. Rows written before the `customer_id` column existed have no id: erasure still finds them by
+the current or secondary address, but a row sent to an address the customer has since removed is
+not matched. Read it and delete that row with your database client before you close the erasure.
+The dry run prints the masked match first:
 
 ```bash
 $COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com
@@ -267,6 +270,33 @@ The receiver answers, and the message names `RmaRouteTest` and `RmaUnitFailed` f
 Resolve it afterwards, and read the Alertmanager log if nothing arrives: its configuration is the
 file above. Repeat the `alert-webhook.sh` command on each host before launch and confirm that the
 receiver shows the host name.
+
+## When the outbox is stuck or a message fails
+
+The web host writes customer messages to the `notification_outbox` table and its background sender
+drains them with a retry backoff. Two rules watch it: `RmaNotificationOutboxStuck` when the oldest
+pending message is more than an hour old, and `RmaNotificationOutboxFailed` when a message reached
+its attempt limit in the last hour.
+
+`RmaNotificationOutboxStuck` usually means the sender is not running. Check the web service, its
+log, the gauges and the failed-message report:
+
+```bash
+$COMPOSE ps web
+docker compose logs web --tail 50 | grep -i outbox
+printf 'X-Rag-Admin-Key: %s\n' "$OPERATOR_KEY" | curl -fsS -H @- "https://$RMA_WEB_HOST/metrics" | grep rma_notifications_outbox
+$COMPOSE run --rm reconcile-payments weekly-digest
+```
+
+A pending row is never pruned. If the web host is healthy and the age still climbs, look for pending
+rows that keep becoming due without being sent; fix the cause of the failed update, then restart
+the web service so the sender claims them again.
+
+`RmaNotificationOutboxFailed` means a message will not be retried. Read its `last_error` on the
+operator dashboard or in `weekly-digest`, fix the cause (usually SMTP credentials or the mail
+server), then queue the message again from the operation that sent it, or tell the customer by
+another route. Failed rows stay until `prune --notification-outbox --apply` removes them after 90
+days.
 
 ## 1. Deploy
 

@@ -75,6 +75,87 @@ public sealed class WithAgeTests
     }
 
     [Fact]
+    public void The_proof_check_accepts_a_matching_archive_and_refuses_a_tampered_copy()
+    {
+        using var directory = new TemporaryDirectory();
+        var bin = directory.CreateDirectory("bin");
+        WriteFakeCurl(bin);
+        var verifier = Path.Combine(bin, "sigsum-verify");
+        File.WriteAllText(
+            verifier,
+            "#!/usr/bin/env bash\n"
+            + "set -euo pipefail\n"
+            + "data=$(cat)\n"
+            + "[ \"$data\" = \"REAL\" ]\n");
+        MakeExecutable(verifier);
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = bin + ":" + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty),
+            ["TMPDIR"] = directory.Path,
+            ["AGE_VERSION"] = "1.4.0",
+            ["SIGSUM_VERIFY"] = verifier,
+        };
+
+        var (exit, output, error) = TestRepo.RunScript("scripts/verify-age-proof.sh", [], environment);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("matches its Sigsum proof", output, StringComparison.Ordinal);
+        Assert.Contains("tampered copy is refused", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAIL", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_verifier_that_accepts_a_tampered_copy_fails_the_proof_check()
+    {
+        using var directory = new TemporaryDirectory();
+        var bin = directory.CreateDirectory("bin");
+        WriteFakeCurl(bin);
+        var verifier = Path.Combine(bin, "sigsum-verify");
+        File.WriteAllText(verifier, "#!/usr/bin/env bash\nexit 0\n");
+        MakeExecutable(verifier);
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = bin + ":" + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty),
+            ["TMPDIR"] = directory.Path,
+            ["AGE_VERSION"] = "1.4.0",
+            ["SIGSUM_VERIFY"] = verifier,
+        };
+
+        var (exit, _, error) = TestRepo.RunScript("scripts/verify-age-proof.sh", [], environment);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("tampered", error, StringComparison.Ordinal);
+        Assert.Contains("does not fail closed", error, StringComparison.Ordinal);
+    }
+
+    private static void WriteFakeCurl(string bin)
+    {
+        var curl = Path.Combine(bin, "curl");
+        File.WriteAllText(
+            curl,
+            "#!/usr/bin/env bash\n"
+            + "set -euo pipefail\n"
+            + "out=\"\"\n"
+            + "while [ \"$#\" -gt 0 ]; do\n"
+            + "  if [ \"$1\" = \"-o\" ]; then out=$2; shift 2; else shift; fi\n"
+            + "done\n"
+            + "printf 'REAL' > \"$out\"\n");
+        MakeExecutable(curl);
+    }
+
+    private static void MakeExecutable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(
+            path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    [Fact]
     public void An_age_version_without_a_pinned_digest_is_refused()
     {
         using var directory = new TemporaryDirectory();

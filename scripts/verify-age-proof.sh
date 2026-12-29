@@ -88,6 +88,18 @@ for asset in linux-amd64.tar.gz linux-arm64.tar.gz windows-amd64.zip; do
         printf 'FAIL  %s does not match its Sigsum proof\n' "$asset" >&2
         failed=1
     fi
+
+    # Fail-closed check: a changed copy of the same archive must be refused. A verifier that
+    # accepts anything would pass the line above too, and this check proves it does not.
+    tampered="$work/tampered-$asset"
+    cp "$archive" "$tampered"
+    printf 'x' >>"$tampered"
+    if "$verify" -k "$work/age-sigsum-key.pub" -P sigsum-generic-2025-1 "$proof" <"$tampered" >/dev/null 2>&1; then
+        printf 'FAIL  tampered %s was accepted; the check does not fail closed\n' "$asset" >&2
+        failed=1
+    else
+        printf 'ok    %s: tampered copy is refused\n' "$asset"
+    fi
 done
 
 if [ "$failed" -ne 0 ]; then

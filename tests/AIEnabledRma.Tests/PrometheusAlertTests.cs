@@ -273,6 +273,20 @@ public sealed class PrometheusAlertTests
         }
     }
 
+    [Fact]
+    public void The_outbox_rules_point_at_the_outbox_section_of_the_runbook()
+    {
+        var runbook = RepositoryFile(RunbookPath);
+        var alerts = Alerts().ToDictionary(alert => alert.Item1, alert => Normalize(alert.Item2));
+
+        Assert.Contains("## When the outbox is stuck or a message fails", runbook, StringComparison.Ordinal);
+
+        foreach (var name in new[] { "RmaNotificationOutboxStuck", "RmaNotificationOutboxFailed" })
+        {
+            Assert.Contains("When the outbox is stuck or a message fails", alerts[name], StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>
     /// A rule is gated only if something runs it. The unit test in <c>rules_test.yml</c> is where a
     /// rule that never fires is caught, and it names all three rules: a rule added here with no case

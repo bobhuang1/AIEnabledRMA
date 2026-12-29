@@ -187,8 +187,11 @@ suite() {
                     wait "$pid" || shard_failed=1
                 done
                 cat test-shard-*.log > test.log
+                # Print the combined log the way the serial branch does: the copy is deleted on
+                # exit, so a failed shard with no output above leaves nothing to diagnose.
+                cat test.log
                 if [ "$shard_failed" -ne 0 ]; then
-                    echo "a test shard failed; see test-shard-*.log and test.log" >&2
+                    echo "a test shard failed; its output is in the combined log above" >&2
                     exit 1
                 fi
             else

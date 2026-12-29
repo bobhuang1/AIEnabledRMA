@@ -386,6 +386,15 @@ public sealed class OperationsRunbookTests
             $"{RunbookPath} names {RulesPath} without saying it holds {word} alert rules: {sentence.Value}");
     }
 
+    [Fact]
+    public void The_runbook_names_the_limit_of_outbox_rows_written_before_the_customer_id_column()
+    {
+        var doc = Runbook();
+
+        Assert.Contains("Rows written before the `customer_id` column existed have no id", doc, StringComparison.Ordinal);
+        Assert.Contains("delete that row", doc, StringComparison.Ordinal);
+    }
+
     private static string Default(string script, string name)
     {
         var match = Regex.Match(script, @"\$\{" + name + @":-([^}]+)\}");

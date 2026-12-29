@@ -6768,3 +6768,44 @@ work is committed on the local branch and not pushed.
 - **Not done, needs the owner.** Item 2: run `release-evidence.yml` on a real `v*` tag, and set the
   GitHub repository settings (CodeQL, Dependabot, required checks, `REQUIRE_SIGNED_RELEASE_TAG`).
   `gh` is not installed here.
+### 2026-12-29 (follow-ups: shard diagnostics, outbox runbook, age proof fail-closed, measurements)
+
+- **Shard gate diagnostics.** With `RMA_GATE_SHARDS` above 1, `scripts/verify-all.sh` now prints the
+  combined shard log (`cat test.log`) before any failure exit. The temporary copy is deleted on
+  exit, so a failed shard with no output above left nothing to diagnose. `GateScriptTests` covers
+  the shard branch.
+- **Outbox alerts runbook.** `docs/operations.md` has a new section, `## When the outbox is stuck or
+  a message fails`, with steps for both outbox rules: check the web service and log, read the
+  gauges and `weekly-digest`, fix the cause, then restart or re-queue. Both rules and their
+  `rules_test.yml` cases point at that section; a `PrometheusAlertTests` case asserts the heading
+  and the links. `scripts/verify-alerts.sh` now also checks that both outbox alerts route to the
+  operator receiver with `amtool config routes test`.
+- **Outbox rows written before `customer_id`.** The runbook names the limit: those rows have no
+  id and erasure matches them only by the customer's current or secondary address. A row sent to an
+  address the customer has since removed must be read and deleted by hand before the erasure is
+  closed. `OperationsRunbookTests` covers the wording.
+- **Age proof check fails closed.** `scripts/verify-age-proof.sh` now appends a byte to a copy of
+  each archive and requires `sigsum-verify` to reject it. `WithAgeTests` proves both directions with
+  a fake verifier (a matching archive passes; a verifier that accepts the tampered copy fails the
+  script). A real run in `golang:1.25` exited 0: all three age v1.4.0 archives matched and all
+  three tampered copies were refused. `GateScriptTests` pins the workflow step and verifier version.
+- **Owner handover.** `scripts/handover-status.sh` reports 6 owner checks open (0 with values set)
+  and 9 of 9 local drills with a recorded pass. `docs/owner-request.md` is ready to send. It was
+  not sent: the owner's mailbox is one of the open checks, so the repository has no address to
+  send to, and the six checks stay open.
+- **Measurements.** Focused tests for the changed classes (GateScript, OperationsRunbook,
+  PrometheusAlert, WithAge) passed 46 of 46 in Docker with PostgreSQL; `bash -n` clean;
+  `scripts/verify-alerts.sh` exit 0; `check-line-endings.sh` exit 0.
+- **3-shard gate.** `RMA_GATE_SHARDS=3 scripts/verify-all.sh suite secrets` exited 0: **1472 tests
+  passed** (64 + 630 + 778), 0 failed, 0 skipped; dependency audit clean; no leaks found. Wall time
+  3564 s. Log: `artifacts/verify-all-20261229T160026Z-684.log`. The wall time is not a fair shard
+  comparison: shard 1 held only `MutationGateTests` and took 51.9 min, because the mutation
+  selector test ran `scripts/mutation-touched.sh` many times and each call was slow on this host's
+  bind mount (about 45 s per call; a single grep over the 145 test files took 2.4 s). The earlier
+  2-shard run was 1078 s and the serial run 1233 s on a faster host window.
+- **4-shard run and quiet weight measurement not done.** The 4-shard run was not started in this
+  session: the single-class shard would repeat the same long tail. `scripts/test-shard-weights.tsv`
+  was not replaced from the 3-shard log because that log is noisy: its class times are 6 to 9 times
+  the committed values (for example `MutationGateTests` 3,071,178 ms against 355,307 ms and
+  `WebWizardTests` 431,000 ms against 52,042 ms). CI shard times were not watched because this
+  machine has no GitHub run access.
