@@ -6728,3 +6728,4 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1464 tests passed, 0 failed, 0 skipped**;
   dependency audit clean; 517 commits scanned, no leaks. Wall time 4401 s (long: another project's gate ran
   at the same time). Log: `artifacts/verify-all-20261229T022650Z-22823.log`.
+- **Key-rotation rehearsal run on this host.** `scripts/rehearse-key-rotation.sh` exited 0 with Docker on the local pack: all five rotations passed, including the rag check asked from the `web` container (new `RAG_ADMIN_KEY` 200, old key 404). The run took about 13 minutes under heavy host load from another project. The first start was cut by a tool time limit and left four stopped containers; they were removed.
