@@ -6822,3 +6822,20 @@ work is committed on the local branch and not pushed.
   `System.IO.IOException` (cannot allocate memory) while the knowledge base loaded. All three
   runs had 1472 tests in the same four shards (1 class, 46 classes, 48 classes, 51 classes).
   `scripts/test-shard-weights.tsv` was not changed: the run was a timing measurement only.
+- **Shard weights re-measured on a quiet host.** A serial suite run on a quiet host window (no
+  other gate or build running) exited 0: 1472 tests passed, wall 2750 s, log
+  `artifacts/verify-all-20261229T224612Z-26802.log`. `scripts/measure-test-classes.sh` on that log
+  gave 146 rows and replaced `scripts/test-shard-weights.tsv`. Against the committed file (1466-test
+  serial run, 1233 s, log `artifacts/verify-all-20261229T061146Z-6608.log`) the class order
+  matches: Spearman rank correlation 0.92, the four largest classes are the same
+  (`MutationGateTests`, `BrowserChatTests`, `WebWizardTests`, `OwnerHandoverTests`), and the 4-shard
+  split keeps the same shape (one class alone, the other 145 spread over three shards). The
+  absolute scale does not match: total class time is 1633.9 s against 640.8 s (2.55x), the
+  geometric mean of the per-class ratios is 1.78x, and 72 of 146 classes are within 1-2x. The
+  classes that wait on this host's disk and CPU moved most: `WebWizardTests` 52042 -> 232589 ms
+  (4.47x), `OwnerHandoverTests` 22858 -> 138517 (6.06x), `RagAdminEndpointTests` 7248 -> 46612
+  (6.43x), `VectorStoreLiveTests` 5788 -> 38000 (6.57x), `BrowserChatTests` 67000 -> 245000
+  (3.66x), `MutationGateTests` 355307 -> 730599 (2.06x); `TrustedProxyTests` 9056 -> 1713 (0.19x)
+  and `TriageRefusalTests` 8869 -> 5807 (0.65x) fell. The passing 4-shard log was not used for the
+  weights: its total was 3.7x the committed values because four shards ran at once. Focused tests
+  for `TestShardTests` and `GateScriptTests` passed 31 of 31; `check-line-endings.sh` exit 0.
