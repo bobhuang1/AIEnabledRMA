@@ -12,13 +12,17 @@
 # Environment:
 #   RMA_ALERT_WEBHOOK_URL  required. The same receiver URL `render-alertmanager-config.sh` uses.
 #
-# The payload is the Alertmanager webhook shape, so a receiver built for Alertmanager needs no
-# second parser. It never prints the URL: the URL can be a credential.
+# The payload is the Alertmanager webhook shape built by `scripts/alert-payload-lib.sh`, the same
+# builder the nightly GitHub alert uses. It never prints the URL: the URL can be a credential.
 
 set -euo pipefail
 
 unit=${1:-}
 [ -n "$unit" ] || { echo "alert-webhook: usage: $0 <failed-unit>" >&2; exit 2; }
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/alert-payload-lib.sh
+. "$REPO_ROOT/scripts/alert-payload-lib.sh"
 
 url=${RMA_ALERT_WEBHOOK_URL:-}
 if [ -z "$url" ]; then
@@ -33,17 +37,10 @@ case "$url" in
     *) echo "alert-webhook: RMA_ALERT_WEBHOOK_URL must start with https://." >&2; exit 2 ;;
 esac
 
-url_host=${url#*://}
-url_host=${url_host%%/*}
-url_host=${url_host#*@}
-url_host=${url_host%%:*}
-lower_host=${url_host,,}
-case "$lower_host" in
-    example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*rehearsal.invalid|*replace-me*|*replace-with-*|*placeholder*)
-        echo "alert-webhook: RMA_ALERT_WEBHOOK_URL names a published example host; refusing." >&2
-        exit 2
-        ;;
-esac
+if ! alert_url_allowed "$url"; then
+    echo "alert-webhook: RMA_ALERT_WEBHOOK_URL names a published example host; refusing." >&2
+    exit 2
+fi
 
 host=${HOSTNAME:-unknown host}
 
@@ -68,28 +65,12 @@ case "$unit" in
         ;;
 esac
 
-json_escape() {
-    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r/ /g' -e 's/\n/ /g' -e 's/\t/ /g'
-}
-
-started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-summary_json=$(json_escape "$summary")
-description_json=$(json_escape "$description")
-host=$(json_escape "$host")
-alertname_json=$(json_escape "$alertname")
-unit_json=$(json_escape "$unit")
-severity_json=$(json_escape "$severity")
-
-payload=$(printf '{"version":"4","groupKey":"{}:{alertname=\\"%s\\"}","status":"firing","receiver":"operator","groupLabels":{"alertname":"%s"},"commonLabels":{"alertname":"%s","severity":"%s","service":"%s"},"commonAnnotations":{"summary":"%s","description":"%s"},"externalURL":"","alerts":[{"status":"firing","labels":{"alertname":"%s","severity":"%s","service":"%s","host":"%s"},"annotations":{"summary":"%s","description":"%s"},"startsAt":"%s","endsAt":"0001-01-01T00:00:00Z","generatorURL":"","fingerprint":"%s"}]}' \
-    "$alertname_json" "$alertname_json" "$alertname_json" "$severity_json" "$unit_json" \
-    "$summary_json" "$description_json" "$alertname_json" "$severity_json" "$unit_json" "$host" \
-    "$summary_json" "$description_json" "$started" "$unit_json")
-
 command -v curl >/dev/null 2>&1 || { echo "alert-webhook: curl is required" >&2; exit 2; }
+command -v sha256sum >/dev/null 2>&1 || { echo "alert-webhook: sha256sum is required" >&2; exit 2; }
 
-printf '%s' "$payload" | curl -fsSL -X POST \
-    -H 'Content-Type: application/json' \
-    --data-binary @- \
-    "$url" >/dev/null
+payload=$(alert_payload_json firing "$alertname" "$severity" "$unit" "$host" \
+    "${alertname}:${unit}" "$summary" "$description")
+
+alert_post_webhook "$url" "$payload"
 
 echo "alert-webhook: sent ${alertname} for ${unit}"

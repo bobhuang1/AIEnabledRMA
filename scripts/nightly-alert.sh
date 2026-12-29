@@ -72,6 +72,8 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$REPO_ROOT/scripts/handover-lib.sh"
 # shellcheck source=scripts/validation-lib.sh
 . "$REPO_ROOT/scripts/validation-lib.sh"
+# shellcheck source=scripts/alert-payload-lib.sh
+. "$REPO_ROOT/scripts/alert-payload-lib.sh"
 
 API_BASE=${GITHUB_API_URL:-https://api.github.com}
 API="${API_BASE%/}/repos/${GITHUB_REPOSITORY}"
@@ -106,24 +108,10 @@ json_from_pairs() {
     ' -- "$@"
 }
 
-# The webhook the host alerts already use, with the same rules: a real https URL, or a loopback
-# address for tests, and never a published example host.
-valid_webhook_url() {
-    local url=$1 host
-    case "$url" in
-        https://*) ;;
-        http://127.0.0.1:*|http://localhost:*) ;;
-        *) return 1 ;;
-    esac
-    host=${url#*://}
-    host=${host%%/*}
-    host=${host#*@}
-    host=${host%%:*}
-    ! is_example_host "$host"
-}
-
-# One Alertmanager-shaped payload per alert change, so a receiver built for the Prometheus alerts
-# needs no second parser. It never prints the URL: the URL can be a credential.
+# One Alertmanager-shaped payload per alert change, built by the same helper the host alerts use,
+# so a receiver built for the Prometheus alerts needs no second parser. The fingerprint comes from
+# the issue title, so two different alerts get two fingerprints and a firing/resolved pair for one
+# title shares one. It never prints the URL: the URL can be a credential.
 notify_webhook() {
     local status=$1 title=$2 body=$3
     local url=${RMA_ALERT_WEBHOOK_URL:-}
@@ -131,63 +119,51 @@ notify_webhook() {
 
     [ -n "$url" ] || return 0
 
-    if ! valid_webhook_url "$url"; then
+    if ! alert_url_allowed "$url"; then
         echo "nightly-alert: warning: RMA_ALERT_WEBHOOK_URL is not a real https URL; no webhook sent." >&2
         return 0
     fi
 
-    payload=$(STATUS="$status" TITLE="$title" BODY="$body" ALERTNAME="RmaNightlyAlert" SERVICE="nightly-alert" HOST="github-actions" \
-        perl -MJSON::PP -MPOSIX=strftime -e '
-            my $now = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime);
-            my $status = $ENV{STATUS};
-            my $labels = {
-                alertname => $ENV{ALERTNAME},
-                severity => "warning",
-                service => $ENV{SERVICE},
-                host => $ENV{HOST},
-            };
-            my $annotations = { summary => $ENV{TITLE}, description => $ENV{BODY} };
-            my $alert = {
-                status => $status,
-                labels => $labels,
-                annotations => $annotations,
-                startsAt => ($status eq "firing" ? $now : "0001-01-01T00:00:00Z"),
-                endsAt => ($status eq "firing" ? "0001-01-01T00:00:00Z" : $now),
-                generatorURL => "",
-                fingerprint => $ENV{HOST} . ":" . $ENV{SERVICE},
-            };
-            my $doc = {
-                version => "4",
-                groupKey => "{}:{alertname=\"$ENV{ALERTNAME}\"}",
-                status => $status,
-                receiver => "operator",
-                groupLabels => { alertname => $ENV{ALERTNAME} },
-                commonLabels => $labels,
-                commonAnnotations => $annotations,
-                externalURL => "",
-                alerts => [$alert],
-            };
-            print JSON::PP->new->utf8->canonical->encode($doc);
-        ')
+    if ! payload=$(alert_payload_json "$status" RmaNightlyAlert warning nightly-alert github-actions \
+        "$title" "$title" "$body"); then
+        echo "nightly-alert: warning: the alert webhook could not be built for '${title}'." >&2
+        return 0
+    fi
 
-    if ! printf '%s' "$payload" | curl -fsSL --max-time 15 -X POST \
-        -H 'Content-Type: application/json' --data-binary @- "$url" >/dev/null; then
+    if ! alert_post_webhook "$url" "$payload" 15; then
         echo "nightly-alert: warning: the alert webhook could not be sent for '${title}'." >&2
     fi
 }
 
 find_issue() {
-    local title=$1
-    api_get "${API}/issues?state=open&per_page=100" | TITLE="$title" perl -MJSON::PP -e '
-        local $/;
-        my $data = JSON::PP->new->utf8->decode(<STDIN>);
-        for my $issue (@$data) {
-            if (($issue->{title} // "") eq $ENV{TITLE}) {
-                print $issue->{number};
-                last;
+    local title=$1 page=1 listing count found
+    # Read every page of open issues, not only the first 100: a busy repository pushes an old failure
+    # issue onto page 2, and finding nothing there would open a duplicate issue.
+    while [ "$page" -le 50 ]; do
+        listing=$(api_get "${API}/issues?state=open&per_page=100&page=${page}")
+        found=$(printf '%s' "$listing" | TITLE="$title" perl -MJSON::PP -e '
+            local $/;
+            my $data = JSON::PP->new->utf8->decode(<STDIN>);
+            for my $issue (@$data) {
+                if (($issue->{title} // "") eq $ENV{TITLE}) {
+                    print $issue->{number};
+                    last;
+                }
             }
-        }
-    '
+        ')
+        if [ -n "$found" ]; then
+            printf '%s' "$found"
+            return 0
+        fi
+        count=$(printf '%s' "$listing" | perl -MJSON::PP -e '
+            local $/;
+            my $data = JSON::PP->new->utf8->decode(<STDIN>);
+            print scalar(@$data);
+        ')
+        [ "${count:-0}" -lt 100 ] && return 0
+        page=$((page + 1))
+    done
+    return 0
 }
 
 open_or_comment() {

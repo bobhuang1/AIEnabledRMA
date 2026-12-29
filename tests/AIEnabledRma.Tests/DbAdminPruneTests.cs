@@ -1,12 +1,15 @@
+using AIEnabledRma.Data;
+using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Tools.DbAdmin;
+using Microsoft.EntityFrameworkCore;
 
 namespace AIEnabledRma.Tests;
 
 /// <summary>
 /// `prune --check` is the read-only question the daily host timer asks, and `--apply` stays an
 /// operator decision. Its flags are parsed here the way the tool parses them, because a mistyped
-/// flag that fell through to "no table named, so all six" would turn one table into the whole
+/// flag that fell through to "no table named, so all seven" would turn one table into the whole
 /// audit trail the moment someone added --apply.
 /// </summary>
 public sealed class DbAdminPruneTests
@@ -63,8 +66,69 @@ public sealed class DbAdminPruneTests
         Assert.Contains("--check cannot be combined with --apply", both.Error, StringComparison.Ordinal);
 
         Assert.Equal(0, PruneArguments.CheckExitCode(check: true, totalRows: 0));
-        Assert.Equal(1, PruneArguments.CheckExitCode(check: true, totalRows: 3));
+        Assert.Equal(3, PruneArguments.CheckExitCode(check: true, totalRows: 3));
+        Assert.NotEqual(1, PruneArguments.CheckExitCode(check: true, totalRows: 3));
         Assert.Equal(0, PruneArguments.CheckExitCode(check: false, totalRows: 3));
+    }
+
+    [Fact]
+    public async Task Prune_check_exits_3_and_writes_no_sweep_run_while_apply_records_one()
+    {
+        // A live database: the claim is the exit code, the rows that remain, and the ledger row.
+        var now = new DateTimeOffset(2026, 11, 22, 12, 0, 0, TimeSpan.Zero);
+        var live = new LiveDatabase("rma_dbadmin_prune", db => db.Database.MigrateAsync(TestContext.Current.CancellationToken));
+        await live.InitializeAsync();
+
+        try
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+
+            await using (var seed = live.CreateContext())
+            {
+                seed.WebhookEvents.AddRange(
+                    new ProcessedWebhookEvent { EventId = "evt_old", Type = "payment_intent.succeeded", ReceivedAtUtc = now.AddDays(-91) },
+                    new ProcessedWebhookEvent { EventId = "evt_fresh", Type = "payment_intent.succeeded", ReceivedAtUtc = now.AddDays(-89) });
+                await seed.SaveChangesAsync(cancellationToken);
+            }
+
+            var ledger = new CapturingSweepLedger();
+            var clock = new FakeClock(now);
+            var output = new StringWriter();
+            var error = new StringWriter();
+
+            await using (var db = live.CreateContext())
+            {
+                var checkExit = await PruneRunner.RunAsync(db, ledger, clock, ["prune", "--check", "--webhook-events"], output, error, cancellationToken);
+                Assert.Equal(PruneArguments.RowsPastWindowExitCode, checkExit);
+                Assert.Empty(ledger.Runs);
+                Assert.Contains("1 row(s)", output.ToString(), StringComparison.Ordinal);
+                Assert.Contains("run prune --apply", error.ToString(), StringComparison.Ordinal);
+                Assert.Equal(2, db.WebhookEvents.Count());
+            }
+
+            await using (var db = live.CreateContext())
+            {
+                var applyExit = await PruneRunner.RunAsync(db, ledger, clock, ["prune", "--apply", "--webhook-events"], output, error, cancellationToken);
+                Assert.Equal(0, applyExit);
+                var run = Assert.Single(ledger.Runs);
+                Assert.True(run.Succeeded);
+                Assert.Equal("applied", run.Detail);
+                Assert.Equal(1, run.Filed);
+                Assert.Equal(new[] { "evt_fresh" }, db.WebhookEvents.Select(delivery => delivery.EventId).ToArray());
+            }
+
+            await using (var db = live.CreateContext())
+            {
+                output.GetStringBuilder().Clear();
+                var checkExit = await PruneRunner.RunAsync(db, ledger, clock, ["prune", "--check", "--webhook-events"], output, error, cancellationToken);
+                Assert.Equal(0, checkExit);
+                Assert.Single(ledger.Runs);
+            }
+        }
+        finally
+        {
+            await live.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -73,5 +137,17 @@ public sealed class DbAdminPruneTests
         var program = TestRepo.RepositoryText("tools", "DbAdmin", "Program.cs");
 
         Assert.Contains("prune [--check] [--apply]", program, StringComparison.Ordinal);
+        Assert.Contains("[--notification-outbox]", program, StringComparison.Ordinal);
+    }
+
+    private sealed class CapturingSweepLedger : ISweepLedger
+    {
+        public List<SweepRun> Runs { get; } = [];
+
+        public Task RecordAsync(SweepRun run, CancellationToken cancellationToken)
+        {
+            Runs.Add(run);
+            return Task.CompletedTask;
+        }
     }
 }

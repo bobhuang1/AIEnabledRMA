@@ -6689,3 +6689,42 @@ work is committed on the local branch and not pushed.
 - **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1457 tests passed, 0 failed,
   0 skipped**; the dependency audit is clean; 516 commits scanned, no leaks found. Wall time
   1028 s. Log: `artifacts/verify-all-20261225T005401Z-1774.log`.
+### 2026-12-29 (review round 2: rotation proof, measured shard weights, outbox erasure, host and gate checks)
+
+- **RAG rotation proof fixed.** The `rag` image is chiseled and has no shell, so `rehearsal_http_status rag`
+  always came back empty. `scripts/rehearsal-lib.sh` gains `rehearsal_http_status_from`, and the rotation
+  rehearsal now asks `rag:8080` from the `web` container for `/health` and `/diagnostics`.
+  `LocalRehearsalTests` refuses `rehearsal_http_status rag` in the script. The drill itself was not run
+  here: it builds images and needs a Linux host.
+- **Shard weights regenerated correctly.** The old extraction read `[2 s]` as `2 ms` and skipped
+  `[1 m 27 s]`. New `scripts/measure-test-classes.sh` reads `< 1 ms`, `ms`, `s`, `m` and `m s` and refuses
+  any other format; the committed file was regenerated from the 2026-12-25 suite log (146 rows;
+  `MutationGateTests` 368,475 ms, `WebWizardTests` 46,866, `BrowserChatTests` 70,000,
+  `NightlyAlertWorkflowTests` 13,533). `TestShardTests` covers the generator's formats and the file header.
+- **Outbox privacy gap closed.** `CustomerEraser.EraseAsync` redacts `notification_outbox` rows addressed to
+  the customer (address, name, subject, body, last error) in the same transaction and reports the count.
+  `notification_outbox` (sent or failed only) is the seventh prune table with a 90-day window; pending rows
+  are never pruned. `prune --notification-outbox` selects it. `NotificationOutboxProcessor` marks `Sent`
+  only while it still holds its lease.
+- **`prune --check` exits 3, not 1.** Exit 1 stays for a usage or database error, so the retention timer no
+  longer tells an operator to run `prune --apply` on a broken host. `tools/DbAdmin/PruneRunner.cs` moves the
+  command out of top-level Program; a live-database test proves exit 3 with no sweep row, apply records one
+  sweep row, and a clean check exits 0.
+- **One Alertmanager payload.** New `scripts/alert-payload-lib.sh` owns the URL rules, the payload shape
+  and the fingerprint; `alert-webhook.sh` and `nightly-alert.sh` both call it. The fingerprint comes from
+  the alert title/unit, so two alerts get different fingerprints and firing/resolved for one title share
+  one. `find_issue` reads every page of open issues, not only the first 100.
+- **Gate parity and line endings.** CI `test-shard` runs `./scripts/check-line-endings.sh`, and a test
+  requires it in CI and in `verify-all.sh suite`. The script drops the unused `awk` requirement, fails
+  with exit 2 when `git ls-files` fails, and new tests cover the pinned `i/lf` + `w/crlf` working copy and
+  the `w/-text` working copy.
+- **Host preflight and age proofs.** `scripts/trial-preflight.sh` refuses an other-readable `rclone.conf`
+  or `backup.age.key` when present (`RCLONE_CONFIG_DIR`, `BACKUP_AGE_IDENTITY`). The three age v1.4.0
+  `.proof` files were downloaded and their SHA-256 values recorded in `scripts/with-age.sh`; no `minisign`
+  binary was on the host, so the proof signatures themselves were not cryptographically verified.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (changed areas 79, gate/runbook classes
+  59) passed; `bash -n scripts/*.sh` clean; both changed workflows parsed as YAML; `check-line-endings.sh`
+  exit 0 (566 tracked files).
+- **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1464 tests passed, 0 failed, 0 skipped**;
+  dependency audit clean; 517 commits scanned, no leaks. Wall time 4401 s (long: another project's gate ran
+  at the same time). Log: `artifacts/verify-all-20261229T022650Z-22823.log`.

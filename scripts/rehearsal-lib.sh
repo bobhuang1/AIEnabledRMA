@@ -79,6 +79,16 @@ rehearsal_http_status() {
         2>/dev/null | tr -d '\r' | awk '{print $2}'
 }
 
+# Ask a service on the rehearsal network from inside another service's container. A chiseled image
+# such as rag has no shell, so the request must come from a service that has one; `web` carries the
+# same probe and reaches `rag:8080` over the project's internal network.
+rehearsal_http_status_from() {
+    local from=$1 target=$2 path=$3 key=${4:-}
+    compose exec -T "$from" bash -c \
+        "exec 3<>/dev/tcp/$target/8080 && printf 'GET $path HTTP/1.1\\r\\nHost: $target\\r\\nX-Rag-Admin-Key: $key\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -1 <&3" \
+        2>/dev/null | tr -d '\r' | awk '{print $2}'
+}
+
 rehearsal_wait_web_ready() {
     local _i
     for _i in $(seq 1 90); do

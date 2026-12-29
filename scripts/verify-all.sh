@@ -90,8 +90,10 @@ cleanup() {
 
 trap cleanup EXIT
 
-# The CI job's build-and-test, step for step and in its order: restore, build, the EF model check,
-# the tests, the skip and "no tests ran" guards, and the dependency audit. The database the live
+# The CI build-and-test checks, in the same order where both gates run them: restore, build, the
+# EF model check, the tests, the skip and "no tests ran" guards, and the dependency audit. The
+# line-ending and script-mode check below runs in the checkout itself because the copy below
+# leaves .git behind; CI's test-shard job runs the same script. The database the live
 # fixtures need is here too: the live suites skip silently without RMA_TEST_CONNECTION, so the
 # connection string and the skip check travel together — a green run that ran no database test is
 # the failure this gate exists to prevent.
@@ -99,8 +101,8 @@ suite() {
     step "suite: restore, build, EF model, tests against a throwaway PostgreSQL, dependency audit"
 
     # The copy below leaves .git behind, so the line-ending and script-mode rules run here on the
-    # checkout itself: a CRLF script or a script that is not executable in the index works on a
-    # Windows edit and fails on the Linux runner.
+    # checkout itself, as CI test-shard does: a CRLF script or a script that is not executable in
+    # the index works on a Windows edit and fails on the Linux runner.
     step "line endings: tracked files follow the LF/CRLF rules and scripts are executable in the index"
     ./scripts/check-line-endings.sh
 

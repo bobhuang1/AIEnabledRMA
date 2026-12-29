@@ -99,6 +99,18 @@ public sealed class CustomerErasureTests : IAsyncLifetime
                 }],
             });
 
+            seed.NotificationOutbox.Add(new NotificationOutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                DedupeKey = "erasure-notice-1",
+                RecipientEmail = "Jane.Smith@Example.com",
+                RecipientName = "Jane Smith",
+                Subject = "Return RMA-ERASE-00001 received",
+                Body = "Hello Jane, we received your return.",
+                CreatedAtUtc = Now,
+                NextAttemptAtUtc = Now,
+            });
+
             seed.ReviewItems.Add(new ReviewItem
             {
                 Id = reviewId,
@@ -130,6 +142,7 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.Equal(1, result.ReturnsRedacted);
             Assert.Equal(1, result.LinesRedacted);
             Assert.Equal(1, result.ReviewItemsRedacted);
+            Assert.Equal(1, result.OutboxMessagesRedacted);
             Assert.StartsWith("erased+", result.NewEmail, StringComparison.Ordinal);
             Assert.EndsWith("@invalid", result.NewEmail, StringComparison.Ordinal);
         }
@@ -162,6 +175,13 @@ public sealed class CustomerErasureTests : IAsyncLifetime
             Assert.Null(line.WhatCustomerTried);
             Assert.Null(line.RecommendedStepsJson);
             Assert.Equal("SN-ERASE-1", (await check.Devices.AsNoTracking().SingleAsync(d => d.Id == deviceId, cancellationToken)).SerialNumber);
+
+            var outbox = await check.NotificationOutbox.AsNoTracking().SingleAsync(message => message.DedupeKey == "erasure-notice-1", cancellationToken);
+            Assert.StartsWith("erased+", outbox.RecipientEmail, StringComparison.Ordinal);
+            Assert.EndsWith("@invalid", outbox.RecipientEmail, StringComparison.Ordinal);
+            Assert.Equal("Erased Customer", outbox.RecipientName);
+            Assert.Equal("[erased]", outbox.Subject);
+            Assert.Equal("[erased]", outbox.Body);
 
             var review = await check.ReviewItems.AsNoTracking().SingleAsync(item => item.Id == reviewId, cancellationToken);
             Assert.Equal("[erased]", review.Explanation);

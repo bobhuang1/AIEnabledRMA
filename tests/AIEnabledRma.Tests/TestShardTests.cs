@@ -171,6 +171,51 @@ public sealed class TestShardTests
     }
 
     [Fact]
+    public void The_generator_reads_milliseconds_seconds_and_minutes()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-measure-classes-");
+
+        try
+        {
+            var log = Path.Combine(directory.FullName, "suite.log");
+            File.WriteAllLines(log, new[]
+            {
+                "  Passed AIEnabledRma.Tests.TinyTests.A [< 1 ms]",
+                "  Passed AIEnabledRma.Tests.TinyTests.B [12 ms]",
+                "  Passed AIEnabledRma.Tests.SlowTests.A [2 s]",
+                "  Passed AIEnabledRma.Tests.SlowTests.B [1 m 27 s]",
+                "  Passed AIEnabledRma.Tests.HybridScaleTests.Scale [9 s]",
+                "  Failed AIEnabledRma.Tests.SlowTests.C(x: \"a b\") [1 s]",
+                "  Passed AIEnabledRma.Tests.OtherTests.Unexpected [2 m]",
+            });
+
+            var (exit, output, error) = Run("bash", "scripts/measure-test-classes.sh", Slash(log));
+
+            Assert.True(exit == 0, error);
+            var rows = output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Where(line => !line.StartsWith('#')).Select(line => line.Trim()).ToArray();
+            Assert.Contains("TinyTests\t13", rows);
+            Assert.Contains("SlowTests\t90000", rows);
+            Assert.Contains("OtherTests\t120000", rows);
+            Assert.DoesNotContain(rows, row => row.StartsWith("HybridScaleTests", StringComparison.Ordinal));
+
+            // A duration the generator does not know must fail loudly, not turn into a wrong weight.
+            File.WriteAllText(log, "  Passed AIEnabledRma.Tests.TinyTests.A [1 h]\n");
+            var (badExit, _, badError) = Run("bash", "scripts/measure-test-classes.sh", Slash(log));
+            Assert.Equal(2, badExit);
+            Assert.Contains("cannot read duration", badError, StringComparison.Ordinal);
+
+            // The committed file names the generator that produced it.
+            var committed = File.ReadAllText(Path.Combine(RepositoryRoot(), "scripts", "test-shard-weights.tsv"));
+            Assert.Contains("scripts/measure-test-classes.sh", committed, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void Measured_weights_balance_by_cost_not_by_test_count()
     {
         var directory = Directory.CreateTempSubdirectory("rma-shard-weights-");

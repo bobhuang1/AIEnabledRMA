@@ -179,10 +179,13 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Single(github.Issues);
         var firing = Assert.Single(receiver.Requests);
         Assert.Equal("/hook", firing.Path);
+        string firingFingerprint;
         using (var json = JsonDocument.Parse(firing.Body))
         {
             var root = json.RootElement;
             Assert.Equal("firing", root.GetProperty("status").GetString());
+            firingFingerprint = root.GetProperty("alerts")[0].GetProperty("fingerprint").GetString()!;
+            Assert.NotEmpty(firingFingerprint);
             Assert.Equal(
                 "RmaNightlyAlert",
                 root.GetProperty("commonLabels").GetProperty("alertname").GetString());
@@ -208,9 +211,45 @@ public sealed class NightlyAlertWorkflowTests
         {
             Assert.Equal("resolved", json.RootElement.GetProperty("status").GetString());
             Assert.Equal(
+                firingFingerprint,
+                json.RootElement.GetProperty("alerts")[0].GetProperty("fingerprint").GetString());
+            Assert.Equal(
                 "Scheduled run failed: mutation",
                 json.RootElement.GetProperty("alerts")[0].GetProperty("annotations").GetProperty("summary").GetString());
         }
+    }
+
+    [Fact]
+    public async Task Two_alert_titles_get_two_fingerprints()
+    {
+        await using var receiver = new TestHttpServer(_ => TestHttpResponse.Text("ok", 200));
+        var fingerprints = new List<string>();
+
+        foreach (var workflow in new[] { "mutation", "browser-test-scheduled" })
+        {
+            await using var github = new FakeGitHub();
+            var result = await RunScriptAsync(
+                github,
+                ["run", "failure"],
+                new Dictionary<string, string>
+                {
+                    ["WORKFLOW_NAME"] = workflow,
+                    ["RUN_URL"] = "https://github.com/owner/repo/actions/runs/1",
+                    ["RUN_ID"] = "1",
+                    ["RUN_HEAD"] = "abc123",
+                    ["RMA_ALERT_WEBHOOK_URL"] = receiver.Url + "/hook",
+                });
+            Assert.Equal(0, result.ExitCode);
+        }
+
+        foreach (var request in receiver.Requests)
+        {
+            using var json = JsonDocument.Parse(request.Body);
+            fingerprints.Add(json.RootElement.GetProperty("alerts")[0].GetProperty("fingerprint").GetString()!);
+        }
+
+        Assert.Equal(2, fingerprints.Count);
+        Assert.NotEqual(fingerprints[0], fingerprints[1]);
     }
 
     [Fact]

@@ -107,8 +107,13 @@ public sealed class NotificationOutboxProcessor(
                 continue;
             }
 
-            await db.NotificationOutbox
-                .Where(row => row.Id == message.Id && row.Status == NotificationStatuses.Pending)
+            // The lease value is the optimistic lock: if the send outlived the lease and another pass
+            // claimed the row again (extending NextAttemptAtUtc), this stale worker must not mark the
+            // newer delivery Sent and count it twice.
+            var markedSent = await db.NotificationOutbox
+                .Where(row => row.Id == message.Id
+                    && row.Status == NotificationStatuses.Pending
+                    && row.NextAttemptAtUtc == claimedUntil)
                 .ExecuteUpdateAsync(
                     setters => setters
                         .SetProperty(row => row.Status, NotificationStatuses.Sent)
@@ -118,7 +123,10 @@ public sealed class NotificationOutboxProcessor(
                         .SetProperty(row => row.SentAtUtc, now),
                     cancellationToken);
 
-            sent++;
+            if (markedSent == 1)
+            {
+                sent++;
+            }
         }
 
         return sent;

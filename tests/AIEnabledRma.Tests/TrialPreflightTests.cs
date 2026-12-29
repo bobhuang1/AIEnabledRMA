@@ -206,6 +206,31 @@ public sealed class TrialPreflightTests
                 Assert.Equal(0, linkExit);
                 Assert.Contains("The trial env is ready", linkOutput, StringComparison.Ordinal);
                 Assert.Equal(string.Empty, linkError);
+
+                // Backup credentials beside rclone.conf: an other-readable rclone.conf is refused.
+                var backupDirectory = Directory.CreateTempSubdirectory("rma-preflight-backup-");
+                try
+                {
+                    var rclone = Path.Combine(backupDirectory.FullName, "rclone.conf");
+                    File.WriteAllText(rclone, "[offsite]\ntype = local\n");
+                    File.SetUnixFileMode(rclone, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                    File.AppendAllText(untrackedEnv, $"\nRCLONE_CONFIG_DIR={backupDirectory.FullName.Replace('\\', '/')}\n");
+                    var (looseExit, looseOutput, looseError) = RunPreflight(
+                        "--env-file", envPrivate, "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                    Assert.Equal(1, looseExit);
+                    Assert.Contains("rclone.conf is not accessible to other users", looseOutput + looseError, StringComparison.Ordinal);
+
+                    TestRepo.MakePrivate(rclone);
+                    var (fixedExit, fixedOutput, fixedError) = RunPreflight(
+                        "--env-file", envPrivate, "--alert-env", alertArgumentPath, "--skip-dns", "--skip-compose");
+                    Assert.Equal(0, fixedExit);
+                    Assert.Contains("The trial env is ready", fixedOutput, StringComparison.Ordinal);
+                    Assert.Equal(string.Empty, fixedError);
+                }
+                finally
+                {
+                    backupDirectory.Delete(recursive: true);
+                }
             }
             finally
             {

@@ -151,6 +151,9 @@ public sealed class LocalRehearsalTests
         var keyRotation = TestRepo.Script("rehearse-key-rotation.sh");
         Assert.Contains("PROJECT=rma-key-rotation-rehearsal-$$", keyRotation, StringComparison.Ordinal);
         Assert.Contains("rehearsal_http_status web /metrics", keyRotation, StringComparison.Ordinal);
+        Assert.DoesNotContain("rehearsal_http_status rag", keyRotation, StringComparison.Ordinal);
+        Assert.Contains("rehearsal_http_status_from web rag /diagnostics", keyRotation, StringComparison.Ordinal);
+        Assert.Contains("rehearsal_http_status_from()", TestRepo.Script("rehearsal-lib.sh"), StringComparison.Ordinal);
         Assert.Contains("all key-rotation rehearsal checks passed", keyRotation, StringComparison.Ordinal);
 
         var registry = TestRepo.Script("rehearse-local-registry.sh");
@@ -200,7 +203,7 @@ public sealed class LocalRehearsalTests
         // The two keys without an old check on a public endpoint have their own proof: the RAG
         // admin gate answers 404 to the old key, and the webhook endpoint answers 400 to a payload
         // signed with the old secret.
-        Assert.Contains("rehearsal_http_status rag /diagnostics", script, StringComparison.Ordinal);
+        Assert.Contains("rehearsal_http_status_from web rag /diagnostics", script, StringComparison.Ordinal);
         Assert.Contains("post_signed_webhook", script, StringComparison.Ordinal);
         Assert.Contains("rotated RAG_ADMIN_KEY: new key 200, old key 404", script, StringComparison.Ordinal);
         Assert.Contains("rotated STRIPE_WEBHOOK_SECRET: new secret 200, old secret 400", script, StringComparison.Ordinal);

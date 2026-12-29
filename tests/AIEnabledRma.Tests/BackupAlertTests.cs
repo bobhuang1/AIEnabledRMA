@@ -168,7 +168,8 @@ public sealed class BackupAlertTests
 
     [Theory]
     [InlineData(0, "no audit table holds rows past its retention window")]
-    [InlineData(1, "rows are past their retention window")]
+    [InlineData(3, "rows are past their retention window")]
+    [InlineData(1, "the check could not run")]
     public void The_retention_check_runs_prune_check_and_fails_when_rows_are_past_the_window(
         int dockerExit,
         string expectedMessage)

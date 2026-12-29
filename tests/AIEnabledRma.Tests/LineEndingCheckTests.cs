@@ -73,6 +73,58 @@ public sealed class LineEndingCheckTests
         }
     }
 
+    [Fact]
+    public void A_pinned_file_with_a_crlf_or_binary_working_copy_is_reported()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-line-endings-pinned-");
+
+        try
+        {
+            var root = directory.FullName.Replace('\\', '/');
+
+            RunGit(root, "init", "-q");
+            RunGit(root, "config", "core.autocrlf", "false");
+            RunGit(root, "config", "user.email", "test@example.invalid");
+            RunGit(root, "config", "user.name", "Line Endings Test");
+
+            Directory.CreateDirectory(Path.Combine(root, "scripts"));
+            File.WriteAllText(Path.Combine(root, "scripts", "check-line-endings.sh"), TestRepo.Script("check-line-endings.sh"));
+            File.WriteAllText(Path.Combine(root, ".gitattributes"), "pinned.txt text eol=lf\n");
+            File.WriteAllText(Path.Combine(root, "pinned.txt"), "one\ntwo\n");
+            RunGit(root, "add", "-A");
+            RunGit(root, "update-index", "--chmod=+x", "scripts/check-line-endings.sh");
+
+            var (cleanExit, cleanOutput, cleanError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.True(cleanExit == 0, $"{cleanOutput}\n{cleanError}");
+
+            // The index keeps LF (i/lf) while this checkout writes CRLF: the Windows branch.
+            File.WriteAllText(Path.Combine(root, "pinned.txt"), "one\r\ntwo\r\n");
+            var (crlfExit, _, crlfError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.Equal(1, crlfExit);
+            Assert.Contains("pinned.txt is pinned to LF but its working tree copy is crlf", crlfError, StringComparison.Ordinal);
+
+            // A working copy git reads as binary while the index is text (w/-text with i/lf).
+            File.WriteAllText(Path.Combine(root, "pinned.txt"), "one\0two\n");
+            var (binExit, _, binError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.Equal(1, binExit);
+            Assert.Contains("pinned.txt is pinned to LF but git reads its working tree copy as binary", binError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_line_ending_check_runs_in_ci_and_the_local_suite_gate()
+    {
+        var workflow = TestRepo.RepositoryText(".github", "workflows", "ci.yml");
+        var verify = TestRepo.Script("verify-all.sh");
+
+        Assert.Contains("./scripts/check-line-endings.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/check-line-endings.sh", verify, StringComparison.Ordinal);
+    }
+
     private static void RunGit(string workingDirectory, params string[] arguments)
     {
         var (exit, output, error) = TestRepo.RunCommand("git", arguments, workingDirectory);

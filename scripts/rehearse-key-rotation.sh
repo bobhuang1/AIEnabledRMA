@@ -11,8 +11,8 @@
 #      recreated web host still answers /health/ready with 200;
 #   3. rotating MCP_AUDIT_HASH_KEY recreates mcp and its /health answers 200. The keyed fingerprint
 #      difference itself is covered by AuditHashAndReturnsTests;
-#   4. rotating RAG_ADMIN_KEY recreates rag; /diagnostics answers 200 with the new key and 404 with
-#      the old key;
+#   4. rotating RAG_ADMIN_KEY recreates rag; /diagnostics asked from the web container (the rag image
+#      is chiseled and has no shell) answers 200 with the new key and 404 with the old key;
 #   5. rotating STRIPE_WEBHOOK_SECRET recreates web; a webhook signed with the new secret answers
 #      200 and one signed with the old secret answers 400.
 #
@@ -140,7 +140,7 @@ else
     fail "the initial mcp host is ready" "$(compose logs mcp --tail 12 2>&1 | tr '\n' ' ')"
 fi
 
-if [ "$(rehearsal_http_status rag /health)" = 200 ]; then
+if [ "$(rehearsal_http_status_from web rag /health)" = 200 ]; then
     pass "the initial rag host answers /health with 200"
 else
     fail "the initial rag host is ready" "$(compose logs rag --tail 12 2>&1 | tr '\n' ' ')"
@@ -198,12 +198,12 @@ new_rag=rotation-rehearsal-new-rag-key
 replace_env RAG_ADMIN_KEY "$new_rag"
 if ! compose up -d --wait --no-build --force-recreate rag >"$WORK/rag-rotate.log" 2>&1; then
     fail "rag recreates with the new admin key" "$(tail -8 "$WORK/rag-rotate.log")"
-elif [ "$(rehearsal_http_status rag /diagnostics "$new_rag")" = 200 ] \
-    && [ "$(rehearsal_http_status rag /diagnostics "$old_rag")" = 404 ]; then
+elif [ "$(rehearsal_http_status_from web rag /diagnostics "$new_rag")" = 200 ] \
+    && [ "$(rehearsal_http_status_from web rag /diagnostics "$old_rag")" = 404 ]; then
     pass "rotated RAG_ADMIN_KEY: new key 200, old key 404"
 else
     fail "rotated RAG_ADMIN_KEY is enforced" \
-        "new=$(rehearsal_http_status rag /diagnostics "$new_rag") old=$(rehearsal_http_status rag /diagnostics "$old_rag")"
+        "new=$(rehearsal_http_status_from web rag /diagnostics "$new_rag") old=$(rehearsal_http_status_from web rag /diagnostics "$old_rag")"
 fi
 
 old_webhook=whsec_rotation_rehearsal_key

@@ -39,6 +39,12 @@ public sealed record RetentionPolicy
     public required TimeSpan BusinessRecords { get; init; }
 
     /// <summary>
+    /// How long a sent or failed row of <c>notification_outbox</c> is kept after it was created.
+    /// A pending row is work and is never pruned at any age.
+    /// </summary>
+    public required TimeSpan NotificationOutbox { get; init; }
+
+    /// <summary>
     /// The policy this repository ships. Each window has its own reason:
     /// <list type="bullet">
     /// <item><description>
@@ -76,6 +82,11 @@ public sealed record RetentionPolicy
     /// return that is still open is never pruned because it is still work. The link to the
     /// customer is set to null by the database when the customer is erased.
     /// </description></item>
+    /// <item><description>
+    /// <b>Outbox messages, 90 days after creation.</b> A sent or failed row keeps the customer's
+    /// address, name and message text, and it has served its purpose once delivery has finished.
+    /// Pending rows are work and are never pruned. Ninety days matches the delivery records.
+    /// </description></item>
     /// </list>
     /// </summary>
     public static RetentionPolicy Default { get; } = new()
@@ -86,6 +97,7 @@ public sealed record RetentionPolicy
         WebhookEvents = TimeSpan.FromDays(90),
         TriageRefusals = TimeSpan.FromDays(365),
         BusinessRecords = TimeSpan.FromDays(2555),
+        NotificationOutbox = TimeSpan.FromDays(90),
     };
 
     /// <summary>
@@ -100,7 +112,8 @@ public sealed record RetentionPolicy
             || ResolvedReviewItems <= TimeSpan.Zero
             || WebhookEvents <= TimeSpan.Zero
             || TriageRefusals <= TimeSpan.Zero
-            || BusinessRecords <= TimeSpan.Zero)
+            || BusinessRecords <= TimeSpan.Zero
+            || NotificationOutbox <= TimeSpan.Zero)
         {
             throw new InvalidOperationException(
                 "Every retention window must be positive: a zero or negative window prunes the row that was just written.");
@@ -118,6 +131,8 @@ public sealed record RetentionPolicy
     public DateTimeOffset TriageRefusalsBefore(DateTimeOffset now) => now - TriageRefusals;
 
     public DateTimeOffset BusinessRecordsBefore(DateTimeOffset now) => now - BusinessRecords;
+
+    public DateTimeOffset NotificationOutboxBefore(DateTimeOffset now) => now - NotificationOutbox;
 }
 
 /// <summary>Which audit tables a prune run touches. None named means all of them.</summary>
@@ -138,7 +153,9 @@ public enum RetentionTargets
 
     BusinessRecords = 1 << 5,
 
-    All = McpToolCalls | OperatorActions | ReviewItems | WebhookEvents | TriageRefusals | BusinessRecords,
+    NotificationOutbox = 1 << 6,
+
+    All = McpToolCalls | OperatorActions | ReviewItems | WebhookEvents | TriageRefusals | BusinessRecords | NotificationOutbox,
 }
 
 /// <summary>

@@ -17,8 +17,9 @@
 # Exit: 0 when every rule holds; 1 when a file breaks one; 2 when git is missing or the directory
 # is not a git checkout.
 #
-# Requirements: git, awk. Reads the index with `git ls-files`, so it checks what would be committed,
-# not only what this machine's checkout happens to look like.
+# Requirements: git. Reads the index with `git ls-files`, so it checks what would be committed, not
+# only what this machine's checkout happens to look like. A git failure is exit 2, never an empty
+# list that passes every rule.
 
 set -euo pipefail
 
@@ -38,6 +39,11 @@ report() {
 }
 
 # `git ls-files --eol` prints "i/<eol> w/<eol> attr/<attrs>\t<path>".
+if ! eol_list=$(git ls-files --eol); then
+    echo "check-line-endings: git ls-files --eol failed" >&2
+    exit 2
+fi
+
 while IFS=$'\t' read -r meta path; do
     [ -n "${path:-}" ] || continue
     [ -n "$meta" ] || continue
@@ -87,10 +93,15 @@ while IFS=$'\t' read -r meta path; do
                 ;;
         esac
     fi
-done < <(git ls-files --eol)
+done <<< "$eol_list"
 
 # Script mode in the index. The libraries are sourced, so they stay data; every other script under
 # scripts/ is a command the docs or a workflow runs.
+if ! mode_list=$(git ls-files -s -- scripts); then
+    echo "check-line-endings: git ls-files -s failed" >&2
+    exit 2
+fi
+
 while read -r mode hash stage path; do
     [ -n "${path:-}" ] || continue
     case "$path" in
@@ -105,7 +116,7 @@ while read -r mode hash stage path; do
     if [ "$mode" != "100755" ]; then
         report "$path is mode $mode in the index; scripts run as commands must be 100755"
     fi
-done < <(git ls-files -s -- scripts)
+done <<< "$mode_list"
 
 if [ "$failures" -ne 0 ]; then
     echo "check-line-endings: ${failures} problem(s) found in ${checked} tracked file(s)" >&2

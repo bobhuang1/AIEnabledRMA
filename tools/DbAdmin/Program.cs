@@ -27,7 +27,7 @@ using Microsoft.Extensions.Options;
 //   DbAdmin stats [--json]       row counts per table, including the four audit tables; --json
 //                                writes the same counts as one object, for a monitor
 //   DbAdmin prune [--check] [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events]
-//                 [--triage-refusals] [--business-records]
+//                 [--triage-refusals] [--business-records] [--notification-outbox]
 //                                delete rows past their retention window; dry run by default
 //   DbAdmin erase-customer --email <email> [--apply] [--customer-id <guid>]
 //                                anonymise a customer and remove address rows; dry run by default
@@ -258,74 +258,9 @@ switch (command)
 
     case "prune":
     {
-        var parsed = PruneArguments.Parse(args.Skip(1));
-        if (parsed.Error is not null)
-        {
-            Console.Error.WriteLine(parsed.Error);
-            return 1;
-        }
-
-        var apply = parsed.Apply;
-        var check = parsed.Check;
-        var targets = parsed.Targets;
-
         var sweeps = scope.ServiceProvider.GetRequiredService<ISweepLedger>();
         var clock = scope.ServiceProvider.GetRequiredService<IClock>();
-        PruneReport report;
-
-        try
-        {
-            report = await RetentionPruner.PruneAsync(
-                db,
-                RetentionPolicy.Default,
-                clock.UtcNow,
-                targets == RetentionTargets.None ? RetentionTargets.All : targets,
-                apply,
-                CancellationToken.None);
-        }
-        catch (Exception failure) when (failure is not OperationCanceledException)
-        {
-            if (!check)
-            {
-                await RecordAsync(sweeps, new SweepRun
-                {
-                    Id = Guid.NewGuid(),
-                    Source = SweepSources.RetentionPrune,
-                    AtUtc = clock.UtcNow,
-                    Succeeded = false,
-                    Detail = Truncate(failure.Message, 1000),
-                });
-            }
-
-            throw;
-        }
-
-        // --check is the timer's read-only question: no sweep row, so a check that finds rows is
-        // not recorded as a prune, and the ledger keeps only operator runs.
-        if (!check)
-        {
-            await RecordAsync(sweeps, new SweepRun
-            {
-                Id = Guid.NewGuid(),
-                Source = SweepSources.RetentionPrune,
-                AtUtc = clock.UtcNow,
-                Succeeded = true,
-                Checked = report.Tables.Count,
-                Filed = report.TotalRows,
-                Detail = apply ? "applied" : "dry run",
-            });
-        }
-
-        PrintPrune(report);
-
-        if (PruneArguments.CheckExitCode(check, report.TotalRows) != 0)
-        {
-            Console.Error.WriteLine(
-                $"retention check: {report.TotalRows} row(s) are past the retention window; review and run prune --apply.");
-            return 1;
-        }
-
-        return 0;
+        return await PruneRunner.RunAsync(db, sweeps, clock, args, Console.Out, Console.Error);
     }
 
     case "erase-customer":
@@ -1183,7 +1118,7 @@ switch (command)
     }
 
     default:
-        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|request-timeline <request-id> [--json]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--check] [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
+        Console.WriteLine("Usage: DbAdmin <migrate|migrations|seed|reset --force|stats [--json]|reconcile-payments [--older-than <hours>] [--take <n>]|audit-payments [--take <n>]|review-queue [--take <n>]|request-timeline <request-id> [--json]|weekly-digest [--days <n>] [--email <address>]|refusals [--days <n>] [--take <n>]|gaps [--days <n>] [--take <n>] [--summary]|prune [--check] [--apply] [--mcp-calls] [--operator-actions] [--review-items] [--webhook-events] [--triage-refusals] [--business-records] [--notification-outbox]|erase-customer --email <email> [--apply] [--customer-id <guid>] [--by <name>]|kb-review-due [--days <n>] [--path <dir>]|kb-mark-reviewed --id <article-id> --by <name> [--date yyyy-MM-dd] [--next-review yyyy-MM-dd] [--path <dir>] [--apply]|kb-ingest [--rebuild] [--path <dir>]|kb-cases (--file <json> | --dataverse) [--report <path>] [--publish --approve <keys> --reviewed-by <name>]|validate-dataverse>");
         return 1;
 }
 
@@ -1213,29 +1148,3 @@ static async Task PrintStatsAsync(RmaDbContext db)
         Console.WriteLine(line);
     }
 }
-
-static void PrintPrune(PruneReport report)
-{
-    Console.WriteLine(report.Applied
-        ? "Retention applied:"
-        : "Retention (dry run): nothing is deleted until you re-run with --apply.");
-
-    foreach (var table in report.Tables)
-    {
-        // The review queue has a second rule the cutoff alone cannot say, and the operator reading
-        // the report is the person who has to trust it.
-        var scope = table.Target switch
-        {
-            RetentionTargets.ReviewItems => $"resolved at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open items are never pruned)",
-            RetentionTargets.BusinessRecords => $"updated at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z (open returns are never pruned)",
-            _ => $"at or before {table.Cutoff.ToUniversalTime():yyyy-MM-dd HH:mm:ss}Z",
-        };
-
-        Console.WriteLine($"  {table.Table,-16} {scope}");
-        Console.WriteLine($"  {string.Empty,-16} {table.Rows} row(s) {(report.Applied ? "deleted" : "would be deleted")}");
-    }
-
-    Console.WriteLine($"  total: {report.TotalRows} row(s) {(report.Applied ? "deleted" : "would be deleted")}.");
-}
-
-

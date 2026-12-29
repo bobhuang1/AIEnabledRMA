@@ -139,8 +139,8 @@ into knowledge, dry run by default; publishing needs the approved case keys), `w
 
 ### Retention
 
-Five audit tables are kept for their retention window, and terminal returns are kept for seven
-years. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
+Five audit tables and terminal outbox messages are kept for their retention window, and terminal
+returns are kept for seven years. `prune` is an operator-run command: it is not a background job in a host and not an HTTP
 endpoint, for the same reason `migrate` and `seed` are not — a running site should never be a way to
 delete production data.
 
@@ -151,6 +151,7 @@ delete production data.
 | `review_items` | 90 days **after resolution** | `resolved_at_utc`; an open item is never pruned |
 | `webhook_events` | 90 days | the delivery (`received_at_utc`) |
 | `triage_refusals` | 365 days | the refusal (`at_utc`) |
+| `notification_outbox` (sent or failed only) | 90 days | created (`created_at_utc`); a pending message is never pruned |
 | `rma_requests` (closed, cancelled or rejected only) | 2555 days (seven years) | `updated_at_utc`; an open return is never pruned |
 
 `DbAdmin stats` prints these five tables after the business ones, because the number an operator wants
@@ -165,21 +166,22 @@ dotnet run --project tools/DbAdmin -- stats --json                       # the s
 dotnet run --project tools/DbAdmin -- prune                              # dry run: counts only
 dotnet run --project tools/DbAdmin -- prune --apply                      # delete what the dry run counted
 dotnet run --project tools/DbAdmin -- prune --webhook-events --apply     # one table at a time
-dotnet run --project tools/DbAdmin -- prune --check                      # exit 1 when any table is past its window
+dotnet run --project tools/DbAdmin -- prune --check                      # exit 3 when any table is past its window
 ```
 
-`prune --check` is the read-only question the daily host timer runs (`deploy/rma-retention-check.timer` at 05:47): it prints the same dry-run report, records no sweep run, deletes nothing, and exits 1 when the total is not zero, which starts `rma-alert@rma-retention-check.service`. The prune itself stays an operator command.
+`prune --check` is the read-only question the daily host timer runs (`deploy/rma-retention-check.timer` at 05:47): it prints the same dry-run report, records no sweep run, deletes nothing, and exits 3 when the total is not zero, which starts `rma-alert@rma-retention-check.service`. Exit 1 stays for a usage or database error, so a misconfigured host never reads as rows to delete. The prune itself stays an operator command.
 
 The dry run is the default and prints the cutoff it would use and the rows it would lose per table, so
 `--apply` is a decision about a number somebody has seen rather than a guess. Naming no table prunes
-all six; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
+all seven; naming one limits the run; an unrecognised flag is refused rather than treated as "no table
 named", because with `--apply` that would quietly turn one table into the whole trail. Each delete is a
 range scan on the column the table already indexes for time, and the count and the delete are built
 from one query, so the report cannot promise a number the next command does not remove.
 
 `erase-customer --email <email> [--customer-id <guid>] [--apply]` anonymises the matching customer
 row, clears its personal fields, removes its address rows and leaves every return in place; the
-email becomes a non-deliverable address unique to the customer id. It is a dry run unless
+email becomes a non-deliverable address unique to the customer id. Outbox messages addressed to the
+customer are redacted in the same transaction, keeping only their delivery state. It is a dry run unless
 `--apply` is passed, and stops the service that emails the customer from reaching them again.
 
 `operator_actions` is tied to the return window on purpose: an action explains a decision for as long
@@ -941,13 +943,16 @@ per-product price.
 `scripts/check-line-endings.sh` checks the tracked index for line-ending and script-mode rules:
 scripts and corpus articles stay LF, no file has mixed endings, and every `scripts/*.sh` except the
 sourced `*-lib.sh` libraries is executable. `scripts/verify-all.sh suite` runs it before the
-container starts; `LineEndingCheckTests` covers each refusal in a throwaway repository.
+container starts, and CI's `test-shard` job runs the same script; `LineEndingCheckTests` covers each
+refusal in a throwaway repository and requires the script in both gates.
 
 CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
-its measured cost in `scripts/test-shard-weights.tsv` (per-class times from the 2026-12-24 suite
-log), not by its count of test methods, so a class that starts databases does not land beside
-another one and set the wait on every pull request. A class with no weight row is weighted by its
-test count, and `TestShardTests` requires a row for every test class under `tests/`.
+its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the 2026-12-25
+suite log), not by its count of test methods, so the slowest classes are spread across shards.
+`scripts/measure-test-classes.sh <suite-log>` regenerates the file from any suite log; it reads
+`[N ms]`, `[N s]` and `[N m M s]` durations and refuses a format it does not know. A class with no
+weight row is weighted by its test count, and `TestShardTests` requires a row for every test class
+under `tests/` and checks the generator's parsing.
 
 Two evaluations run as ordinary tests, because a number nobody re-measures is a claim about
 last month. `eval/retrieval-golden.json` holds forty-eight questions with the articles that would

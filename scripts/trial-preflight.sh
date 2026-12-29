@@ -86,6 +86,21 @@ set -a
 . "$ENV_FILE"
 set +a
 
+# The backup credentials are the files that decrypt every off-host dump and open the storage
+# account. The docs install them root:rma mode 640; a world-readable copy is refused here, before
+# the first backup runs. A host that has not created the files yet is not a failure for this check.
+RCLONE_CONFIG_DIR=${RCLONE_CONFIG_DIR:-/etc/aienabledrma}
+BACKUP_AGE_IDENTITY=${BACKUP_AGE_IDENTITY:-$RCLONE_CONFIG_DIR/backup.age.key}
+
+for secret in "$RCLONE_CONFIG_DIR/rclone.conf" "$BACKUP_AGE_IDENTITY"; do
+    [ -e "$secret" ] || continue
+    if file_is_other_accessible "$secret"; then
+        fail "$secret is not accessible to other users" "other users can read it; chmod 640 $secret and chown root:rma $secret"
+    else
+        ok "$secret is not accessible to other users"
+    fi
+done
+
 is_public_mailbox() {
     local mail=$1 domain lower
     [ -n "$mail" ] || return 1

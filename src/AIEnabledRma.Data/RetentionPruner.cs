@@ -45,7 +45,7 @@ public static class RetentionPruner
             throw new ArgumentException("Name at least one table to prune.", nameof(targets));
         }
 
-        var tables = new List<PrunedTable>(6);
+        var tables = new List<PrunedTable>(7);
 
         if (targets.HasFlag(RetentionTargets.McpToolCalls))
         {
@@ -106,6 +106,20 @@ public static class RetentionPruner
                 "triage_refusals",
                 cutoff,
                 await CountOrDeleteAsync(old, apply, cancellationToken)));
+        }
+
+        if (targets.HasFlag(RetentionTargets.NotificationOutbox))
+        {
+            var cutoff = policy.NotificationOutboxBefore(now);
+            // Pending rows are live work whatever their age; only a sent or failed message has
+            // finished its job. The status leads the index it shares with created_at_utc.
+            var terminalAndOld = db.NotificationOutbox.Where(message =>
+                message.Status != NotificationStatuses.Pending && message.CreatedAtUtc < cutoff);
+            tables.Add(new PrunedTable(
+                RetentionTargets.NotificationOutbox,
+                "notification_outbox",
+                cutoff,
+                await CountOrDeleteAsync(terminalAndOld, apply, cancellationToken)));
         }
 
         if (targets.HasFlag(RetentionTargets.BusinessRecords))

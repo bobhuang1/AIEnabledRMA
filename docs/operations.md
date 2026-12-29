@@ -164,7 +164,8 @@ a request got a 5xx: a 429 is the limiter working.
 
 ### Retention, erasure and article review
 
-Audit rows and terminal returns past their window are deleted by `prune`, dry run by default:
+Audit rows, sent or failed outbox messages and terminal returns past their window are deleted by
+`prune`, dry run by default; a pending outbox message is work and is never pruned:
 
 ```bash
 $COMPOSE run --rm reconcile-payments prune
@@ -172,7 +173,8 @@ $COMPOSE run --rm reconcile-payments prune --business-records --apply
 ```
 
 A customer's personal details are anonymised in place and their address rows removed with
-`erase-customer`; returns stay for accounting. The dry run prints the masked match first:
+`erase-customer`; returns stay for accounting. Outbox messages addressed to the customer are
+redacted in the same transaction. The dry run prints the masked match first:
 
 ```bash
 $COMPOSE run --rm reconcile-payments erase-customer --email someone@example.com
@@ -245,7 +247,9 @@ daily at 05:20 and fails when the newest encrypted destination object is older t
 `BACKUP_MAX_AGE_HOURS` (default 26). `deploy/rma-disk-space.timer` checks at 05:37 and fails when a
 filesystem drops under `RMA_DISK_MIN_FREE_PERCENT` free, and `deploy/rma-retention-check.timer`
 checks at 05:47 that no audit table holds rows past its window; the retention check runs
-`prune --check`, which deletes nothing and records no sweep run.
+`prune --check`, which deletes nothing and records no sweep run. It exits 3 when rows are past
+their window; any other non-zero exit means the check itself could not run, and the alert says so
+instead of naming `prune --apply`.
 
 Prove the path once on every host before launch, with a test alert rather than a real incident:
 

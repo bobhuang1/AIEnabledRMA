@@ -21,7 +21,8 @@ public sealed record CustomerErasureResult(
     string NewEmail,
     int ReturnsRedacted,
     int LinesRedacted,
-    int ReviewItemsRedacted);
+    int ReviewItemsRedacted,
+    int OutboxMessagesRedacted);
 
 /// <summary>
 /// Erases a customer's personal details while keeping the return records that accounting needs.
@@ -108,9 +109,19 @@ public static class CustomerEraser
                 || (item.RmaRequestId != null && returnIds.Contains(item.RmaRequestId.Value)))
             .ToListAsync(cancellationToken);
 
+        // Outbox rows keep the address, the name and the message text of every customer
+        // notification, sent, pending or failed. They belong to the same person and are redacted in
+        // the same transaction; the delivery state stays for the operator's failed-message list.
+        var originalEmail = customer.Email.Trim().ToLowerInvariant();
+        var outboxMessages = await db.NotificationOutbox
+            .Where(message => message.RecipientEmail.ToLower() == originalEmail)
+            .ToListAsync(cancellationToken);
+
         var addresses = customer.Addresses.Count;
         var linesRedacted = 0;
         var returnsRedacted = 0;
+        var outboxRedacted = 0;
+        var erasedEmail = $"erased+{customer.Id:N}@invalid";
 
         customer.FirstName = "Erased";
         customer.MiddleName = null;
@@ -122,7 +133,7 @@ public static class CustomerEraser
         customer.PreferredLanguage = null;
         customer.TaxId = null;
         customer.EmailOptIn = false;
-        customer.Email = $"erased+{customer.Id:N}@invalid";
+        customer.Email = erasedEmail;
 
         foreach (var address in customer.Addresses.ToList())
         {
@@ -186,6 +197,31 @@ public static class CustomerEraser
             }
         }
 
+        foreach (var message in outboxMessages)
+        {
+            var changed = false;
+            if (message.RecipientEmail != erasedEmail)
+            {
+                message.RecipientEmail = erasedEmail;
+                changed = true;
+            }
+
+            if (message.RecipientName != "Erased Customer")
+            {
+                message.RecipientName = "Erased Customer";
+                changed = true;
+            }
+
+            changed |= RedactField(message.Subject, value => message.Subject = value!);
+            changed |= RedactField(message.Body, value => message.Body = value!);
+            changed |= RedactField(message.LastError, value => message.LastError = value);
+
+            if (changed)
+            {
+                outboxRedacted++;
+            }
+        }
+
         db.OperatorActions.Add(new OperatorAction
         {
             Id = Guid.NewGuid(),
@@ -195,7 +231,8 @@ public static class CustomerEraser
             Target = customerId.ToString(),
             Detail = Truncate(
                 $"removed {addresses} address(es); redacted {returnsRedacted} return(s), "
-                + $"{linesRedacted} line(s), {reviewItemsRedacted} review item(s)",
+                + $"{linesRedacted} line(s), {reviewItemsRedacted} review item(s), "
+                + $"{outboxRedacted} outbox message(s)",
                 2000),
             Succeeded = true,
         });
@@ -209,7 +246,8 @@ public static class CustomerEraser
             customer.Email,
             returnsRedacted,
             linesRedacted,
-            reviewItemsRedacted);
+            reviewItemsRedacted,
+            outboxRedacted);
     }
 
     private static bool RedactField(string? value, Action<string?> set)

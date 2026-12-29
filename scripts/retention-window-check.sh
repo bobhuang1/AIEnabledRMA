@@ -5,8 +5,10 @@
 # `prune` is operator-run on purpose: a running site should never be a way to delete production
 # data. That leaves the other failure unguarded: nobody runs it, and rows stay past the window the
 # README promises. This check runs `prune --check` through the pack's own one-shot service, which
-# counts rows past their window, records no sweep run and deletes nothing, and exits 1 when the
-# total is not zero so the systemd timer's OnFailure alert reaches a person.
+# counts rows past their window, records no sweep run and deletes nothing, and exits 3 when the
+# total is not zero so the systemd timer's OnFailure alert reaches a person. Any other non-zero
+# exit (1 for a usage or database error, 2 for a compose failure) means the check itself could not
+# run and is reported as such, never as "run prune --apply".
 #
 # Usage:
 #   scripts/retention-window-check.sh
@@ -40,7 +42,7 @@ case "$status" in
     0)
         echo "retention-window-check: no audit table holds rows past its retention window."
         ;;
-    1)
+    3)
         echo "retention-window-check: rows are past their retention window; review the report and run prune --apply." >&2
         ;;
     *)
