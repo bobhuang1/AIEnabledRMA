@@ -6809,3 +6809,16 @@ work is committed on the local branch and not pushed.
   the committed values (for example `MutationGateTests` 3,071,178 ms against 355,307 ms and
   `WebWizardTests` 431,000 ms against 52,042 ms). CI shard times were not watched because this
   machine has no GitHub run access.
+- **4-shard gate.** `RMA_GATE_SHARDS=4 scripts/verify-all.sh suite secrets` exited 0 on the third
+  attempt: **1472 tests passed** (64 + 430 + 462 + 516), 0 failed, 0 skipped; dependency audit
+  clean; no leaks found. Wall time **1610 s**. Log:
+  `artifacts/verify-all-20261229T221755Z-26252.log`. The two earlier 4-shard attempts ran on a
+  busy host (another project's gate was running; the host has 8 GB of memory) and failed on host
+  limits, not on code: the first (exit 1, wall 2361 s, log
+  `artifacts/verify-all-20261229T210715Z-604.log`) had one browser page-load timeout
+  (`BrowserChatTests.Every_wizard_page_meets_the_accessibility_baseline_in_the_browser`: 30 s
+  `Page.GotoAsync` timeout), and the second (exit 1, wall 1815 s, log
+  `artifacts/verify-all-20261229T214707Z-19464.log`) had two `WebWizardTests` failures with
+  `System.IO.IOException` (cannot allocate memory) while the knowledge base loaded. All three
+  runs had 1472 tests in the same four shards (1 class, 46 classes, 48 classes, 51 classes).
+  `scripts/test-shard-weights.tsv` was not changed: the run was a timing measurement only.
