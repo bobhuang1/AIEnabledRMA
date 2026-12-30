@@ -34,6 +34,8 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+# shellcheck source=scripts/handover-lib.sh
+. "$REPO_ROOT/scripts/handover-lib.sh"
 
 CHECK=""
 PROOF=""
@@ -174,7 +176,8 @@ printf 'Added to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover
     "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK"
 
 if [ -z "$open_list" ]; then
-    printf 'All six owner checks are closed.\n'
+    total_checks=$(handover_owner_check_titles | awk 'NF { count++ } END { print count + 0 }')
+    printf 'All %d owner checks are closed.\n' "$total_checks"
 else
     printf 'Owner checks still open: %s.\n' "$open_list"
     [ -z "$warning" ] || printf '%s\n' "$warning"

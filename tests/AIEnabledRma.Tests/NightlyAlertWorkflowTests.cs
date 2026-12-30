@@ -239,7 +239,7 @@ public sealed class NightlyAlertWorkflowTests
                     ["RUN_ID"] = "1",
                     ["RUN_HEAD"] = "abc123",
                     ["RMA_ALERT_WEBHOOK_URL"] = receiver.Url + "/hook",
-            ["RMA_ALERT_ALLOW_LOOPBACK_HTTP"] = "1",
+                    ["RMA_ALERT_ALLOW_LOOPBACK_HTTP"] = "1",
                 });
             Assert.Equal(0, result.ExitCode);
         }

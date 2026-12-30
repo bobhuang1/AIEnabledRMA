@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Show the owner handover state in one view: for each of the six owner checks, whether it is
+# Show the owner handover state in one view: for each owner check, whether it is
 # closed in progress.md or still open and whether its values are set or missing, plus the latest
 # recorded pass for each local drill. It is read-only and never prints a secret value.
 #
@@ -165,7 +165,7 @@ if [ "$NEXT" = 1 ]; then
         fi
     done
     if [ -z "$next_index" ]; then
-        printf 'All six owner checks are closed.\n'
+        printf 'All %d owner checks are closed.\n' "${#check_titles[@]}"
     else
         if [ "${check_values[$next_index]}" = SET ]; then
             label="values set"
@@ -191,7 +191,7 @@ if [ "$EMAIL" = 1 ]; then
     done
 
     if [ "${#open_lines[@]}" -eq 0 ]; then
-        printf 'All six owner checks are closed. No reply is needed.\n'
+        printf 'All %d owner checks are closed. No reply is needed.\n' "${#check_titles[@]}"
         exit 0
     fi
 
@@ -204,7 +204,7 @@ if [ "$EMAIL" = 1 ]; then
     printf 'handover".\n\n'
     printf 'Do not send secrets by email. Put secrets in prod.env on the Linux host, the alert webhook in\n'
     printf '/etc/aienabledrma/alert.env, or the secret store. Send only plain values by email.\n\n'
-    printf 'Please reply to every open check. In your reply, say where each secret is stored and which\n'
+    printf 'Please reply to every check that is still open. In your reply, say where each secret is stored and which\n'
     printf 'values are plain replies.\n'
     exit 0
 fi

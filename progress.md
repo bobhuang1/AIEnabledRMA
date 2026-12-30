@@ -5162,7 +5162,7 @@ outside every check in the repository.
   the status of the command they ran, so the job still fails. The Build step already worked this way;
   the other two now do too. `ImageScanScriptTests` asserts the new invocation.
 - **The suite passes on a Windows checkout.** The trial-list tests failed because a CRLF blank line
-  is ``, not an empty line: `scripts/mutation-trial.sh` saw it as a row with no test name, so every
+  is `\r`, not an empty line: `scripts/mutation-trial.sh` saw it as a row with no test name, so every
   list failed its check. `mutation/trials/*.txt` is now pinned to LF in `.gitattributes`, beside the
   corpus and the shell scripts. The golden-set test failed because its fixture is a raw string literal
   in a CRLF source file, so the file it wrote had CRLF while the expected prefix is `
@@ -6920,3 +6920,42 @@ work is committed on the local branch and not pushed.
   exited 0 in 918 s (log `artifacts/verify-all-20261230T200251Z-762.log`). Shards 1 to 4 held
   29/34/42/42 classes and passed 235/371/481/388 tests. The shared publish finished inside the new
   20-minute timeout. This is the first green 4-shard run on this host.
+
+### 2026-12-30 (follow-ups round 3: default shards, proof job, alert URL rules, Linux checkout check)
+
+- **Default shards and per-shard databases.** `scripts/verify-all.sh suite` now defaults to 4 shards
+  when Docker reports at least 4 CPUs and 4 GiB of memory, and to 1 otherwise; `RMA_GATE_SHARDS`
+  overrides it with any positive integer. Each shard gets its own PostgreSQL server container
+  (`rma-verify-all-pg-<n>`), as each CI shard gets its own service container, and the cleanup trap
+  removes all of them. `scripts/test-shard-weights.tsv` was regenerated from the green 4-shard log
+  `artifacts/verify-all-20261230T200251Z-762.log` with `scripts/measure-test-classes.sh`.
+- **Gate green with defaults.** `./scripts/verify-all.sh suite secrets` exited 0 in 1388 s (log
+  `artifacts/verify-all-20261230T214601Z-1830.log`). It chose 4 shards (23/41/41/42 test classes)
+  and passed 215, 550, 360 and 351 tests; the secret scan found no leaks.
+- **Owner request wording.** `docs/owner-request.md` and `scripts/handover-status.sh --email` now
+  share the closing wording, and the static request carries no script name inside its email draft;
+  `docs/operations.md` points to `--email`. The closed message reads `All 6 owner checks are closed.`
+  from the check count in `docs/operations.md` instead of a hard-coded word.
+- **Age proof job.** `.github/workflows/restore-drill-scheduled.yml` now verifies the age proofs in
+  a separate `verify-age-proofs` job before the restore-drill job, so a proof failure names that
+  step.
+- **Alert URL rules share one library.** `scripts/render-alertmanager-config.sh` sources
+  `scripts/alert-payload-lib.sh` (`alert_url_allowed`, `alert_url_host`) and drops its own copy of
+  the example host list; it refuses example hosts and non-https URLs, including loopback http.
+- **Line endings and binary files.** `scripts/verify-auth.sh` and `progress.md` no longer carry
+  literal CR bytes; the CR in `verify-auth.sh` is written as `$'\r'`. `scripts/check-line-endings.sh`
+  reports any pinned file that git reads as binary, in the index or the working copy.
+- **Linux checkout check.** New `scripts/verify-linux-checkout.sh` clones HEAD with Linux git
+  defaults inside the SDK container and runs `check-line-endings.sh`, `bash -n` on every command
+  script, `handover-status.sh --closed-only`, locked restore and the `-warnaserror` build.
+- **Review leftovers.** Fixed the `NightlyAlertWorkflowTests` indentation; focused Docker runs
+  passed 36 of 36 `OwnerHandoverTests` after `scripts/close-owner-check.sh` sourced
+  `scripts/handover-lib.sh`; `scripts/verify-alerts.sh` passed.
+- **Drills refreshed.** `scripts/with-age.sh scripts/restore-drill.sh` passed all 18 checks in
+  232 s on this Windows/Docker host (staging mode note only, because chmod does not restrict on
+  MINGW). `scripts/release-rehearsal.sh` passed all checks in 883 s: two deploys of one commit, kept
+  first-release images, two rollbacks, and `/health/ready` 200 after rollback.
+- **Still blocked.** A pull request from `follow-ups-9` to `main` needs GitHub credentials; this
+  machine has no `gh` CLI and no GitHub login. The progress index/archive idea is not done: it
+  needs a decision on the append-only `progress.md` convention. `scripts/handover-status.sh` still
+  lists 6 owner checks open; no email was sent.

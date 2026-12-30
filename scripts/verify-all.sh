@@ -30,11 +30,13 @@
 #              statement about which SDK the gate is about. CI installs whatever "10.0.x" resolves
 #              to, so a difference between the two is a real thing to look at, not noise.
 #   PG_IMAGE   default pgvector/pgvector:pg16 (PostgreSQL 16 with pgvector, for the knowledge-store suites)
-#   RMA_GATE_SHARDS  test processes the suite runs at once (default 1). 2 or 3 splits the classes
-#              with scripts/test-shard.sh and scripts/test-shard-weights.tsv, the same split CI
-#              uses across jobs, inside one container against the same throwaway database server.
-#              Each test class is in one shard and owns its own databases, so the shards share no
-#              state; a failed shard fails the gate.
+#   RMA_GATE_SHARDS  test processes the suite runs at once. Default: 4 when Docker reports at least
+#              4 CPUs and 4 GiB of memory, else 1. Set 1 to run serially, or any positive integer
+#              to force that many. Splits the classes with scripts/test-shard.sh and
+#              scripts/test-shard-weights.tsv, the same split CI uses across jobs, inside one
+#              container. Each shard gets its own PostgreSQL server container, as each CI shard
+#              gets its own service container, and each test class owns its own databases, so the
+#              shards share no state; a failed shard fails the gate.
 #   GITLEAKS_IMAGE  the secret scanner, pinned by digest; keep it in step with .github/workflows/secrets.yml
 #
 # Requirements: docker; auth and images need what their own scripts need.
@@ -50,6 +52,7 @@ GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a
 
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
+SUITE_DBS=()
 SUITE_DIR=""
 
 START_SECONDS=$SECONDS
@@ -73,6 +76,9 @@ cleanup() {
     local status=$?
     trap - EXIT
 
+    if [ "${#SUITE_DBS[@]}" -gt 0 ]; then
+        docker rm -f "${SUITE_DBS[@]}" >/dev/null 2>&1 || true
+    fi
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
     docker network rm "$SUITE_NETWORK" >/dev/null 2>&1 || true
 
@@ -113,14 +119,40 @@ suite() {
 
     command -v docker >/dev/null 2>&1 || fail "suite" "docker is required"
 
+    # Default shard count: 4 on a Docker host with at least 4 CPUs and 4 GiB, else serial.
+    # RMA_GATE_SHARDS overrides it, including RMA_GATE_SHARDS=1 to force the serial run.
+    shards=${RMA_GATE_SHARDS:-}
+    if [ -z "$shards" ]; then
+        cpus=$(docker info --format '{{.NCPU}}' 2>/dev/null || true)
+        memory=$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)
+        case "$cpus" in ''|*[!0-9]*) cpus=0 ;; esac
+        case "$memory" in ''|*[!0-9]*) memory=0 ;; esac
+        if [ "$cpus" -ge 4 ] && [ "$memory" -ge 4294967296 ]; then
+            shards=4
+        else
+            shards=1
+        fi
+    fi
+    case "$shards" in
+        ''|0|*[!0-9]*) fail "suite" "RMA_GATE_SHARDS must be a positive integer; got '$shards'" ;;
+    esac
+    printf 'suite: %s test shard(s)\n' "$shards"
+
     docker network create "$SUITE_NETWORK" >/dev/null 2>&1 || true
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
 
-    docker run -d --name "$SUITE_DB" --network "$SUITE_NETWORK" \
-        -e POSTGRES_USER=rmauser \
-        -e POSTGRES_PASSWORD=rmapassword \
-        -e POSTGRES_DB=rmadev \
-        "$PG_IMAGE" >/dev/null
+    # One PostgreSQL server per shard, the way CI gives each shard its own service container, so
+    # one shard's database load cannot slow or disturb another.
+    for index in $(seq 1 "$shards"); do
+        database="$SUITE_DB-$index"
+        docker rm -f "$database" >/dev/null 2>&1 || true
+        docker run -d --name "$database" --network "$SUITE_NETWORK" \
+            -e POSTGRES_USER=rmauser \
+            -e POSTGRES_PASSWORD=rmapassword \
+            -e POSTGRES_DB=rmadev \
+            "$PG_IMAGE" >/dev/null
+        SUITE_DBS+=("$database")
+    done
 
     # A copy of the working tree, uncommitted changes included: this is the checkout being checked,
     # not the last commit. bin/ and obj/ are left out so a Windows build artefact cannot shadow the
@@ -136,8 +168,9 @@ suite() {
         -v rma-verify-all-nuget:/root/.nuget/packages \
         -v rma-verify-all-playwright:/root/.cache/ms-playwright \
         -v "$mount:/build" -w /build \
-        -e RMA_TEST_CONNECTION="Host=$SUITE_DB;Port=5432;Database=rmadev;Username=rmauser;Password=rmapassword" \
-        -e RMA_GATE_SHARDS="${RMA_GATE_SHARDS:-1}" \
+        -e RMA_TEST_CONNECTION="Host=$SUITE_DB-1;Port=5432;Database=rmadev;Username=rmauser;Password=rmapassword" \
+        -e RMA_GATE_SHARDS="$shards" \
+        -e RMA_SUITE_DB="$SUITE_DB" \
         "$SDK_IMAGE" bash -lc '
             set -euo pipefail
             dotnet restore AIEnabledRma.slnx --locked-mode
@@ -179,7 +212,8 @@ suite() {
                     classes=0
                     for c in ${filter//|/ }; do classes=$((classes + 1)); done
                     echo "shard $shard of $RMA_GATE_SHARDS: $classes test class(es)"
-                    dotnet test AIEnabledRma.slnx --no-build --filter "($filter)&FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" > "test-shard-$shard.log" 2>&1 &
+                    RMA_TEST_CONNECTION="Host=$RMA_SUITE_DB-$shard;Port=5432;Database=rmadev;Username=rmauser;Password=rmapassword" \
+                        dotnet test AIEnabledRma.slnx --no-build --filter "($filter)&FullyQualifiedName!~HybridScaleTests" --logger "console;verbosity=normal" > "test-shard-$shard.log" 2>&1 &
                     shard_pids+=($!)
                 done
                 shard_failed=0

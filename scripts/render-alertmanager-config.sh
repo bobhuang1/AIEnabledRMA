@@ -28,6 +28,11 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TEMPLATE="$REPO_ROOT/deploy/prometheus/alertmanager.yml.tmpl"
 PLACEHOLDER='${RMA_ALERT_WEBHOOK_URL}'
 
+# One owner for the URL rules: alert_url_allowed and alert_url_host are the same checks
+# scripts/alert-webhook.sh and scripts/nightly-alert.sh use, so the three senders cannot drift.
+# shellcheck source=scripts/alert-payload-lib.sh
+. "$REPO_ROOT/scripts/alert-payload-lib.sh"
+
 fail() {
     printf 'FAIL  render-alertmanager-config\n        %s\n' "$1" >&2
     exit 1
@@ -46,20 +51,15 @@ case "$url" in
     *) fail "RMA_ALERT_WEBHOOK_URL must start with https://, and it is '$url'." ;;
 esac
 
-url_host=${url#https://}
-url_host=${url_host%%/*}
-url_host=${url_host#*@}
-url_host=${url_host%%:*}
+url_host=$(alert_url_host "$url")
 [ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host: '$url'."
 
 # The hosts in deploy/prod.env.example are published in this repository (RFC 2606), so an alert sent
-# to one of them reaches whoever registered the name, not the operator.
-lower_host=${url_host,,}
-case "$lower_host" in
-    example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|*.example|*rehearsal.invalid|*replace-me*|*replace-with-*|*placeholder*)
-        fail "RMA_ALERT_WEBHOOK_URL names a published example ('$url'). Use the receiver's real address."
-        ;;
-esac
+# to one of them reaches whoever registered the name, not the operator. alert_url_allowed owns that
+# list and also refuses a non-https URL, including a loopback http URL; the host value must be https.
+if ! alert_url_allowed "$url"; then
+    fail "RMA_ALERT_WEBHOOK_URL names a published example ('$url'). Use the receiver's real address."
+fi
 
 host=$url_host
 

@@ -126,8 +126,15 @@ public sealed class AlertRoutingTests
         var renderer = RepositoryFile(RendererPath);
 
         Assert.Contains("RMA_ALERT_WEBHOOK_URL", renderer, StringComparison.Ordinal);
-        Assert.Contains("example.com", renderer, StringComparison.Ordinal);
+        Assert.Contains("alert-payload-lib.sh", renderer, StringComparison.Ordinal);
+        Assert.Contains("alert_url_allowed", renderer, StringComparison.Ordinal);
         Assert.Contains("exit 1", renderer, StringComparison.Ordinal);
+
+        // The example-host list has one owner, the shared alert library, and the renderer uses it
+        // instead of keeping a second copy that can drift.
+        var library = RepositoryFile("scripts/alert-payload-lib.sh");
+        Assert.Contains("example.com", library, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.com", renderer, StringComparison.Ordinal);
     }
 
     private static string Normalize(string text) => Regex.Replace(text, @"\s+", " ").Trim();

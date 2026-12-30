@@ -535,9 +535,11 @@ public sealed class OwnerHandoverTests
     {
         var request = TestRepo.RepositoryText("docs", "owner-request.md").ReplaceLineEndings("\n");
         var start = request.IndexOf("Subject:", StringComparison.Ordinal);
+        var end = request.IndexOf("## Reply checklist", start, StringComparison.Ordinal);
 
         Assert.True(start >= 0, "docs/owner-request.md has no Subject line");
-        var draft = request[start..];
+        Assert.True(end > start, "docs/owner-request.md has no reply checklist after the draft");
+        var draft = request[start..end];
 
         // The draft is pasted into a mail client: a Markdown link or a backtick would show as raw
         // syntax, and a relative link would not resolve for the owner.
@@ -548,6 +550,15 @@ public sealed class OwnerHandoverTests
         Assert.DoesNotContain("all six checks are open", draft, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Six checks need", draft, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("nine local drills", draft, StringComparison.OrdinalIgnoreCase);
+
+        // The owner cannot run a script on the host, so the draft names no command; the page around
+        // it tells the sender to run handover-status.sh --email for the list of open checks.
+        Assert.DoesNotContain("scripts/handover-status.sh", draft, StringComparison.Ordinal);
+        Assert.Contains("scripts/handover-status.sh --email", request[..start], StringComparison.Ordinal);
+
+        // The scope list is not a claim that every check is still open.
+        Assert.DoesNotContain("we need this from you", draft, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The full request covers these checks:", draft, StringComparison.Ordinal);
 
         foreach (var title in new[]
                  {
@@ -564,7 +575,7 @@ public sealed class OwnerHandoverTests
 
         Assert.Contains("Do not send secrets by email", draft, StringComparison.Ordinal);
         Assert.Contains("/etc/aienabledrma/alert.env", draft, StringComparison.Ordinal);
-        Assert.Contains("scripts/handover-status.sh", draft, StringComparison.Ordinal);
+        Assert.Contains("Please reply to every check that is still open.", draft, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -602,6 +613,22 @@ public sealed class OwnerHandoverTests
             Assert.DoesNotContain("](", output, StringComparison.Ordinal);
             Assert.DoesNotContain("`", output, StringComparison.Ordinal);
 
+            // The static page and --email share the closing wording, so the two drafts cannot drift.
+            var request = TestRepo.RepositoryText("docs", "owner-request.md").ReplaceLineEndings("\n");
+            var draftStart = request.IndexOf("Subject:", StringComparison.Ordinal);
+            var draft = request[draftStart..request.IndexOf("## Reply checklist", draftStart, StringComparison.Ordinal)];
+            var normalizedOutput = Regex.Replace(output, @"\s+", " ");
+            foreach (var shared in new[]
+                     {
+                         "Do not send secrets by email.",
+                         "Send only plain values by email.",
+                         "Please reply to every check that is still open.",
+                     })
+            {
+                Assert.Contains(shared, draft, StringComparison.Ordinal);
+                Assert.Contains(shared, normalizedOutput, StringComparison.Ordinal);
+            }
+
             // Every check closed: a short plain line, not a draft with no checks in it.
             var allClosed = Path.Combine(directory.FullName, "closed.md");
             var closedText = string.Empty;
@@ -621,7 +648,7 @@ public sealed class OwnerHandoverTests
                 ]);
             Assert.Equal(0, closedExit);
             Assert.Equal(string.Empty, closedError);
-            Assert.Contains("All six owner checks are closed.", closedOutput, StringComparison.Ordinal);
+            Assert.Contains("All 6 owner checks are closed.", closedOutput, StringComparison.Ordinal);
             Assert.DoesNotContain("Subject:", closedOutput, StringComparison.Ordinal);
 
             // A draft of live state is a view, so it takes no strict, closed-only or JSON mode.
@@ -1382,7 +1409,7 @@ public sealed class OwnerHandoverTests
                 ["2", "--proof", "the webhook answered 200", "--progress", ready.Replace('\\', '/')]);
             Assert.Equal(0, lastExit);
             Assert.Equal(string.Empty, lastError);
-            Assert.Contains("All six owner checks are closed.", lastOutput, StringComparison.Ordinal);
+            Assert.Contains("All 6 owner checks are closed.", lastOutput, StringComparison.Ordinal);
             Assert.DoesNotContain("warning:", lastOutput, StringComparison.Ordinal);
         }
         finally
@@ -1905,7 +1932,7 @@ public sealed class OwnerHandoverTests
                 ["--env-file", "deploy/prod.env.example", "--progress", progressArgument, "--next"]);
             Assert.Equal(0, nextExit);
             Assert.Equal(string.Empty, nextError);
-            Assert.Contains("All six owner checks are closed.", nextOutput, StringComparison.Ordinal);
+            Assert.Contains("All 6 owner checks are closed.", nextOutput, StringComparison.Ordinal);
 
             var log = new StringBuilder();
             log.Append("all requested local owner drill checks passed\n\n");

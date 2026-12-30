@@ -63,7 +63,7 @@ fi
 # a credential published in this repository. The value is generated here, handed to compose through
 # the variable the container bootstraps from, and never printed. An operator who already has a stack
 # running can pass their own, which is why the variable is honoured first.
-KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:-$("$PY" -c 'import secrets; print(secrets.token_urlsafe(24))' | tr -d '')}
+KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:-$("$PY" -c 'import secrets; print(secrets.token_urlsafe(24))' | tr -d $'\r')}
 export KEYCLOAK_ADMIN_PASSWORD
 
 WORK=$(mktemp -d)
@@ -275,7 +275,7 @@ BROWSER_USER_ID=$("$PY" -c '
 import json, sys
 users = json.load(open(sys.argv[1], encoding="utf-8"))
 print(users[0]["id"] if users else "")
-' "$WORK/users.json" | tr -d '')
+' "$WORK/users.json" | tr -d $'\r')
 
 if [ -n "$BROWSER_USER_ID" ]; then
     admin_get "users/$BROWSER_USER_ID/credentials" > "$WORK/credentials.json"
@@ -419,7 +419,7 @@ check "realm shape rows produced" 31 "$ROWS"
 # The table is written by python, which on Windows ends its lines with CRLF; the escape is stripped
 # so a passing value does not compare unequal to itself.
 while IFS=$'	' read -r name expected actual; do
-    check "${name%$''}" "${expected%$''}" "${actual%$''}"
+    check "${name%$'\r'}" "${expected%$'\r'}" "${actual%$'\r'}"
 done < "$WORK/shape.tsv"
 
 echo

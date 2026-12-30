@@ -24,9 +24,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  restore-drill:
+  # The proof check has its own job, so a proof or module-download failure does not mark the
+  # restore drill as failed. The drill's run-page verdict below then says only what it measured.
+  verify-age-proofs:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +41,13 @@ jobs:
           set -euo pipefail
           go install sigsum.org/sigsum-go/cmd/sigsum-verify@v0.13.1
           PATH="$(go env GOPATH)/bin:$PATH" ./scripts/verify-age-proof.sh
+
+  restore-drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The cipher is age, and the image on the runner does not carry it. The repository's own
       # wrapper puts both binaries on PATH and runs the command, so the schedule uses the same

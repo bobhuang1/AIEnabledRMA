@@ -118,6 +118,32 @@ public sealed class GateScriptTests
         Assert.Contains("cat test.log", script, StringComparison.Ordinal);
         Assert.Contains("wait \"$pid\" || shard_failed=1", script, StringComparison.Ordinal);
         Assert.Contains("shard_failed", script, StringComparison.Ordinal);
+
+        // The default is 4 shards on a Docker host with at least 4 CPUs and 4 GiB, serial otherwise,
+        // and RMA_GATE_SHARDS still overrides it. Each shard gets its own PostgreSQL server, the way
+        // each CI shard gets its own service container.
+        Assert.Contains("docker info --format '{{.NCPU}}'", script, StringComparison.Ordinal);
+        Assert.Contains("docker info --format '{{.MemTotal}}'", script, StringComparison.Ordinal);
+        Assert.Contains("RMA_SUITE_DB", script, StringComparison.Ordinal);
+        Assert.Contains("Host=$RMA_SUITE_DB-$shard;", script, StringComparison.Ordinal);
+        Assert.Contains("SUITE_DBS+=(\"$database\")", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_linux_checkout_gate_clones_the_commit_and_checks_it_in_a_container()
+    {
+        var script = Script("verify-linux-checkout.sh");
+
+        // A clone with Linux defaults checks out the tracked tree the way CI sees it: LF, modes
+        // from the index, no untracked file. The script checks the rules, the executable bit and
+        // the build; the full suite stays in verify-all.sh suite.
+        Assert.Contains("git clone", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/check-line-endings.sh", script, StringComparison.Ordinal);
+        Assert.Contains("bash -n", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/handover-status.sh --closed-only", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet restore AIEnabledRma.slnx --locked-mode", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet build AIEnabledRma.slnx --no-restore -warnaserror", script, StringComparison.Ordinal);
+        Assert.Contains("docker is required", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -131,6 +157,17 @@ public sealed class GateScriptTests
         Assert.Contains("./scripts/verify-age-proof.sh", workflow, StringComparison.Ordinal);
         Assert.Contains("sigsum-generic-2025-1", script, StringComparison.Ordinal);
         Assert.Contains("tampered copy is refused", script, StringComparison.Ordinal);
+
+        // The proof check is its own job, so its failure cannot be reported as a restore-drill
+        // failure on the run page.
+        Assert.Contains("verify-age-proofs:", workflow, StringComparison.Ordinal);
+        var proofsJob = workflow.IndexOf("verify-age-proofs:", StringComparison.Ordinal);
+        var drillJob = workflow.IndexOf("restore-drill:", StringComparison.Ordinal);
+        var proofStep = workflow.IndexOf("./scripts/verify-age-proof.sh", StringComparison.Ordinal);
+        var restoreStep = workflow.IndexOf("./scripts/with-age.sh ./scripts/verify-all.sh restore", StringComparison.Ordinal);
+        Assert.True(proofsJob >= 0 && drillJob > proofsJob, "verify-age-proofs is not a job before restore-drill");
+        Assert.True(proofStep > proofsJob && proofStep < drillJob, "the proof step is not in the verify-age-proofs job");
+        Assert.True(restoreStep > drillJob, "the restore step is not in the restore-drill job");
     }
 
     [Fact]

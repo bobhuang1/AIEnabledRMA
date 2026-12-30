@@ -99,12 +99,9 @@ while IFS=$'\t' read -r meta path; do
                 report "$path is pinned to LF but its working tree copy is ${work#w/}"
                 ;;
             w/-text)
-                # verify-auth.sh carries a literal CR byte in a `$'\r'` test string, which makes git
-                # call the file binary. That is not a line ending; only a file whose index copy is
-                # text is a problem here.
-                if [ "$index" != "i/-text" ]; then
-                    report "$path is pinned to LF but git reads its working tree copy as binary"
-                fi
+                # Both the index and the working copy can read as binary; a pinned file has no
+                # binary form, so either one is a finding.
+                report "$path is pinned to LF but git reads it as binary"
                 ;;
             *)
                 report "$path is pinned to LF but its working tree copy is ${work#w/}"

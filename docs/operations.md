@@ -724,8 +724,9 @@ Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in on
 every missing value for each check and one copyable command per check. Add `--only <n>` to work on
 one check: it prints that check and, for check 2, the note that check 1 comes first. When that
 check has its values set, it prints a ready `progress.md` entry to paste after the closing proof
-passes. The same requests are ready to send as [`owner-request.md`](owner-request.md), which links
-each check below.
+passes. The same requests are described in [`owner-request.md`](owner-request.md), which links
+each check below; `scripts/handover-status.sh --email` prints the ready-to-send draft of the checks
+still open.
 Use `scripts/handover-status.sh` for each check's real value state (set or missing) and its closed
 record, and for the latest recorded pass of each local drill. Add `--fast` to check value shapes
 only: it skips the corpus review and the Dataverse validator. `--closed-only` prints only the closed

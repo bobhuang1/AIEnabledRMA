@@ -146,7 +146,14 @@ public sealed class LineEndingCheckTests
             File.WriteAllText(Path.Combine(root, "pinned.txt"), "one\0two\n");
             var (binExit, _, binError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
             Assert.Equal(1, binExit);
-            Assert.Contains("pinned.txt is pinned to LF but git reads its working tree copy as binary", binError, StringComparison.Ordinal);
+            Assert.Contains("pinned.txt is pinned to LF but git reads it as binary", binError, StringComparison.Ordinal);
+
+            // A pinned file whose index copy is also binary (i/-text and w/-text) must report too:
+            // the old rule skipped it because the index was binary as well.
+            RunGit(root, "add", "-A");
+            var (indexedExit, _, indexedError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.Equal(1, indexedExit);
+            Assert.Contains("pinned.txt is pinned to LF but git reads it as binary", indexedError, StringComparison.Ordinal);
         }
         finally
         {
