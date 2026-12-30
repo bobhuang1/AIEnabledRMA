@@ -6887,3 +6887,10 @@ work is committed on the local branch and not pushed.
 - **Push note.** Branch `follow-ups-9` holds the follow-up commits. The owner-side handover steps
   stay blocked: `scripts/handover-status.sh` shows 6 owner checks open and 9 of 9 local drills
   passed. No email was sent.
+- **Selector scan and re-measure.** `scripts/mutation-touched.sh` now builds its test-file map at most
+  once per call, and only when the changed path matched neither a glob nor the gate. The map uses one
+  bash glob over `tests/*/*.cs` (no `find` fork, no `bin`/`obj` walk) and one `grep` pass that names
+  every filter entry at once, rather than one pass per entry. Output on 54 sample paths matched the
+  old script. A focused Docker run of `MutationSelectorTests` passed 5 of 5 in 576 s (build 4 m 21 s,
+  test time 4.2 min) against about 50 min before. The weight row is now 226053 ms instead of
+  660975 ms.
