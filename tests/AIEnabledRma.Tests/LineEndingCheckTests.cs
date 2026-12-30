@@ -74,6 +74,45 @@ public sealed class LineEndingCheckTests
     }
 
     [Fact]
+    public void A_text_file_git_reads_as_binary_is_reported_by_its_suffix()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-line-endings-binary-");
+
+        try
+        {
+            var root = directory.FullName.Replace('\\', '/');
+
+            RunGit(root, "init", "-q");
+            RunGit(root, "config", "core.autocrlf", "false");
+            RunGit(root, "config", "user.email", "test@example.invalid");
+            RunGit(root, "config", "user.name", "Line Endings Test");
+
+            Directory.CreateDirectory(Path.Combine(root, "scripts"));
+            File.WriteAllText(
+                Path.Combine(root, "scripts", "check-line-endings.sh"),
+                TestRepo.Script("check-line-endings.sh"));
+            File.WriteAllBytes(Path.Combine(root, "notes.md"), [(byte)'o', (byte)'n', (byte)'e', (byte)0, (byte)'t', (byte)'w', (byte)'o', (byte)10]);
+
+            RunGit(root, "add", "-A");
+            RunGit(root, "update-index", "--chmod=+x", "scripts/check-line-endings.sh");
+
+            var (exit, _, error) = TestRepo.RunScript(
+                "scripts/check-line-endings.sh",
+                [],
+                workingDirectory: root);
+
+            // A markdown file git reads as binary reports -text instead of its endings, so the
+            // ending rules cannot see it; the suffix rule names it instead.
+            Assert.Equal(1, exit);
+            Assert.Contains("notes.md is a text file git reads as binary", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_pinned_file_with_a_crlf_or_binary_working_copy_is_reported()
     {
         var directory = Directory.CreateTempSubdirectory("rma-line-endings-pinned-");

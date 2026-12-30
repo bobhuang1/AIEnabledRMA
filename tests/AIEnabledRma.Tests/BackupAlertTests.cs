@@ -50,6 +50,7 @@ public sealed class BackupAlertTests
             new Dictionary<string, string>
             {
                 ["RMA_ALERT_WEBHOOK_URL"] = receiver.Url + "/rma",
+                ["RMA_ALERT_ALLOW_LOOPBACK_HTTP"] = "1",
                 ["HOSTNAME"] = "rma-trial-host",
             },
             "scripts/alert-webhook.sh",
@@ -95,6 +96,30 @@ public sealed class BackupAlertTests
 
         Assert.NotEqual(0, exampleExit);
         Assert.Contains("published example host", exampleError, StringComparison.Ordinal);
+
+        // A plain http receiver is refused unless it is the tests' own loopback receiver, which
+        // sets the flag: a host value must be https.
+        var (loopbackExit, _, loopbackError) = RunBash(
+            RepositoryRoot(),
+            new Dictionary<string, string> { ["RMA_ALERT_WEBHOOK_URL"] = "http://127.0.0.1:9/rma" },
+            "scripts/alert-webhook.sh",
+            "rma-backup.service");
+
+        Assert.NotEqual(0, loopbackExit);
+        Assert.Contains("must start with https://", loopbackError, StringComparison.Ordinal);
+
+        var (flaggedExit, _, flaggedError) = RunBash(
+            RepositoryRoot(),
+            new Dictionary<string, string>
+            {
+                ["RMA_ALERT_WEBHOOK_URL"] = "http://127.0.0.1:9/rma",
+                ["RMA_ALERT_ALLOW_LOOPBACK_HTTP"] = "1",
+            },
+            "scripts/alert-webhook.sh",
+            "rma-backup.service");
+
+        Assert.NotEqual(0, flaggedExit);
+        Assert.DoesNotContain("must start with https://", flaggedError, StringComparison.Ordinal);
     }
 
     [Theory]

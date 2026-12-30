@@ -16,13 +16,17 @@ alert_url_host() {
     printf '%s' "$host"
 }
 
-# True when the URL is an https URL (or a loopback http URL, which only the tests use) and does
-# not name a published example host, a placeholder or a rehearsal host.
+# True when the URL is an https URL (or a loopback http URL when the tests set
+# RMA_ALERT_ALLOW_LOOPBACK_HTTP=1) and does not name a published example host, a placeholder or a
+# rehearsal host. A host-side value must be https: the loopback form exists only so the script
+# tests can post to their local receiver.
 alert_url_allowed() {
     local url=$1 host lower
     case "$url" in
         https://*) ;;
-        http://127.0.0.1:*|http://localhost:*) ;;
+        http://127.0.0.1:*|http://localhost:*)
+            [ "${RMA_ALERT_ALLOW_LOOPBACK_HTTP:-0}" = "1" ] || return 1
+            ;;
         *) return 1 ;;
     esac
     host=$(alert_url_host "$url")

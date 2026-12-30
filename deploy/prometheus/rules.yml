@@ -207,10 +207,12 @@ groups:
 
       # rma.notifications.outbox.failed: customer messages that reached the attempt limit and will
       # not be retried. The gauge stays above zero while the row is kept (90 days), so the rule
-      # watches an increase over the last hour: one message that stops retrying is reported once,
-      # not every day until retention removes it.
+      # watches a rise over the last hour: one message that stops retrying is reported once, not
+      # every day until retention removes it. `delta`, not `increase`: this is a gauge, and when a
+      # prune deletes old failed rows the value falls; `increase` would read that fall as a counter
+      # reset and fire for a failure that did not happen.
       - alert: RmaNotificationOutboxFailed
-        expr: increase(rma_notifications_outbox_failed[1h]) > 0
+        expr: delta(rma_notifications_outbox_failed[1h]) > 0
         for: 5m
         labels:
           severity: warning

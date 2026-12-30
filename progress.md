@@ -6894,3 +6894,25 @@ work is committed on the local branch and not pushed.
   old script. A focused Docker run of `MutationSelectorTests` passed 5 of 5 in 576 s (build 4 m 21 s,
   test time 4.2 min) against about 50 min before. The weight row is now 226053 ms instead of
   660975 ms.
+- **Code review fixes.** `progress.md` is stored as LF again (was 6896 CRLF lines) and pinned
+  `text eol=lf` in `.gitattributes`; `scripts/check-line-endings.sh` now reports text-suffix files
+  that git reads as binary, with a new `LineEndingCheckTests` fact. `RmaNotificationOutboxFailed`
+  uses `delta(rma_notifications_outbox_failed[1h]) > 0` (the value is a gauge; `increase` fired
+  after a prune lowered it), with a falling-series case in `deploy/prometheus/rules_test.yml`.
+  `PruneArguments` prints the table count from `Tables.Count` ("all 7 tables") and a test pins it.
+  The http loopback alert URL is allowed only when `RMA_ALERT_ALLOW_LOOPBACK_HTTP=1`; the script
+  tests set it and `BackupAlertTests` pins refusal without it. The `CustomerEraser` comment now
+  matches the pre-migration limit the runbook states. `MutationGateTests` and
+  `MutationSelectorTests` share `MutationScript.cs` instead of two copies of five helpers, and the
+  selector test reads each test file once. `docs/owner-request.md` no longer says "Six checks
+  need"; a test forbids it. `PublishLayoutFixture` timeout is 20 minutes
+  (`RMA_PUBLISH_TIMEOUT_MINUTES` overrides it). Pushing the serial gate from a Linux runner is
+  still blocked: this machine has no GitHub CLI or credentials, and the workflow runs on main,
+  pull requests or a manual dispatch.
+- **Review fixes verified and measured.** Focused Docker run covered 128 tests: 127 passed first, the one
+  failure was `BackupAlertTests` expecting the https message for a refused loopback URL;
+  `scripts/alert-webhook.sh` now gates its own loopback branch on `RMA_ALERT_ALLOW_LOOPBACK_HTTP=1`
+  too, and its rerun passed 11 of 11. `scripts/verify-alerts.sh` passed with the new `delta` rule
+  and the falling-series case. `MutationSelectorTests` test time fell from 4.2 min to about 54 s
+  (the slow fact 3 m 31 s -> 39 s). The weight row is not changed for this yet; a 4-shard gate run
+  follows.

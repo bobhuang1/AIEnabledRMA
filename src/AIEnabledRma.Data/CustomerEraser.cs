@@ -111,9 +111,12 @@ public static class CustomerEraser
 
         // Outbox rows keep the address, the name and the message text of every customer
         // notification, sent, pending or failed. A row is matched by the customer id it was stored
-        // with and by every address the customer has now, so a message sent before an address
-        // change is redacted too. They belong to the same person and are redacted in the same
-        // transaction; the delivery state stays for the operator's failed-message list.
+        // with and by the customer's current and secondary address, so a message sent before an
+        // address change is redacted when it carries the id. Rows written before the customer_id
+        // column have no id and are matched only by an address the customer still has;
+        // docs/operations.md states that limit for the operator. They belong to the same person
+        // and are redacted in the same transaction; the delivery state stays for the operator's
+        // failed-message list.
         var originalEmail = customer.Email.Trim().ToLowerInvariant();
         var knownEmails = new List<string> { originalEmail };
         if (!string.IsNullOrWhiteSpace(customer.SecondaryEmail))

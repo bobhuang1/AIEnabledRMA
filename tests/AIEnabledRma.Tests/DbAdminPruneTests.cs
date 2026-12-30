@@ -55,6 +55,14 @@ public sealed class DbAdminPruneTests
         Assert.NotNull(parsed.Error);
         Assert.Contains("does not understand '--mcp-call'", parsed.Error, StringComparison.Ordinal);
         Assert.Contains("--check", parsed.Error, StringComparison.Ordinal);
+
+        // The count in the message is the table list's own length, so a table added without the
+        // message cannot tell an operator that a prune over no named table is smaller than it is.
+        Assert.Contains("--notification-outbox", parsed.Error, StringComparison.Ordinal);
+        Assert.Contains(
+            $"naming none prunes all {PruneArguments.TableFlagList.Split(", ").Length} tables",
+            parsed.Error,
+            StringComparison.Ordinal);
     }
 
     [Fact]

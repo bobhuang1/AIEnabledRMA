@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static AIEnabledRma.Tests.MutationScript;
 
 namespace AIEnabledRma.Tests;
 
@@ -45,9 +46,9 @@ public sealed class MutationSelectorTests
     /// <summary>
     /// A type declared with the entry in its name, which is what a `FullyQualifiedName~` filter runs.
     /// </summary>
-    private static bool Declares(string path, string entry) =>
+    private static bool Declares(string text, string entry) =>
         Regex.IsMatch(
-            File.ReadAllText(path),
+            text,
             $@"\b(class|record|struct|interface)\s+[A-Za-z0-9_]*{Regex.Escape(entry)}",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -184,6 +185,10 @@ public sealed class MutationSelectorTests
     {
         var root = RepositoryRoot().FullName;
         var testFiles = Directory.GetFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories);
+
+        // Read each test file once: the loop below asks about every filter entry, and reading
+        // the whole tree again for each entry is what made this test slow on a bind mount.
+        var testFileText = testFiles.ToDictionary(path => path, path => File.ReadAllText(path));
         var configs = Directory.GetFiles(Path.Combine(root, "mutation"), "stryker-*.json");
 
         Assert.NotEmpty(testFiles);
@@ -207,7 +212,7 @@ public sealed class MutationSelectorTests
             {
                 var file = testFiles.FirstOrDefault(candidate =>
                     Path.GetFileNameWithoutExtension(candidate).Contains(entry, StringComparison.OrdinalIgnoreCase)
-                    || Declares(candidate, entry));
+                    || Declares(testFileText[candidate], entry));
 
                 Assert.True(
                     file is not null,
@@ -292,72 +297,4 @@ public sealed class MutationSelectorTests
             Assert.Equal(1, foreignExit);
         }
     }
-
-    private static (int ExitCode, string Output, string Error) RunWithInput(
-        string input, string file, params string[] arguments)
-    {
-        var start = new ProcessStartInfo(file)
-        {
-            WorkingDirectory = RepositoryRoot().FullName,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        using var process = Process.Start(start)
-            ?? throw new InvalidOperationException($"{file} could not be started.");
-
-        process.StandardInput.Write(input);
-        process.StandardInput.Close();
-
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, output, error);
-    }
-
-    private static DirectoryInfo RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (directory is not null
-               && !(Directory.Exists(Path.Combine(directory.FullName, "knowledge-base"))
-                    && File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx"))))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.NotNull(directory);
-
-        return directory!;
-    }
-
-    private static IEnumerable<string> RepositoryFiles(params string[] parts) =>
-        Directory.EnumerateFiles(
-            Path.Combine([RepositoryRoot().FullName, .. parts]),
-            "*.cs",
-            SearchOption.AllDirectories);
-
-    /// <summary>
-    /// Resolves a Stryker <c>mutate</c> glob such as <c>**/Rules/RmaPolicyEvaluator.cs</c> against the
-    /// source tree. The globs are rooted with <c>**/</c> because Stryker resolves them from the test
-    /// project, so only the tail after it identifies the file here.
-    /// </summary>
-    private static IEnumerable<string> SourceFilesFor(string glob)
-    {
-        var marker = glob.IndexOf("**/", StringComparison.Ordinal);
-        var suffix = (marker < 0 ? glob : glob[(marker + 3)..]).Replace('/', Path.DirectorySeparatorChar);
-
-        return RepositoryFiles("src")
-            .Where(path => path.EndsWith(Path.DirectorySeparatorChar + suffix, StringComparison.Ordinal));
-    }
-
-    private static string RepositoryText(params string[] parts) =>
-        File.ReadAllText(Path.Combine([RepositoryRoot().FullName, .. parts]));
 }

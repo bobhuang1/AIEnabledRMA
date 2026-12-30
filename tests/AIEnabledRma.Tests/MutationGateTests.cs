@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static AIEnabledRma.Tests.MutationScript;
 
 namespace AIEnabledRma.Tests;
 
@@ -1834,43 +1835,6 @@ public sealed class MutationGateTests
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
     }
-
-    private static DirectoryInfo RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (directory is not null
-               && !(Directory.Exists(Path.Combine(directory.FullName, "knowledge-base"))
-                    && File.Exists(Path.Combine(directory.FullName, "AIEnabledRma.slnx"))))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.NotNull(directory);
-
-        return directory!;
-    }
-
-    private static IEnumerable<string> RepositoryFiles(params string[] parts) =>
-        Directory.EnumerateFiles(
-            Path.Combine([RepositoryRoot().FullName, .. parts]),
-            "*.cs",
-            SearchOption.AllDirectories);
-
-    /// <summary>
-    /// Resolves a Stryker <c>mutate</c> glob such as <c>**/Rules/RmaPolicyEvaluator.cs</c> against the
-    /// source tree. The globs are rooted with <c>**/</c> because Stryker resolves them from the test
-    /// project, so only the tail after it identifies the file here.
-    /// </summary>
-    private static IEnumerable<string> SourceFilesFor(string glob)
-    {
-        var marker = glob.IndexOf("**/", StringComparison.Ordinal);
-        var suffix = (marker < 0 ? glob : glob[(marker + 3)..]).Replace('/', Path.DirectorySeparatorChar);
-
-        return RepositoryFiles("src")
-            .Where(path => path.EndsWith(Path.DirectorySeparatorChar + suffix, StringComparison.Ordinal));
-    }
-
     /// <summary>
     /// A shard's own test filter has to pass on the unmutated tree before any mutant runs. On
     /// 2026-12-13 a failing wall-clock test on a slow machine was counted as killing 149 mutants on
@@ -1907,7 +1871,4 @@ public sealed class MutationGateTests
             Assert.False(string.IsNullOrWhiteSpace(filter), $"{Path.GetFileName(path)} has no test-case-filter");
         }
     }
-
-    private static string RepositoryText(params string[] parts) =>
-        File.ReadAllText(Path.Combine([RepositoryRoot().FullName, .. parts]));
 }

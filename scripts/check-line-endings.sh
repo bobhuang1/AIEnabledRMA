@@ -64,6 +64,24 @@ while IFS=$'\t' read -r meta path; do
         continue
     fi
 
+    # A text file git reads as binary reports -text instead of its endings, so every rule above
+    # skips it: progress.md once held a lone CR, git stopped normalising it, and a CRLF copy
+    # slipped past this script. Name such a file for the suffixes kept as text here; pinned files
+    # have their own rule below.
+    case "$path" in
+        *.md|*.sh|*.yml|*.yaml|*.json|*.cs|*.tsv|*.txt|*.csproj|*.props|*.sql|*.slnx)
+            if [ "$index" = "i/-text" ] || [ "$work" = "w/-text" ]; then
+                case "$meta" in
+                    *"attr/text eol=lf"*|*"attr/eol=lf"*) ;;
+                    *)
+                        report "$path is a text file git reads as binary; check its line endings"
+                        continue
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+
     pinned=0
     case "$meta" in
         *"attr/text eol=lf"*|*"attr/eol=lf"*) pinned=1 ;;

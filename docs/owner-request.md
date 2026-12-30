@@ -27,9 +27,9 @@ Subject: AIEnabledRMA owner handover: checks need your input
 
 Hello,
 
-We are ready for the owner handover of AIEnabledRMA. Six checks need a value or an account that
-only you can supply. The checks still open are listed by scripts/handover-status.sh on the Linux
-host.
+We are ready for the owner handover of AIEnabledRMA. Some checks may still need a value or an
+account that only you can supply. The checks still open are listed by scripts/handover-status.sh
+on the Linux host.
 
 Do not send secrets by email. Put secrets in prod.env on the Linux host, the alert webhook in
 /etc/aienabledrma/alert.env, or the secret store. Send only plain values by email. The repository

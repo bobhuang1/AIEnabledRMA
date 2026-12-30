@@ -546,6 +546,7 @@ public sealed class OwnerHandoverTests
 
         // Live state belongs to scripts/handover-status.sh, not to a static document.
         Assert.DoesNotContain("all six checks are open", draft, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Six checks need", draft, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("nine local drills", draft, StringComparison.OrdinalIgnoreCase);
 
         foreach (var title in new[]

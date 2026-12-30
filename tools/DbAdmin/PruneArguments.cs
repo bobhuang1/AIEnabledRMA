@@ -4,7 +4,7 @@ namespace AIEnabledRma.Tools.DbAdmin;
 
 /// <summary>
 /// The flags of <c>DbAdmin prune</c>. A mistyped flag must not fall through to "no table named, so
-/// all six": with <c>--apply</c> that turns one table into the whole audit trail. <c>--check</c> is
+/// all tables": with <c>--apply</c> that turns one table into the whole audit trail. <c>--check</c> is
 /// the read-only form the daily host timer runs: it prints the dry-run report, records no sweep run,
 /// and exits 3 when any table holds rows past its window; 1 stays for a usage or database error,
 /// so the timer never tells an operator to apply a prune on a misconfigured host.
@@ -55,7 +55,7 @@ public sealed record PruneArguments(bool Apply, bool Check, RetentionTargets Tar
                 check,
                 targets,
                 $"prune does not understand '{arg}'. Use --check, --apply and, optionally, "
-                + $"{TableFlagList}; naming none prunes all six.");
+                + $"{TableFlagList}; naming none prunes all {Tables.Count} tables.");
         }
 
         if (check && apply)

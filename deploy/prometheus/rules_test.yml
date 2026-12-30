@@ -443,3 +443,15 @@ tests:
       - eval_time: 60m
         alertname: RmaNotificationOutboxFailed
         exp_alerts: []
+
+  # A prune that deletes old failed rows lowers the gauge. A fall is not a new failure, so the
+  # rule must stay quiet; `increase` would read the fall as a counter reset and fire here.
+  - name: a falling failed count does not fire
+    interval: 1m
+    input_series:
+      - series: 'rma_notifications_outbox_failed'
+        values: '3x20 1x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: RmaNotificationOutboxFailed
+        exp_alerts: []

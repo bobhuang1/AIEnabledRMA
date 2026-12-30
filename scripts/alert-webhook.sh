@@ -33,7 +33,13 @@ fi
 
 case "$url" in
     https://*) ;;
-    http://127.0.0.1:*|http://localhost:*) ;;
+    http://127.0.0.1:*|http://localhost:*)
+        # Loopback http exists for the script tests only; a host value must be https.
+        [ "${RMA_ALERT_ALLOW_LOOPBACK_HTTP:-0}" = "1" ] || {
+            echo "alert-webhook: RMA_ALERT_WEBHOOK_URL must start with https://." >&2
+            exit 2
+        }
+        ;;
     *) echo "alert-webhook: RMA_ALERT_WEBHOOK_URL must start with https://." >&2; exit 2 ;;
 esac
 
