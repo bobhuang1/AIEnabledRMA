@@ -5,8 +5,8 @@
 # Class<TAB>milliseconds, one row per test class. TestShardTests requires every class and no stale row.
 # MutationGateTests split into MutationGateTests and MutationSelectorTests on 2026-12-30: its 730599 ms
 # total from the log above is divided by focused runs of both classes. MutationSelectorTests was
-# re-measured at 226053 ms (was 660975 ms) after scripts/mutation-touched.sh was changed to scan
-# the test files once per call; 69624 + 226053 = 295677 ms.
+# re-measured at 54038 ms (was 660975 ms, then 226053 ms) after the selector test was changed to
+# read each test file once; 69624 + 54038 = 123662 ms.
 AccessibilitySourceTests	441
 AddressResolutionAndIdentifierTests	1010
 AiProviderGuardTests	215
@@ -83,7 +83,7 @@ MigrationRollbackTests	3000
 ModelNameRecognizerTests	293
 MoneyTests	15
 MutationGateTests	69624
-MutationSelectorTests	226053
+MutationSelectorTests	54038
 MutationTrialTests	5652
 NightlyAlertWorkflowTests	26613
 NotificationOutboxTests	7278

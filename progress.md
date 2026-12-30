@@ -6914,5 +6914,5 @@ work is committed on the local branch and not pushed.
   `scripts/alert-webhook.sh` now gates its own loopback branch on `RMA_ALERT_ALLOW_LOOPBACK_HTTP=1`
   too, and its rerun passed 11 of 11. `scripts/verify-alerts.sh` passed with the new `delta` rule
   and the falling-series case. `MutationSelectorTests` test time fell from 4.2 min to about 54 s
-  (the slow fact 3 m 31 s -> 39 s). The weight row is not changed for this yet; a 4-shard gate run
-  follows.
+  (the slow fact 3 m 31 s -> 39 s). The weight row is now 54038 ms (was 226053 ms). A 4-shard
+  gate run follows.
