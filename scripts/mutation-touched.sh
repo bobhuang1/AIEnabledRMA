@@ -92,19 +92,10 @@ FILTER=$(sed -n '/"test-case-filter"[[:space:]]*:/p' "$CONFIG" \
 TEST_FILES=''
 
 if [ -n "$FILTER" ]; then
-    # Two levels, because a test class lives in `tests/<project>/<Class>.cs`. A bash glob over
-    # `tests/*/*.cs` lists them without a `find` fork and without descending into `bin` and `obj`,
-    # which on a bind-mounted checkout cost tens of seconds per invocation - and an invocation is
-    # what a mocked-up pull request runs per shard. `nullglob` keeps a directory with no test files
-    # from turning the pattern into a path that does not exist.
-    shopt -s nullglob
-    sources=("$REPO_ROOT"/tests/*/*.cs)
-    shopt -u nullglob
-    TEST_SOURCES=''
-    for candidate in "${sources[@]}"; do
-        TEST_SOURCES+="${candidate}"$'\n'
-    done
-    TEST_SOURCES=${TEST_SOURCES%$'\n'}
+    # Two levels, because a test class lives in `tests/<project>/<Class>.cs`. Globbing the tree
+    # instead descends into `bin` and `obj`, which on a bind-mounted checkout cost 46 s per invocation
+    # for a list of ninety files - and an invocation is what a mocked-up pull request runs per shard.
+    TEST_SOURCES=$(find "$REPO_ROOT/tests" -maxdepth 2 -type f -name '*.cs')
 
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue

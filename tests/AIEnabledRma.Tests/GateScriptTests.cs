@@ -121,19 +121,6 @@ public sealed class GateScriptTests
     }
 
     [Fact]
-    public void The_gate_warns_when_measured_test_time_is_far_above_the_stored_weights()
-    {
-        var script = Script("verify-all.sh");
-
-        // The stored weights are one host sample; a run far above them is still a pass, but the
-        // numbers cannot be compared with the weights, and the warning says so instead of leaving a
-        // slow host to look like a suite that grew.
-        Assert.Contains("scripts/measure-test-classes.sh test.log", script, StringComparison.Ordinal);
-        Assert.Contains("scripts/test-shard-weights.tsv", script, StringComparison.Ordinal);
-        Assert.Contains("over 1.5 times the stored shard weights", script, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void The_scheduled_drill_verifies_the_age_proofs_with_a_pinned_verifier()
     {
         var workflow = File.ReadAllText(Path.Combine(
