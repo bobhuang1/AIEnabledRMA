@@ -3,6 +3,8 @@
 # Regenerate with: scripts/measure-test-classes.sh <suite-log> > scripts/test-shard-weights.tsv
 # A test under 1 ms counts as 1 ms. HybridScaleTests is excluded from sharding and has no row.
 # Class<TAB>milliseconds, one row per test class. TestShardTests requires every class and no stale row.
+# MutationGateTests split into MutationGateTests and MutationSelectorTests on 2026-12-30: its 730599 ms
+# total from the log above is divided by a focused run of both classes (69624 + 660975 = 730599 ms).
 AccessibilitySourceTests	441
 AddressResolutionAndIdentifierTests	1010
 AiProviderGuardTests	215
@@ -78,7 +80,8 @@ MetricsTests	94
 MigrationRollbackTests	3000
 ModelNameRecognizerTests	293
 MoneyTests	15
-MutationGateTests	730599
+MutationGateTests	69624
+MutationSelectorTests	660975
 MutationTrialTests	5652
 NightlyAlertWorkflowTests	26613
 NotificationOutboxTests	7278

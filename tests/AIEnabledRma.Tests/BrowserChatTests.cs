@@ -295,7 +295,9 @@ public sealed class BrowserChatTests : IAsyncLifetime
         await using var session = await OpenAsync(TestContext.Current.CancellationToken);
         var page = session.Page;
 
-        await page.GotoAsync("/RmaWizard/Start");
+        // The 30 s default page load timed out on a busy host when four test shards ran at once,
+        // so the first load gets the same longer wait as the text waits below.
+        await page.GotoAsync("/RmaWizard/Start", new PageGotoOptions { Timeout = 120_000 });
         await AuditAccessibilityAsync(page, "Start");
 
         await page.FillAsync("input[name='Customer']", CustomerEmail);
@@ -472,7 +474,9 @@ public sealed class BrowserChatTests : IAsyncLifetime
     /// </summary>
     private static async Task BeginAsync(IPage page, string serial)
     {
-        await page.GotoAsync("/RmaWizard/Start");
+        // A 30 s default page load timed out on a busy host with four shards running; the wait is
+        // longer for the same reason the text waits below are.
+        await page.GotoAsync("/RmaWizard/Start", new PageGotoOptions { Timeout = 120_000 });
         await page.FillAsync("input[name='Customer']", CustomerEmail);
         await page.FillAsync("textarea[name='Identifiers']", serial);
         await SubmitAsync(page);

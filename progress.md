@@ -6846,3 +6846,49 @@ work is committed on the local branch and not pushed.
   checks, so the repository has no address to send to, and all six checks stay open.
   `OwnerHandoverTests` (owner request links, every relative docs link, every named script ships)
   passed 3 of 3; `check-line-endings.sh` exit 0.
+- **Correction to the 4-shard bullet above.** The claim that the first two 4-shard attempts failed
+  on a busy host is partly inferred: the other project's gate started at 13:24, 17 minutes after the
+  first attempt began. The observed facts are: attempt 1 had one 30 s page-load timeout and attempt
+  2 had two `System.IO.IOException` (cannot allocate memory) failures; the host has 8 GB of memory
+  and another gate ran during part of that time. "Same shape" for the shard split also hides that
+  the assignment and loads changed (1/46/48/51 with loads 355k vs ~95k became 1/48/48/49 with
+  loads 731k vs ~301k) when the weights were later replaced.
+- **Shard weights decision.** The weights measured on the quiet serial window
+  (`verify-all-20261229T224612Z-26802.log`) stay in `scripts/test-shard-weights.tsv`. The old values
+  can be regenerated from `artifacts/verify-all-20261229T061146Z-6608.log`. A new
+  `scripts/compare-shard-weights.sh` compares two weight files; run on old against new it prints
+  total 640849 -> 1633859 ms (2.55x), geometric mean 1.78x, rank correlation 0.92 and 54 outliers
+  below 0.5x or above 2x. `TestShardTests` covers the script, including a missing class, a missing
+  file and bad arguments (all exit 2).
+- **MutationGateTests split.** The five selector facts moved to a new
+  `tests/AIEnabledRma.Tests/MutationSelectorTests.cs` class, so the two classes can run in
+  parallel (59 tests stay in `MutationGateTests`, 5 move). A focused run of both classes in Docker
+  passed 64 of 64 and measured 69624 ms and 1599538 ms; the old weight row 730599 ms was divided
+  between the two (69624 + 660975 = 730599) so the stored total is unchanged. With the split the
+  4-shard partition is 1/48/48/50 classes with loads 660975 ms vs 324296/324293/324295 ms.
+  `scripts/mutation-touched.sh` now lists test files with a bash `nullglob` over `tests/*/*.cs`
+  instead of a `find` fork; behaviour is unchanged and the selector tests cover it.
+- **Owner request email and generator.** `docs/owner-request.md` is now a plain-text email draft
+  after a short repository header: the body has no Markdown links, no backticks and no hard-coded
+  live state, one pointer to the runbook section, and the alert webhook is named in
+  `/etc/aienabledrma/alert.env`. `scripts/handover-status.sh --email` prints the draft from the live
+  state (still-open checks with their value state; a short line when all six are closed; exit 2 with
+  `--next`, `--closed-only`, `--format json` or `--strict`). `docs/operations.md` names the option.
+  Two `OwnerHandoverTests` facts cover the plain draft and the `--email` output.
+- **Browser page-load timeout.** Both `GotoAsync("/RmaWizard/Start")` calls in `BrowserChatTests`
+  now use `PageGotoOptions { Timeout = 120_000 }`; the 30 s default timed out under four parallel
+  shards on a busy host.
+- **Slowdown warning.** `scripts/verify-all.sh` compares the measured class time in `test.log` with
+  the stored weights total and prints a warning (not a failure) when it is more than 1.5x.
+  `GateScriptTests` pins that check. `ci.yml` now also writes the measured and stored totals to the
+  run summary beside the shard time.
+- **Gate runs after the follow-ups.** The 4-shard gate (`RMA_GATE_SHARDS=4 ./scripts/verify-all.sh suite secrets`)
+  exited 1 after 5236 s (log `artifacts/verify-all-20261230T151748Z-10005.log`). Shards 1 to 3 passed
+  (5, 350 and 546 tests). Shard 4 passed 564 tests and failed 11 `PublishLayoutTests` because the
+  shared publish fixture did not finish within 10 minutes: a host limit under 4 parallel shards.
+  The serial gate (`./scripts/verify-all.sh suite secrets`) then exited 0 after 4084 s with 1476
+  tests (log `artifacts/verify-all-20261230T164529Z-73196.log`). The 4-shard partition is still
+  not green on this host.
+- **Push note.** Branch `follow-ups-9` holds the follow-up commits. The owner-side handover steps
+  stay blocked: `scripts/handover-status.sh` shows 6 owner checks open and 9 of 9 local drills
+  passed. No email was sent.

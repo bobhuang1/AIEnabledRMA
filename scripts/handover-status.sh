@@ -20,6 +20,8 @@
 #   scripts/handover-status.sh --today 2026-12-22  # pin the UTC day used for the pass age check
 #   scripts/handover-status.sh --next             # the first open check and the command to run it;
 #                                                 # not with --closed-only, --format json or --strict
+#   scripts/handover-status.sh --email            # a plain-text email draft of the still-open checks;
+#                                                 # not with --next, --closed-only, --format json or --strict
 #
 # Options:
 #   --env-file <file>    env file for the value state, default prod.env
@@ -34,10 +36,14 @@
 #   --next               print the first open check, its value state and the command to run it;
 #                        exits 0 even when checks are open; not with --closed-only, --format json
 #                        or --strict
+#   --email              print a plain-text email draft of the still-open checks and their value
+#                        state, with no Markdown links or backticks; exits 0 when every check is
+#                        closed; not with --next, --closed-only, --format json or --strict
 #
 # Exit: 0 when the summary is printed (with --strict: when nothing is open, missing or stale);
 # 1 with --strict when handover is not ready; 2 for a missing progress file, a bad option, a bad
-# day, missing perl for --format json, or --next with --closed-only, --format json or --strict.
+# day, missing perl for --format json, --next with --closed-only, --format json or --strict, or
+# --email with --next, --closed-only, --format json or --strict.
 
 set -euo pipefail
 
@@ -55,6 +61,7 @@ FAST=0
 CLOSED_ONLY=0
 FORMAT=text
 NEXT=0
+EMAIL=0
 TODAY=$(date -u +%F)
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -63,6 +70,7 @@ while [ "$#" -gt 0 ]; do
         --fast) FAST=1; shift ;;
         --closed-only) CLOSED_ONLY=1; shift ;;
         --next) NEXT=1; shift ;;
+        --email) EMAIL=1; shift ;;
         --strict) STRICT=1; shift ;;
         --format)
             [ "$#" -ge 2 ] || { echo "handover-status: --format needs text or json" >&2; exit 2; }
@@ -87,6 +95,11 @@ TODAY_EPOCH=$(handover_date_to_epoch "$TODAY") \
 
 if [ "$NEXT" = 1 ] && { [ "$CLOSED_ONLY" = 1 ] || [ "$FORMAT" = json ] || [ "$STRICT" = 1 ]; }; then
     echo "handover-status: --next cannot be combined with --closed-only, --format json or --strict" >&2
+    exit 2
+fi
+
+if [ "$EMAIL" = 1 ] && { [ "$NEXT" = 1 ] || [ "$CLOSED_ONLY" = 1 ] || [ "$FORMAT" = json ] || [ "$STRICT" = 1 ]; }; then
+    echo "handover-status: --email cannot be combined with --next, --closed-only, --format json or --strict" >&2
     exit 2
 fi
 
@@ -162,6 +175,37 @@ if [ "$NEXT" = 1 ]; then
         printf 'Next owner check: %s (%s)\n' "${check_titles[$next_index]}" "$label"
         printf 'Run: scripts/owner-checklist.sh --only %s --env-file %s\n' "${check_numbers[$next_index]}" "$ENV_FILE"
     fi
+    exit 0
+fi
+
+if [ "$EMAIL" = 1 ]; then
+    open_lines=()
+    for i in "${!check_numbers[@]}"; do
+        [ -z "${check_closed[$i]}" ] || continue
+        if [ "${check_values[$i]}" = SET ]; then
+            label="values set"
+        else
+            label="values missing"
+        fi
+        open_lines+=("${check_titles[$i]} ($label)")
+    done
+
+    if [ "${#open_lines[@]}" -eq 0 ]; then
+        printf 'All six owner checks are closed. No reply is needed.\n'
+        exit 0
+    fi
+
+    printf 'Subject: AIEnabledRMA owner handover: checks need your input\n\n'
+    printf 'Hello,\n\n'
+    printf 'We are ready for the owner handover of AIEnabledRMA. These checks are still open:\n\n'
+    printf '%s\n' "${open_lines[@]}"
+    printf '\nEach check needs a value or an account that only you can supply. The full request, exact\n'
+    printf 'value forms and closing proof for each check are in docs/operations.md, section "Owner\n'
+    printf 'handover".\n\n'
+    printf 'Do not send secrets by email. Put secrets in prod.env on the Linux host, the alert webhook in\n'
+    printf '/etc/aienabledrma/alert.env, or the secret store. Send only plain values by email.\n\n'
+    printf 'Please reply to every open check. In your reply, say where each secret is stored and which\n'
+    printf 'values are plain replies.\n'
     exit 0
 fi
 

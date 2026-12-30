@@ -531,6 +531,121 @@ public sealed class OwnerHandoverTests
     }
 
     [Fact]
+    public void The_owner_request_email_draft_has_no_relative_links_or_live_state()
+    {
+        var request = TestRepo.RepositoryText("docs", "owner-request.md").ReplaceLineEndings("\n");
+        var start = request.IndexOf("Subject:", StringComparison.Ordinal);
+
+        Assert.True(start >= 0, "docs/owner-request.md has no Subject line");
+        var draft = request[start..];
+
+        // The draft is pasted into a mail client: a Markdown link or a backtick would show as raw
+        // syntax, and a relative link would not resolve for the owner.
+        Assert.DoesNotContain("](", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", draft, StringComparison.Ordinal);
+
+        // Live state belongs to scripts/handover-status.sh, not to a static document.
+        Assert.DoesNotContain("all six checks are open", draft, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("nine local drills", draft, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var title in new[]
+                 {
+                     "Trial hostname, mailbox, DNS and TLS",
+                     "Stripe test-mode run and webhook",
+                     "Hosted-provider eval run",
+                     "Signed corpus review",
+                     "Dataverse CRM import",
+                     "Registry push and second-host key rotation",
+                 })
+        {
+            Assert.Contains(title, draft, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("Do not send secrets by email", draft, StringComparison.Ordinal);
+        Assert.Contains("/etc/aienabledrma/alert.env", draft, StringComparison.Ordinal);
+        Assert.Contains("scripts/handover-status.sh", draft, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_email_option_prints_the_still_open_checks_with_no_markdown_links()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-handover-email-");
+
+        try
+        {
+            var progress = Path.Combine(directory.FullName, "progress.md");
+            File.WriteAllText(
+                progress,
+                "### 2026-12-21 (owner check 1 closed)\n\n"
+                + "- Owner check 1 closed: trial preflight passed.\n\n"
+                + "### 2026-12-21 (owner check 3 closed)\n\n"
+                + "- Owner check 3 closed: eval entry appended.\n");
+            var progressArgument = progress.Replace('\\', '/');
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", progressArgument,
+                    "--email", "--fast",
+                ]);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.StartsWith("Subject: ", output, StringComparison.Ordinal);
+            Assert.Contains("2. Stripe test-mode run and webhook (values missing)", output, StringComparison.Ordinal);
+            Assert.Contains("6. Registry push and second-host key rotation (values missing)", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("1. Trial hostname", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("3. Hosted-provider eval run", output, StringComparison.Ordinal);
+            Assert.Contains("Do not send secrets by email", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("](", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("`", output, StringComparison.Ordinal);
+
+            // Every check closed: a short plain line, not a draft with no checks in it.
+            var allClosed = Path.Combine(directory.FullName, "closed.md");
+            var closedText = string.Empty;
+            for (var number = 1; number <= 6; number++)
+            {
+                closedText += "### 2026-12-21 (owner check " + number + " closed)\n\n"
+                    + "- Owner check " + number + " closed: proof recorded.\n\n";
+            }
+
+            File.WriteAllText(allClosed, closedText);
+            var (closedExit, closedOutput, closedError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                [
+                    "--env-file", "deploy/prod.env.example",
+                    "--progress", allClosed.Replace('\\', '/'),
+                    "--email", "--fast",
+                ]);
+            Assert.Equal(0, closedExit);
+            Assert.Equal(string.Empty, closedError);
+            Assert.Contains("All six owner checks are closed.", closedOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("Subject:", closedOutput, StringComparison.Ordinal);
+
+            // A draft of live state is a view, so it takes no strict, closed-only or JSON mode.
+            foreach (var option in new[] { "--next", "--closed-only", "--strict" })
+            {
+                var (badExit, _, badError) = TestRepo.RunScript(
+                    "scripts/handover-status.sh",
+                    ["--progress", progressArgument, "--email", option]);
+                Assert.Equal(2, badExit);
+                Assert.Contains("--email cannot be combined", badError, StringComparison.Ordinal);
+            }
+
+            var (jsonExit, _, jsonError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--progress", progressArgument, "--email", "--format", "json"]);
+            Assert.Equal(2, jsonExit);
+            Assert.Contains("--email cannot be combined", jsonError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void The_checklist_only_option_prints_a_ready_progress_entry_when_values_are_set()
     {
         var directory = Directory.CreateTempSubdirectory("rma-owner-progress-entry-");

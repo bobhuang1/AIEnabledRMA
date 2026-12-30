@@ -251,6 +251,11 @@ jobs:
           # The shard time is the measurement scripts/test-shard-weights.tsv is refreshed from: a
           # shard that grew slow shows on the run page beside its test count.
           echo "### Test shard ${{ matrix.shard }} of ${{ strategy.job-total }}: $(( $(date +%s) - started )) s" >> "$GITHUB_STEP_SUMMARY"
+          # The same comparison the local gate prints: measured class time against the stored
+          # weights, so a run whose host was slow shows on the run page beside the shard time.
+          measured_ms=$(bash ./scripts/measure-test-classes.sh test.log | grep -v "^#" | awk '{ s += $2 } END { print s + 0 }')
+          stored_ms=$(grep -v "^#" scripts/test-shard-weights.tsv | awk '{ s += $2 } END { print s + 0 }')
+          echo "  Measured class time: ${measured_ms} ms; stored weights: ${stored_ms} ms" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
             echo "::error::dotnet test failed with exit code $status; the failing tests follow."
             grep -E '^  Failed ' test.log | sed 's/^ *//' | sort -u | head -40 |

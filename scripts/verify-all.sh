@@ -208,6 +208,15 @@ suite() {
                 exit 1
             fi
 
+            # The stored weights are one sample of the host: a quiet serial window measured 640.8 s
+            # of class time and a slower busy window 1633.9 s for the same suite. A slow host still
+            # passes; the warning says the numbers are not comparable with the stored weights.
+            measured_ms=$(bash ./scripts/measure-test-classes.sh test.log | grep -v "^#" | awk "{ s += \$2 } END { print s + 0 }")
+            stored_ms=$(grep -v "^#" scripts/test-shard-weights.tsv | awk "{ s += \$2 } END { print s + 0 }")
+            if [ "$stored_ms" -gt 0 ] && [ "$measured_ms" -gt $(( stored_ms * 3 / 2 )) ]; then
+                echo "warning: measured test time ${measured_ms} ms is over 1.5 times the stored shard weights (${stored_ms} ms); the host may be slow" >&2
+            fi
+
             # The same audit CI runs, last: a restore against the locked file still resolves
             # transitive packages, and one of them can acquire a published advisory the day after a
             # green run. This needs the live advisory feed, so an offline machine fails here rather

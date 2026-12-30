@@ -735,7 +735,7 @@ heading date or with a future heading date is marked stale, and `--strict` exits
 open, a local drill has no recorded pass or a pass is stale. With `--closed-only`, `--strict` exits
 1 while any check is open. `--format json` prints the same data as one JSON object for a script; it needs `perl` and exits 2 when `perl` is missing,
 and `--today <YYYY-MM-DD>` pins the day used for the pass age check (default today UTC).
-`--next` prints the first open check, its value state and the command to run it; it cannot be combined with `--closed-only`, `--format json` or `--strict`. `scripts/handover-report.sh` prints the report: each closed check with its date and proof, each
+`--next` prints the first open check, its value state and the command to run it; it cannot be combined with `--closed-only`, `--format json` or `--strict`. `--email` prints a plain-text email draft of the still-open checks and their value state; it cannot be combined with `--next`, `--closed-only`, `--format json` or `--strict`. `scripts/handover-report.sh` prints the report: each closed check with its date and proof, each
 open check with its value state and each local drill's latest pass. Add `--since <YYYY-MM-DD>` to show only the checks closed on or after that day; a closure with no valid heading date stays shown, and `--since` cannot be combined with `--record`. Add `--record` to append the
 final `owner handover complete` entry to `progress.md` when every check is closed and every local
 drill has a fresh pass; otherwise it exits 1 and leaves `progress.md` unchanged. `scripts/handover-status.sh` is a live view; its output is not copied into `progress.md`, which keeps only appended history.
