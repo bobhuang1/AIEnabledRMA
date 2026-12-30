@@ -6916,3 +6916,7 @@ work is committed on the local branch and not pushed.
   and the falling-series case. `MutationSelectorTests` test time fell from 4.2 min to about 54 s
   (the slow fact 3 m 31 s -> 39 s). The weight row is now 54038 ms (was 226053 ms). A 4-shard
   gate run follows.
+- **4-shard gate green.** After the review fixes, `RMA_GATE_SHARDS=4 ./scripts/verify-all.sh suite secrets`
+  exited 0 in 918 s (log `artifacts/verify-all-20261230T200251Z-762.log`). Shards 1 to 4 held
+  29/34/42/42 classes and passed 235/371/481/388 tests. The shared publish finished inside the new
+  20-minute timeout. This is the first green 4-shard run on this host.
