@@ -6839,3 +6839,10 @@ work is committed on the local branch and not pushed.
   and `TriageRefusalTests` 8869 -> 5807 (0.65x) fell. The passing 4-shard log was not used for the
   weights: its total was 3.7x the committed values because four shards ran at once. Focused tests
   for `TestShardTests` and `GateScriptTests` passed 31 of 31; `check-line-endings.sh` exit 0.
+- **Owner request as email draft.** `docs/owner-request.md` now reads as a ready-to-send email draft
+  built from `scripts/handover-status.sh`: all six owner checks open with no values set, and 9 of 9
+  local drills with a recorded pass. Each open check lists in one line what the owner must supply
+  and links its runbook section. The draft was not sent: the owner mailbox is one of the open
+  checks, so the repository has no address to send to, and all six checks stay open.
+  `OwnerHandoverTests` (owner request links, every relative docs link, every named script ships)
+  passed 3 of 3; `check-line-endings.sh` exit 0.
