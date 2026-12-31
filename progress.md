@@ -7080,3 +7080,10 @@ work is committed on the local branch and not pushed.
   held until cleanup finishes.
 - **Checks.** Focused Docker run passed 29 of 29 tests (`GateScriptTests`, `LineEndingCheckTests`);
   `scripts/check-line-endings.sh` passed after staging.
+
+- **CI environment leak.** `TestRepo.RunScript` now clears the GitHub Actions provenance variables
+  (`GITHUB_ACTIONS`, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`,
+  `GITHUB_RUN_ATTEMPT`, `GITHUB_EVENT_NAME`, `GITHUB_REF`), so a test that checks local manifest
+  defaults does not inherit the runner's pull-request values. With those variables set, focused
+  `ReleaseEvidenceTests` passed 15 of 15.
+
