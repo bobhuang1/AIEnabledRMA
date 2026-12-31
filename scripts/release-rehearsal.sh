@@ -222,7 +222,10 @@ release() {
     local revision=$1
     shift
 
-    PROD_ENV_FILE="$ENV_FILE" RMA_RELEASES_FILE="$RELEASES" GIT_REVISION="$revision" PATH="$BIN:$PATH" \
+    # The rehearsal has a synthetic env file with no backup destination, so the pre-migration backup
+    # is skipped. The backup and restore path has its own gate (scripts/restore-drill.sh).
+    PROD_ENV_FILE="$ENV_FILE" RMA_RELEASES_FILE="$RELEASES" GIT_REVISION="$revision" \
+        SKIP_PRE_MIGRATION_BACKUP=1 PATH="$BIN:$PATH" \
         ./scripts/prod-release.sh "$@"
 }
 

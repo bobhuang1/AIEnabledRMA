@@ -222,15 +222,8 @@ public sealed class RmaPolicyEvaluator(IOptions<RmaPolicyOptions> options)
         ArgumentNullException.ThrowIfNull(device);
 
         // The grace period is read from the same options object the rest of the policy uses.
-        // It used to be ignored here even though it was configurable, so a deployment that
-        // set a grace period still had expired-but-recent units denied outright.
-        return device.Warranties
-            .Where(w => w.IsActive)
-            .Where(w => w.StartDate <= today.AddDays(1)
-                        && w.EndDate.AddDays(_options.GracePeriodDays) >= today)
-            .OrderByDescending(w => w.EndDate)
-            .ThenByDescending(w => w.StartDate)
-            .FirstOrDefault();
+        // One shared selector keeps the policy, device lookups and triage context on one rule.
+        return WarrantySelector.SelectGoverning(device, today, _options.GracePeriodDays);
     }
 
     private RmaEligibilityDecision? EvaluateExcludedCause(string? problemDescription, List<string> fired)
@@ -276,14 +269,16 @@ public sealed class RmaPolicyEvaluator(IOptions<RmaPolicyOptions> options)
             return false;
         }
 
-        var haystackTokens = Tokenize(haystack);
-        var needleToken = Tokenize(needle).FirstOrDefault();
-        if (needleToken is null)
+        var needleTokens = Tokenize(needle).ToArray();
+        if (needleTokens.Length == 0)
         {
             return haystack.Contains(needle, StringComparison.OrdinalIgnoreCase);
         }
 
-        return haystackTokens.Contains(needleToken, StringComparer.OrdinalIgnoreCase);
+        // Tokens are lowercase and carry no spaces, so a padded join turns a phrase match into
+        // one substring search without letting "screen" match "screened".
+        var haystackTokens = " " + string.Join(' ', Tokenize(haystack)) + " ";
+        return haystackTokens.Contains(" " + string.Join(' ', needleTokens) + " ", StringComparison.Ordinal);
     }
 
     private static IEnumerable<string> Tokenize(string value) =>
@@ -316,4 +311,28 @@ public sealed class RmaPolicyEvaluator(IOptions<RmaPolicyOptions> options)
         Explanation = explanation,
         MatchedRuleIds = fired,
     };
+}
+
+/// <summary>
+/// One warranty-selection rule for the policy, device lookup and triage context.
+/// </summary>
+public static class WarrantySelector
+{
+    /// <summary>
+    /// Picks the active warranty that governs <paramref name="device"/> on <paramref name="today"/>.
+    /// The start-date day of grace exists for time zones; the grace period extends the end date.
+    /// Where several records overlap, the one that ends latest wins, then the one that starts latest.
+    /// </summary>
+    public static Warranty? SelectGoverning(Device device, DateOnly today, int gracePeriodDays = 0)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        return device.Warranties
+            .Where(w => w.IsActive)
+            .Where(w => w.StartDate <= today.AddDays(1)
+                        && w.EndDate.AddDays(gracePeriodDays) >= today)
+            .OrderByDescending(w => w.EndDate)
+            .ThenByDescending(w => w.StartDate)
+            .FirstOrDefault();
+    }
 }

@@ -339,15 +339,18 @@ public sealed class OperationsRunbookTests
         Assert.Contains("app.MapMcp(http.Path)", RepositoryFile("src/AIEnabledRma.Mcp/McpHttpHost.cs"), StringComparison.Ordinal);
         Assert.Contains("POST \"https://$RMA_MCP_HOST/mcp\"", doc, StringComparison.Ordinal);
 
-        // One header carries both operational keys, and the runbook sends no other X- header.
+        // One header carries both operational keys, sent to curl on stdin so the key never reaches
+        // the command line, and the runbook sends no other X- header.
         var header = Regex.Match(
             RepositoryFile("src/AIEnabledRma.Rag/RagAdminGate.cs"),
             @"HeaderName = ""([^""]+)""").Groups[1].Value;
 
         Assert.Equal("X-Rag-Admin-Key", header);
-        Assert.Contains($"-H \"{header}:", doc, StringComparison.Ordinal);
+        Assert.Contains($"printf '{header}: %s\\n'", doc, StringComparison.Ordinal);
 
-        foreach (var sent in Matches(doc, @"-H [""']([A-Za-z0-9-]+):").Where(name => name.StartsWith("X-", StringComparison.Ordinal)))
+        var sentHeaders = Matches(doc, @"printf '([A-Za-z0-9-]+): %s")
+            .Concat(Matches(doc, @"-H [""']([A-Za-z0-9-]+):"));
+        foreach (var sent in sentHeaders.Where(name => name.StartsWith("X-", StringComparison.Ordinal)))
         {
             Assert.Equal(header, sent);
         }
@@ -364,9 +367,14 @@ public sealed class OperationsRunbookTests
     {
         var alerts = Regex.Matches(RepositoryFile(RulesPath), @"(?m)^ *- alert: ").Count;
 
-        // A count below eleven is written as a word, and the sentence wraps at eighty columns, so
+        // A count below twenty is written as a word, and the sentence wraps at eighty columns, so
         // the line breaks go and the word is what is looked for.
-        string[] words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+        string[] words =
+        [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+            "eighteen", "nineteen",
+        ];
 
         Assert.InRange(alerts, 1, words.Length);
 
@@ -376,6 +384,15 @@ public sealed class OperationsRunbookTests
         Assert.True(
             Regex.IsMatch(sentence.Value, $@"\b{word}\b"),
             $"{RunbookPath} names {RulesPath} without saying it holds {word} alert rules: {sentence.Value}");
+    }
+
+    [Fact]
+    public void The_runbook_names_the_limit_of_outbox_rows_written_before_the_customer_id_column()
+    {
+        var doc = Runbook();
+
+        Assert.Contains("Rows written before the `customer_id` column existed have no id", doc, StringComparison.Ordinal);
+        Assert.Contains("delete that row", doc, StringComparison.Ordinal);
     }
 
     private static string Default(string script, string name)

@@ -39,8 +39,11 @@ public sealed class TrustedProxyTests
         Assert.Empty(options.KnownProxies);
         Assert.Empty(options.KnownIPNetworks);
 
-        // Only the client address is rewritten. Scheme and host are not this host's business.
-        Assert.Equal(ForwardedHeaders.XForwardedFor, options.ForwardedHeaders);
+        // The client address partitions the limit, and the scheme makes an https request behind
+        // the TLS proxy look https so HSTS and secure cookies behave. The host is left alone.
+        Assert.Equal(
+            ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            options.ForwardedHeaders);
     }
 
     [Fact]
@@ -72,6 +75,47 @@ public sealed class TrustedProxyTests
             Proxy.ToString());
 
         Assert.Equal(Stranger, context.Connection.RemoteIpAddress);
+    }
+
+    [Fact]
+    public async Task A_trusted_proxy_may_set_the_scheme()
+    {
+        var context = await ThroughForwardedHeadersWithProtoAsync(Proxy, "https", Proxy.ToString());
+
+        Assert.Equal("https", context.Request.Scheme);
+    }
+
+    [Fact]
+    public async Task An_untrusted_peer_cannot_set_the_scheme()
+    {
+        var context = await ThroughForwardedHeadersWithProtoAsync(Stranger, "https", Proxy.ToString());
+
+        Assert.Equal("http", context.Request.Scheme);
+    }
+
+    /// <summary>
+    /// HSTS is only sent on an https request. Behind the TLS proxy the request arrives as http,
+    /// so without the forwarded scheme the header was never sent and a browser could be
+    /// downgraded on its next visit.
+    /// </summary>
+    [Fact]
+    public async Task Hsts_is_sent_when_a_trusted_proxy_reports_https()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new ProxyFactory();
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/RmaWizard/Start");
+        // The proxy forwards the public host; HSTS is deliberately never sent for localhost.
+        request.Headers.Host = "returns.rma-trial.net";
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-For", FirstCustomer);
+
+        using var response = await client.SendAsync(request, ct);
+
+        Assert.True(
+            response.Headers.Contains("Strict-Transport-Security"),
+            "the https request through the trusted proxy carried no HSTS header");
     }
 
     [Fact]
@@ -110,6 +154,28 @@ public sealed class TrustedProxyTests
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = peer;
         context.Request.Headers["X-Forwarded-For"] = forwardedFor;
+
+        await middleware.Invoke(context);
+
+        return context;
+    }
+
+    private static async Task<HttpContext> ThroughForwardedHeadersWithProtoAsync(
+        IPAddress peer,
+        string forwardedProto,
+        params string[] trustedProxies)
+    {
+        var options = new TrustedProxyOptions { TrustedProxies = [.. trustedProxies] };
+
+        var middleware = new ForwardedHeadersMiddleware(
+            _ => Task.CompletedTask,
+            NullLoggerFactory.Instance,
+            Options.Create(options.ToForwardedHeadersOptions()));
+
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = peer;
+        context.Request.Scheme = "http";
+        context.Request.Headers["X-Forwarded-Proto"] = forwardedProto;
 
         await middleware.Invoke(context);
 

@@ -26,4 +26,10 @@ public sealed class TriageRefusal
 
     /// <summary>The redacted statement, which is what makes the row useful for a corpus review.</summary>
     public string Statement { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The request id that produced the refusal, so an operator can join the row to the log lines
+    /// of the return that asked the question. Null for a direct caller with no HTTP request.
+    /// </summary>
+    public string? RequestId { get; set; }
 }

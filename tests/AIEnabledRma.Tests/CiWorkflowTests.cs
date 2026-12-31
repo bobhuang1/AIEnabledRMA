@@ -238,10 +238,22 @@ public sealed class CiWorkflowTests
         var jobs = JobBlocks(workflow);
 
         Assert.Equal(
-            ["auth-flows", "build-and-test", "image-scan", "restore-drill", "runtime-images"],
+            ["auth-flows", "build-and-test", "dependency-audit", "image-scan", "restore-drill", "runtime-images", "test-shard"],
             jobs.Keys.Order(StringComparer.Ordinal));
 
-        foreach (var (name, block) in jobs)
+        // The required check is now the aggregate wrapper. It runs no work of its own, so it has
+        // nothing to skip: the shards and the audit are the jobs that ask the scope question and
+        // skip their heavy steps. The wrapper still has to stay cheap.
+        var wrapper = jobs["build-and-test"];
+
+        Assert.DoesNotContain("actions/checkout", wrapper, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet restore", wrapper, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet build", wrapper, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet test", wrapper, StringComparison.Ordinal);
+        Assert.Contains("needs: [test-shard, dependency-audit]", wrapper, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ always() }}", wrapper, StringComparison.Ordinal);
+
+        foreach (var (name, block) in jobs.Where(job => job.Key != "build-and-test"))
         {
             Assert.True(
                 block.Contains("bash ./scripts/docs-only.sh", StringComparison.Ordinal),
@@ -253,6 +265,87 @@ public sealed class CiWorkflowTests
                 block.Contains("Documentation only - nothing to run", StringComparison.Ordinal),
                 $"{name} does not say in a step of its own that it measured nothing");
         }
+    }
+
+    /// <summary>
+    /// The required check context on main is exactly <c>build-and-test</c>. A matrix job reports
+    /// as <c>test-shard (1)</c>, so the required check has to be the non-matrix aggregate job that
+    /// depends on the shards and the audit, and it has to fail when either one did not pass.
+    /// </summary>
+    [Fact]
+    public void The_required_check_is_the_aggregate_wrapper_over_the_shards_and_audit()
+    {
+        var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
+        var jobs = JobBlocks(workflow);
+
+        var wrapper = jobs["build-and-test"];
+
+        Assert.Contains("name: build-and-test", wrapper, StringComparison.Ordinal);
+        Assert.Contains("needs: [test-shard, dependency-audit]", wrapper, StringComparison.Ordinal);
+        Assert.Contains("needs['test-shard'].result", wrapper, StringComparison.Ordinal);
+        Assert.Contains("needs['dependency-audit'].result", wrapper, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ always() }}", wrapper, StringComparison.Ordinal);
+        Assert.Contains("exit \"$status\"", wrapper, StringComparison.Ordinal);
+
+        // The shard job is the matrix; its check names carry a shard suffix, so it cannot be the
+        // required check and must not reuse the required name.
+        var shards = jobs["test-shard"];
+
+        Assert.Contains("strategy:", shards, StringComparison.Ordinal);
+        Assert.Contains("matrix:", shards, StringComparison.Ordinal);
+        Assert.Contains("shard: [1, 2, 3, 4]", shards, StringComparison.Ordinal);
+        Assert.Contains("fail-fast: false", shards, StringComparison.Ordinal);
+        Assert.DoesNotContain("name: build-and-test", shards, StringComparison.Ordinal);
+        Assert.Contains("/scripts/test-shard.sh", shards, StringComparison.Ordinal);
+        Assert.Contains("strategy.job-total", shards, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Sharding the tests must not drop any check the single build-and-test job did: restore, build
+    /// with annotations, the EF model check, the Playwright browser, the test run with the scale
+    /// exclusion, the skip and no-tests guards, and the dependency audit.
+    /// </summary>
+    [Fact]
+    public void The_shards_and_audit_keep_every_check_the_single_job_ran()
+    {
+        var workflow = File.ReadAllText(WorkflowFile(RepositoryRoot()));
+        var jobs = JobBlocks(workflow);
+        var shards = jobs["test-shard"];
+        var audit = jobs["dependency-audit"];
+
+        foreach (var check in new[]
+                 {
+                     "pgvector/pgvector:pg16",
+                     "RMA_TEST_CONNECTION",
+                     "fetch-depth: 0",
+                     "dotnet restore AIEnabledRma.slnx --locked-mode",
+                     "-bl:build.binlog",
+                     "dotnet tool restore",
+                     "dotnet ef migrations has-pending-model-changes",
+                     "matrix.shard == 1",
+                     "RMA_BROWSER_PATH",
+                     "dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build --list-tests",
+                     "FullyQualifiedName!~HybridScaleTests",
+                     "Fail when any test was skipped",
+                     "Total tests:[[:space:]]+[1-9]",
+                 })
+        {
+            Assert.Contains(check, shards, StringComparison.Ordinal);
+        }
+
+        foreach (var check in new[]
+                 {
+                     "fetch-depth: 0",
+                     "dotnet restore AIEnabledRma.slnx --locked-mode",
+                     "dotnet list AIEnabledRma.slnx package --vulnerable --include-transitive",
+                     "has the following vulnerable packages",
+                 })
+        {
+            Assert.Contains(check, audit, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("if: steps.scope.outputs.documentation != 'true'", shards, StringComparison.Ordinal);
+        Assert.Contains("if: steps.scope.outputs.documentation != 'true'", audit, StringComparison.Ordinal);
     }
 
     /// <summary>

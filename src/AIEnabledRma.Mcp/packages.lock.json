@@ -121,6 +121,12 @@
       "aienabledrma.domain": {
         "type": "Project"
       },
+      "aienabledrma.http": {
+        "type": "Project",
+        "dependencies": {
+          "AIEnabledRma.Domain": "[1.0.0, )"
+        }
+      },
       "EFCore.NamingConventions": {
         "type": "CentralTransitive",
         "requested": "[10.0.1, )",

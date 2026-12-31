@@ -209,6 +209,28 @@ command -v timeout >/dev/null 2>&1 || fail "trial" "timeout is required: a row w
 
 resolve_rows || fail "trial" "run with --check to see which row does not match $FILE"
 
+# Docker runs as root by default, so the build output and the in-place edit become root-owned on a
+# Linux runner. The host-side restore then cannot overwrite them: cp fails with "Permission denied"
+# before the next row starts. Run the containers as the checkout's own user on Linux and keep the
+# NuGet cache in one volume that user can write. On Windows Docker Desktop maps the bind mount to
+# the host user already, so the calls stay as they were there.
+RUN_AS=()
+NUGET_MOUNT=(-v "$NUGET_VOLUME:/root/.nuget/packages")
+
+if [ "$(uname -s)" = Linux ]; then
+    HOST_UID=$(id -u)
+    HOST_GID=$(id -g)
+
+    if [ "$HOST_UID" != 0 ]; then
+        docker run --rm -v "$NUGET_VOLUME:/nuget" "$SDK_IMAGE" \
+            bash -lc "chown -R $HOST_UID:$HOST_GID /nuget" >/dev/null \
+            || fail "trial" "could not make the NuGet volume writable for uid $HOST_UID"
+
+        RUN_AS=(--user "$HOST_UID:$HOST_GID")
+        NUGET_MOUNT=(-v "$NUGET_VOLUME:/nuget" -e NUGET_PACKAGES=/nuget -e HOME=/tmp)
+    fi
+fi
+
 winpath() {
     if command -v cygpath >/dev/null 2>&1; then
         cygpath -w "$1"
@@ -277,8 +299,9 @@ printf '== building %s once, so a mutated assembly has a test host to run in\n' 
 
 build_status=0
 MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$BUILD_CONTAINER" \
+    ${RUN_AS[@]+"${RUN_AS[@]}"} \
     -v "$(winpath "$PWD"):/build" \
-    -v "$NUGET_VOLUME:/root/.nuget/packages" \
+    "${NUGET_MOUNT[@]}" \
     -w /build -e DOTNET_gcServer=0 \
     "$SDK_IMAGE" bash -lc "dotnet build $TESTS_PROJECT -warnaserror -m:1 -v q" \
     || build_status=$?
@@ -356,8 +379,9 @@ run_mutant() {
     shift
 
     MSYS_NO_PATHCONV=1 timeout "$row_budget" docker run --rm -i --name "$CONTAINER" \
+        ${RUN_AS[@]+"${RUN_AS[@]}"} \
         -v "$(winpath "$PWD"):/build" \
-        -v "$NUGET_VOLUME:/root/.nuget/packages" \
+        "${NUGET_MOUNT[@]}" \
         -w /build -e DOTNET_gcServer=0 \
         -e TRIAL_FILE="/build/$FILE" \
         -e TRIAL_PROJECT="/build/$PROJECT" \
@@ -404,8 +428,9 @@ INNER
 # The unmutated file has to pass the same test class, or the trial measured a broken tree.
 run_control() {
     MSYS_NO_PATHCONV=1 timeout "$TRIAL_TIMEOUT" docker run --rm -i --name "$CONTAINER" \
+        ${RUN_AS[@]+"${RUN_AS[@]}"} \
         -v "$(winpath "$PWD"):/build" \
-        -v "$NUGET_VOLUME:/root/.nuget/packages" \
+        "${NUGET_MOUNT[@]}" \
         -w /build -e DOTNET_gcServer=0 \
         -e TRIAL_PROJECT="/build/$PROJECT" \
         -e TRIAL_TESTS_PROJECT="/build/$TESTS_PROJECT" \

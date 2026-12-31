@@ -114,6 +114,25 @@ public static class ProductionConfiguration
             {
                 problems.Add(ProductionSecrets.Problem("Payments:Stripe:PublishableKey"));
             }
+
+            // Optional: empty is the normal state outside a secret rotation, and a rotated-out
+            // secret is still a real secret. The example's placeholder is neither, so refuse it by
+            // name instead of accepting a value no Stripe signature can match.
+            var previousWebhookSecret = configuration["Payments:Stripe:WebhookPreviousSecret"];
+            if (ProductionSecrets.IsPlaceholder(previousWebhookSecret))
+            {
+                problems.Add(ProductionSecrets.Problem("Payments:Stripe:WebhookPreviousSecret"));
+            }
+
+            // The default is https, so an absent setting is safe. An explicit plain-http URL would
+            // send the secret key and the card token across the network unwrapped.
+            var stripeBaseUrl = configuration["Payments:Stripe:BaseUrl"];
+            if (stripeBaseUrl is not null
+                && (!Uri.TryCreate(stripeBaseUrl, UriKind.Absolute, out var stripeUri)
+                    || stripeUri.Scheme != Uri.UriSchemeHttps))
+            {
+                problems.Add("Payments:Stripe:BaseUrl must be an https URL in Production.");
+            }
         }
 
         // An API key the provider rejects is the same fault as a placeholder payment key: present,
@@ -133,6 +152,17 @@ public static class ProductionConfiguration
         if (ProductionSecrets.IsPlaceholder(configuration["Embeddings:ApiKey"]))
         {
             problems.Add(ProductionSecrets.Problem("Embeddings:ApiKey"));
+        }
+
+        // Customer email is optional and off by default, but the example prints the SMTP user name
+        // and password as lines to uncomment. A copy that uncomments one sends this repository's
+        // placeholder as the credential, so refuse either placeholder by name.
+        foreach (var key in new[] { "Notifications:Smtp:UserName", "Notifications:Smtp:Password" })
+        {
+            if (ProductionSecrets.IsPlaceholder(configuration[key]))
+            {
+                problems.Add(ProductionSecrets.Problem(key));
+            }
         }
 
         return problems;

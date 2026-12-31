@@ -11,6 +11,28 @@ namespace AIEnabledRma.Data;
 /// <summary>Commits the tracked changes as one transaction.</summary>
 public sealed class EfUnitOfWork(RmaDbContext db) : IUnitOfWork
 {
+    public Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var strategy = db.Database.CreateExecutionStrategy();
+
+        return strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                var result = await action();
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        });
+    }
+
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
         try
@@ -79,11 +101,17 @@ public static class RmaDataServiceCollectionExtensions
         services.AddScoped<IEligibilityService, RmaPolicyEvaluator>();
         services.AddScoped<AIEnabledRma.Domain.Operations.IOperationsRepository, EfOperationsRepository>();
         services.AddSingleton<AIEnabledRma.Domain.Operations.IReviewQueue, EfReviewQueue>();
+        services.AddScoped<AIEnabledRma.Domain.Operations.IWizardOfferStore, EfWizardOfferStore>();
+        services.AddSingleton<AIEnabledRma.Domain.Operations.IRateLimitStore, SharedRateLimitStore>();
 
         // Scoped, because the ledger's answer is a database primary key and the insert has to run on
         // the request's own context: a singleton would share one context between concurrent
         // deliveries, which is where a duplicate is most likely to arrive.
         services.AddScoped<AIEnabledRma.Domain.Operations.IWebhookEventLedger, EfWebhookEventLedger>();
+
+        // Scoped, like the other request-path stores: the insert runs on the request's own context
+        // after the action has committed, and the outbox row is the durable record of the message.
+        services.AddScoped<AIEnabledRma.Domain.Operations.INotificationOutbox, EfNotificationOutbox>();
 
         return services;
     }

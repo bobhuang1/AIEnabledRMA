@@ -3,6 +3,7 @@ using AIEnabledRma.Domain.Catalog;
 using AIEnabledRma.Domain.Customers;
 using AIEnabledRma.Domain.Devices;
 using AIEnabledRma.Domain.Rma;
+using AIEnabledRma.Domain.Rules;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -40,10 +41,11 @@ public sealed class DeviceRepository(
         var mac = identifier.Trim().Replace(":", string.Empty).Replace("-", string.Empty)
             .ToUpperInvariant();
 
+        // Tracked, like the serial query in LookupExactManyAsync: intake attaches the device to a
+        // new return line, and a detached copy would be inserted a second time on save.
         var byIdentifier = _db.Devices
             .Include(d => d.Product)
             .Include(d => d.Warranties)
-            .AsNoTracking()
             .Where(d => d.AlternateIdentifiers.Any(a => a.Identifier.ToUpper() == normalized)
                         || (d.MacAddress != null
                             && d.MacAddress.ToUpper() == normalized)
@@ -54,7 +56,6 @@ public sealed class DeviceRepository(
         var bySerial = _db.Devices
             .Include(d => d.Product)
             .Include(d => d.Warranties)
-            .AsNoTracking()
             .Where(d => d.SerialNumber.ToUpper() == normalized);
 
         // Two indexed round trips rather than one Concat/Distinct. The single-query form is
@@ -297,12 +298,7 @@ public sealed class DeviceRepository(
         string matchedOn,
         double score)
     {
-        var governing = device.Warranties
-            .Where(w => w.IsActive)
-            .Where(w => w.StartDate <= today.AddDays(1) && w.EndDate >= today)
-            .OrderByDescending(w => w.EndDate)
-            .ThenByDescending(w => w.StartDate)
-            .FirstOrDefault();
+        var governing = WarrantySelector.SelectGoverning(device, today);
 
         return new DeviceLookupResult
         {

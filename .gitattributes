@@ -13,3 +13,7 @@ knowledge-base/REVIEWED.sha256 text eol=lf
 # because the row loop saw "\r" where the file has an empty line. They are data a script parses,
 # so they are pinned the way the scripts are.
 mutation/trials/*.txt text eol=lf
+
+# progress.md is a log appended on Windows and on Linux; git stores it as LF. Pinned so an
+# edit that writes CRLF cannot turn the whole file into one diff and hide the real lines.
+progress.md text eol=lf

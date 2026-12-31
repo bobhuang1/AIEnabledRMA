@@ -27,6 +27,7 @@ public sealed class EfTriageRefusalLog(RmaDbContext db) : ITriageRefusalLog
             AtUtc = refusal.AtUtc,
             Reason = refusal.Reason,
             Statement = refusal.Statement,
+            RequestId = refusal.RequestId,
         });
 
         await db.SaveChangesAsync(cancellationToken);

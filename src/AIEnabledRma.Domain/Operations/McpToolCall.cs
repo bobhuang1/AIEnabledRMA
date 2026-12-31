@@ -33,5 +33,11 @@ public sealed class McpToolCall
 
     public bool Refused { get; set; }
 
+    /// <summary>
+    /// The HTTP request id for a remote call, so an operator can join the audit row to the host's
+    /// log lines. Null on stdio, where no HTTP request exists.
+    /// </summary>
+    public string? RequestId { get; set; }
+
     public DateTimeOffset AtUtc { get; set; }
 }

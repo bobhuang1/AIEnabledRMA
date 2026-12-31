@@ -22,6 +22,55 @@ namespace AIEnabledRma.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("AIEnabledRma.Data.RateLimitWindow", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("key");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<DateTimeOffset>("WindowStartUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_start_utc");
+
+                    b.HasKey("Key")
+                        .HasName("pk_rate_limit_windows");
+
+                    b.HasIndex("WindowStartUtc")
+                        .HasDatabaseName("ix_rate_limit_windows_start");
+
+                    b.ToTable("rate_limit_windows", (string)null);
+                });
+
+            modelBuilder.Entity("AIEnabledRma.Data.WizardOffer", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payload");
+
+                    b.HasKey("Key")
+                        .HasName("pk_wizard_offers");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("ix_wizard_offers_expires");
+
+                    b.ToTable("wizard_offers", (string)null);
+                });
+
             modelBuilder.Entity("AIEnabledRma.Domain.Catalog.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -441,6 +490,11 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("refused");
 
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_id");
+
                     b.Property<int>("ResultCount")
                         .HasColumnType("integer")
                         .HasColumnName("result_count");
@@ -457,10 +511,103 @@ namespace AIEnabledRma.Data.Migrations
                     b.HasIndex("AtUtc")
                         .HasDatabaseName("ix_mcp_tool_calls_at");
 
+                    b.HasIndex("RequestId")
+                        .HasDatabaseName("ix_mcp_tool_calls_request_id");
+
                     b.HasIndex("Tool", "AtUtc")
                         .HasDatabaseName("ix_mcp_tool_calls_tool_at");
 
                     b.ToTable("mcp_tool_calls", (string)null);
+                });
+
+            modelBuilder.Entity("AIEnabledRma.Domain.Operations.NotificationOutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("DedupeKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("dedupe_key");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_attempt_at_utc");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at_utc");
+
+                    b.Property<string>("RecipientEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("recipient_email");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("recipient_name");
+
+                    b.Property<DateTimeOffset?>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at_utc");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("subject");
+
+                    b.HasKey("Id")
+                        .HasName("pk_notification_outbox");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_notification_outbox_customer");
+
+                    b.HasIndex("DedupeKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_outbox_dedupe");
+
+                    b.HasIndex("Status", "CreatedAtUtc")
+                        .HasDatabaseName("ix_notification_outbox_status_created");
+
+                    b.HasIndex("Status", "NextAttemptAtUtc")
+                        .HasDatabaseName("ix_notification_outbox_due");
+
+                    b.ToTable("notification_outbox", (string)null);
                 });
 
             modelBuilder.Entity("AIEnabledRma.Domain.Operations.OperatorAction", b =>
@@ -476,9 +623,19 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("action");
 
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
                     b.Property<DateTimeOffset>("AtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("at_utc");
+
+                    b.Property<string>("CurrencyCode")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency_code");
 
                     b.Property<string>("Detail")
                         .HasMaxLength(2000)
@@ -576,6 +733,16 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(3)")
                         .HasColumnName("provider_currency_code");
 
+                    b.Property<string>("ProviderId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("provider_id");
+
+                    b.Property<string>("ProviderState")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("provider_state");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -625,6 +792,10 @@ namespace AIEnabledRma.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_review_items");
+
+                    b.HasIndex("ProviderId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_review_items_provider_id");
 
                     b.HasIndex("Status", "CreatedAtUtc")
                         .HasDatabaseName("ix_review_items_status_created");
@@ -763,6 +934,12 @@ namespace AIEnabledRma.Data.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("recommended_steps_json");
+
+                    b.Property<bool>("RequiresPayment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("requires_payment");
 
                     b.Property<Guid>("RmaRequestId")
                         .HasColumnType("uuid")
@@ -926,6 +1103,11 @@ namespace AIEnabledRma.Data.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("reason");
 
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_id");
+
                     b.Property<string>("Statement")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -937,6 +1119,9 @@ namespace AIEnabledRma.Data.Migrations
 
                     b.HasIndex("AtUtc")
                         .HasDatabaseName("ix_triage_refusals_at");
+
+                    b.HasIndex("RequestId")
+                        .HasDatabaseName("ix_triage_refusals_request_id");
 
                     b.HasIndex("Reason", "AtUtc")
                         .HasDatabaseName("ix_triage_refusals_reason_at");

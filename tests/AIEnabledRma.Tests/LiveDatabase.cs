@@ -43,6 +43,12 @@ internal sealed class LiveDatabase(string namePrefix, Func<RmaDbContext, Task>? 
     /// <summary>The database this fixture created, for a context or a host that must reach it.</summary>
     public string ConnectionString { get; private set; } = string.Empty;
 
+    /// <summary>True when the caller requires a live server and an unreachable one must fail.</summary>
+    public static bool RequiresLiveDatabase() =>
+        Environment.GetEnvironmentVariable("RMA_REQUIRE_LIVE_DATABASE") is { Length: > 0 } value
+        && (string.Equals(value, "1", StringComparison.Ordinal)
+            || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
+
     public async Task InitializeAsync()
     {
         _adminConnectionString = new NpgsqlConnectionStringBuilder(
@@ -67,7 +73,16 @@ internal sealed class LiveDatabase(string namePrefix, Func<RmaDbContext, Task>? 
         {
             // A developer without the docker-compose database running should not see a red build
             // for behaviour that is exercised correctly elsewhere. RMA_TEST_CONNECTION points
-            // these suites at a real server.
+            // these suites at a real server. A gate that requires the live database sets
+            // RMA_REQUIRE_LIVE_DATABASE so an unreachable server is a failure, not a skip.
+            if (RequiresLiveDatabase())
+            {
+                throw new InvalidOperationException(
+                    "RMA_REQUIRE_LIVE_DATABASE is set, but PostgreSQL is not reachable: "
+                    + $"{ex.GetType().Name}: {ex.Message}",
+                    ex);
+            }
+
             Assert.Skip($"PostgreSQL is not reachable: {ex.GetType().Name}: {ex.Message}");
         }
 

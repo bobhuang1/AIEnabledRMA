@@ -51,15 +51,10 @@ public sealed class DeviceLookupTools(IDeviceRepository devices, IRmaRepository 
             {
                 Found = true,
                 Suppressed = true,
+                HasOpenReturn = true,
                 SuppressionReason =
                     "This unit already has a return in progress. Re-run with "
                     + "includeUnitsWithOpenReturns to see it anyway.",
-                Device = ToDeviceSummary(result.Device),
-                Warranty = result.GoverningWarranty is null
-                    ? null
-                    : ToWarrantySummary(result.GoverningWarranty),
-                MatchedOn = result.MatchedOn,
-                MatchScore = result.MatchScore,
             };
         }
 

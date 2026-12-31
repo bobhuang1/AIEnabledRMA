@@ -135,8 +135,9 @@ are this branch's work, re-seated on the owner's code. plan.md section 5 carries
   `Triage:ScopeGuard` now carries real vocabularies and deny phrases, and the host refuses to start with an
   empty vocabulary. `TriageEvaluationTests` computes recall@3, MRR, raw citation validity, human-review
   fallback rate, out-of-scope accuracy and prompt-injection pass rate over the 24-question golden set with the
-  production configuration; CI gates on it and keeps `eval-report.json`; `eval.yml` runs it against a real
-  model when enabled. Evidence (example-local model, lexical index): recall@3 1.000, MRR 0.955, citation
+  production configuration; CI gates on it and keeps `eval-report.json`. (Correction 2026-12-19: the
+  former `eval.yml` hosted workflow was removed; hosted runs use `scripts/record-measurement.sh`.)
+  Evidence (example-local model, lexical index): recall@3 1.000, MRR 0.955, citation
   validity 1.000 (84 citations), fallback rate 0.000, out-of-scope accuracy 1.000, injection pass rate 1.000
   (6 customer-side + 4 article-side).
 - **P10 landed.** `review_items` and `operator_actions` tables (migration `AddOperations`); the workflow files
@@ -177,8 +178,9 @@ parts wait only on the owner supplying accounts:
 | P6 real CRM import (D1, decided: Dataverse) | The tenant URL, app registration (client credentials) and the field list |
 | P9 taking real payments (D5, decided: Stripe test mode first) | The Stripe account and keys, webhook registration, Stripe Elements card form |
 
-The identity provider (D2) and the embedding model (D4) are configuration only. The real-model evaluation
-workflow (`eval.yml`) runs once `RMA_EVAL_*` secrets and `RMA_EVAL_ENABLED` are set.
+The identity provider (D2) and the embedding model (D4) are configuration only. (Correction
+2026-12-19: the old hosted eval workflow was removed; record a hosted run with
+`scripts/record-measurement.sh triage`, as the owner handover in `docs/operations.md` describes.)
 
 Everything else runs locally on synthetic data, and the merged tree is green in CI. Every push to `main`
 since the merge has run and passed all three jobs; the most recent is run `44932712009` at `6b2ee20`
@@ -5160,7 +5162,7 @@ outside every check in the repository.
   the status of the command they ran, so the job still fails. The Build step already worked this way;
   the other two now do too. `ImageScanScriptTests` asserts the new invocation.
 - **The suite passes on a Windows checkout.** The trial-list tests failed because a CRLF blank line
-  is ``, not an empty line: `scripts/mutation-trial.sh` saw it as a row with no test name, so every
+  is `\r`, not an empty line: `scripts/mutation-trial.sh` saw it as a row with no test name, so every
   list failed its check. `mutation/trials/*.txt` is now pinned to LF in `.gitattributes`, beside the
   corpus and the shell scripts. The golden-set test failed because its fixture is a raw string literal
   in a CRLF source file, so the file it wrote had CRLF while the expected prefix is `
@@ -5899,3 +5901,1189 @@ work is committed on the local branch and not pushed.
   (hostname, mailbox, TLS), the registry and key-rotation prerequisites, and the corpus re-review
   sign-off. These wait on a real hostname/mailbox, a registry and second host, and a named
   reviewer, which only the owner can supply.
+
+### 2026-12-16 (follow-ups)
+
+- **Mutation trials run as the checkout user on Linux.** `scripts/mutation-trial.sh` now passes the
+  host UID/GID to its containers and mounts the NuGet cache at `/nuget` (with `HOME=/tmp`), so a
+  mutant build no longer leaves root-owned files that the host-side restore cannot overwrite. Pinned
+  by `MutationTrialTests.The_containers_write_build_output_as_the_checkout_user_on_linux`.
+- **Nightly alerts and the schedule watchdog.** `.github/workflows/nightly-alert.yml` now calls
+  `scripts/nightly-alert.sh`: a failed scheduled run opens or comments on one issue, a success closes
+  it, and the daily 07:17 UTC watchdog opens an issue when a scheduled workflow has no recent
+  successful run. It uses only `github.token`, `contents: read`, `actions: read` and `issues: write`.
+  `NightlyAlertWorkflowTests` runs the failure, recovery and watchdog paths against a local GitHub
+  API stub.
+- **Host-side backup alerts.** `deploy/rma-backup.service` and the new
+  `deploy/rma-backup-freshness.service` carry `OnFailure=rma-alert@%n.service`;
+  `deploy/rma-alert@.service` runs `scripts/alert-webhook.sh`, which sends an Alertmanager-shaped
+  alert to the https receiver in `/etc/aienabledrma/alert.env`. The freshness timer checks the newest
+  encrypted object at the destination against `BACKUP_MAX_AGE_HOURS` (default 26). Pinned by
+  `BackupAlertTests`.
+- **Stripe Elements browser test.** `BrowserChatTests` now drives the card form with a local
+  `js.stripe.com` stub and a local PaymentIntents stub: the real `payment-elements.js` mounts the card
+  element, fills the hidden `PaymentMethodToken`, the server sends the deposit to the stub, and the
+  review page shows `69.00 USD`. No Stripe account is needed for the test; the live test-mode run
+  still waits on the owner's keys and webhook registration.
+- **Hosted-provider eval stub test.** `HostedProviderEvalTests` builds the same `EvalPipeline` with
+  `RMA_EVAL_AI_PROVIDER=openai-compatible` and a local `/v1/chat/completions` stub, and asserts the
+  bearer key, model name and a non-fallback verdict. The real-provider measurement still waits on the
+  owner's key.
+- **Trial preflight and local HTTPS proxy test.** `scripts/trial-preflight.sh` checks required values,
+  placeholders, hostnames, mailbox, https endpoints, Stripe publishable-key prefix, alert receiver,
+  DNS and `verify-compose.sh`. `scripts/verify-proxy.sh` runs the committed `deploy/Caddyfile` with
+  Caddy's internal CA and two local upstream stubs, then verifies HTTPS requests for `localhost` and
+  `mcp.localhost` through Caddy's root certificate. CI runs it after `verify-alerts.sh`. Pinned by
+  `TrialPreflightTests`.
+- **Documentation corrected.** README, `docs/operations.md`, `plan.md` and the Stripe test comments no
+  longer say the Elements card form is missing or needs a CSP change. The backup install commands now
+  include the freshness timer and the alert template/env.
+- **Mutation gate dispatches.** `mutation` workflow run `49850484711` ran on `main` at
+  `b7ab18c` for `domain-scope` and `rag-retrieval` after the failed runs on `f64b1f5`; both named
+  shard jobs completed successfully and the other shard jobs were marked not named by the dispatch.
+- **Still owner-blocked:** Stripe test-mode run/keys/webhook (item 9), real hosted-provider eval run
+  (item 10), real trial hostname/mailbox/DNS/TLS (item 11), signed corpus review (item 12), real
+  Dataverse CRM import (item 13), and registry push/second-host key rotation (item 14). The exact
+  values and Linux commands for each are in the "Owner handover" section of `docs/operations.md`.
+
+### 2026-12-19 (owner handover)
+
+- **Owner handover notes.** `docs/operations.md` now has an "Owner handover" section for the six
+  open checks. It lists the exact hostname, mailbox, credential, field-list and DNS/TLS inputs each
+  one needs, notes that no real value is stored in the tree, and gives the Linux commands and
+  proofs to close each check: trial preflight and certificate check, Stripe test keys and webhook,
+  hosted eval through `scripts/record-measurement.sh`, Dataverse wiring and approval, signed
+  corpus review, and registry push plus second-host key rotation. The follow-up entry below wires
+  `DbAdmin kb-cases --dataverse`.
+
+### 2026-12-19 (owner handover follow-up and local drills)
+
+- **Owner checklist and request.** `scripts/owner-checklist.sh` reports the six open checks with the
+  first missing value and one copyable command each. The "Owner handover" section of
+  `docs/operations.md` now starts with a status table and links a copyable
+  [`docs/owner-request.md`](docs/owner-request.md); `README.md` links both and the launch checklist.
+  Stale `eval.yml`/`RMA_EVAL_ENABLED` wording in `progress.md` now points to
+  `scripts/record-measurement.sh`.
+- **Work moved forward.** `DbAdmin kb-cases` accepts `--dataverse` or `--file`;
+  `src/AIEnabledRma.Rag/Cases/DataverseClient.cs` adds validated options and a cached
+  client-credentials token provider, and compose passes `DATAVERSE_*` to the `migrate` service.
+  `scripts/push-images.sh` builds/tags/pushes the four images, `deploy/compose.registry.yml` is the
+  pull override, and `scripts/corpus-sign.sh` validates a named reviewer and signs the corpus.
+  Local proof helpers: `scripts/fake-stripe-webhook.sh`, `scripts/rehearse-key-rotation.sh` and
+  `scripts/local-owner-drill.sh`. The launch checklist is in `docs/operations.md`; the alert route
+  proof now says to run on every host before launch.
+- **Finding fixed.** The key-rotation drill exposed that the one-shot `migrate` service did not
+  receive the Stripe provider values even though DbAdmin registers the payment gateway at startup;
+  compose now passes `Payments__Provider` and the Stripe secret/webhook keys to `migrate`.
+- **Evidence.** Build with `-warnaserror` clean; focused tests passed (DataverseClientTests,
+  KbMarkReviewedTests, CaseIngestionTests, OperationsRunbookTests, ExampleSettingsTests,
+  TrialPreflightTests, PlanDocumentTests, ProductionPackReadinessTests: 61; OwnerHandoverTests +
+  OperationsRunbookTests: 14; final focused set after the compose fix: 20). `scripts/verify-proxy.sh`
+  passed. A local Caddy receiver answered HTTP 200 to a signed
+  `payment_intent.payment_failed` event from `scripts/fake-stripe-webhook.sh`.
+  `scripts/rehearse-key-rotation.sh` passed: synthetic pack build, migrate, initial web/mcp health,
+  rotated `RMA_OPERATIONS_KEY` new key 200 and old key 404, rotated `POSTGRES_PASSWORD` old refused
+  and new accepted, rotated `MCP_AUDIT_HASH_KEY` with mcp healthy. `scripts/with-age.sh
+  scripts/restore-drill.sh` passed all checks in 192 s on this Windows/Docker host (staging mode
+  note only, because chmod does not restrict on MINGW). `scripts/release-rehearsal.sh` passed all
+  checks in 625 s: two deploys of one commit, kept first-release images, two rollbacks, and
+  `/health/ready` 200 after rollback. It also needed `SKIP_PRE_MIGRATION_BACKUP=1` in its synthetic
+  deploy, because `prod-up.sh` now takes a pre-migration backup and the rehearsal env has no
+  backup destination; the backup path stays covered by the restore drill.
+
+### 2026-12-19 (corpus signing on Docker Compose hosts)
+
+- **Corpus signing without the .NET SDK.** `scripts/corpus-sign.sh` now runs `DbAdmin kb-mark-reviewed`
+  in the pack's one-shot `migrate` service through Docker Compose by default (`--profile ops run
+  --rm`, corpus mounted at `/corpus`, host UID/GID for write access). `--env-file` selects the pack
+  env file (default `PROD_ENV_FILE` or `prod.env`). The dry run and `--apply` behavior stay: dry run lists commands, `--apply` marks every
+  article and rewrites `REVIEWED.sha256`. `scripts/owner-checklist.sh` check 4 and the runbook
+  ("Signed corpus review", article review note, owner request) now show the helper and state that
+  the host needs Docker Compose but no .NET SDK.
+- **Evidence.** Build with `-warnaserror` clean; OwnerHandoverTests (including an `--apply` test
+  through a fake `docker` that records the compose arguments), OperationsRunbookTests and
+  KbMarkReviewedTests: 23 passed. No real compose container was started for signing.
+
+### 2026-12-19 (fresh-eyes review follow-up)
+
+- **Dataverse base URL wired.** `DataverseOptions.ApiBaseUrl` owns the organisation API base, and
+  `DbAdmin kb-cases --dataverse` sets `HttpClient.BaseAddress` from it before creating the source.
+  `DataverseClientTests` pins both the value and the wiring.
+- **Owner checklist wording and commands.** It now reports `SET` values rather than `READY` proofs,
+  says a set value is not a passed proof, requires `pk_test_` for the test-mode publishable key,
+  and its ready commands source the env file where they use its variables.
+- **Docs and script trim.** Removed the older duplicate "Trial launch", "Release images from a
+  registry" and "Corpus re-review sign-off" sections in favour of the Owner handover checks;
+  corrected the alert env mode, alert test unit and the registry/pull-host note. Removed the fake
+  `docker` wrapper from `scripts/rehearse-key-rotation.sh` and the unused `RMA_WEB_HOST` note from
+  `scripts/fake-stripe-webhook.sh`.
+- **Evidence.** Build with `-warnaserror` clean; OwnerHandoverTests, OperationsRunbookTests,
+  KbMarkReviewedTests, DataverseClientTests, CaseIngestionTests, AlertRoutingTests,
+  PrometheusAlertTests and TrialPreflightTests: 56 passed. `scripts/rehearse-key-rotation.sh`
+  passed all checks after the wrapper removal.
+
+### 2026-12-19 (full suite gate)
+
+- **Gate passed.** `scripts/verify-all.sh suite` on this branch: **1301 passed, 0 skipped, 0 failed**;
+  EF model check clean and dependency audit clean (`all requested gates passed`). It ran against the
+  throwaway PostgreSQL and browser volume in 1087 s (18 m 7 s) wall clock; the test run itself took
+  12.47 min.
+
+### 2026-12-20 (corpus signing proof through Compose)
+
+- **Real Compose proof.** `scripts/corpus-sign.sh --apply` ran against a throwaway Compose project
+  (`rma-corpus-sign-drill`) with a temporary corpus copy, a temporary env file, and the current
+  `migrate` image built from this working tree. The Compose `migrate` containers updated all 19
+  articles and rewrote `REVIEWED.sha256` with 19 lines; `scripts/corpus-review.sh` reported 19 ok,
+  0 changed, 0 new, 0 missing, 0 stale, and 0 malformed. The repository corpus and manifest stayed
+  unchanged, and the running `aienabledrma-prod` containers kept the same IDs and status. The proof
+  used `MSYS_NO_PATHCONV=1` and a Windows-style env-file path on this Git Bash host. The temporary
+  stack, image, and files were removed.
+
+### 2026-12-20 (local rehearsal drills and handover split)
+
+- **Corpus signing inside the local drill.** `scripts/local-owner-drill.sh` now signs a temporary
+  corpus copy through the Compose `migrate` service and checks it with `scripts/corpus-review.sh`;
+  `--skip-corpus` leaves it out. `scripts/corpus-sign.sh` converts paths for Git Bash and passes
+  `MSYS_NO_PATHCONV=1` and `--no-deps` to Compose. The temporary corpus project is removed before
+  key rotation so it releases the fixed network; the first quick run failed on that overlap and
+  the second passed all requested local owner drill checks (`--skip-pack --skip-restore`).
+- **Three extra local drills.** `scripts/rehearse-local-registry.sh` pushes the four images to a
+  throwaway local registry and pulls them through `deploy/compose.registry.yml`.
+  `scripts/rehearse-dataverse.sh` runs `migrate kb-cases --dataverse --report` against a fake
+  Dataverse token and incidents endpoint. `scripts/rehearse-stripe-api.sh` points
+  `reconcile-payments` and `audit-payments` at a fake Stripe PaymentIntents endpoint. All three use
+  throwaway Compose projects and clean up. `docker-compose.prod.yml` passes
+  `DATAVERSE_AUTHORITY_BASE_URL`, `DATAVERSE_ALLOW_LOCAL` and `STRIPE_API_BASE_URL`; DbAdmin
+  refuses `DATAVERSE_ALLOW_LOCAL` in Production and the fake drills run in Development.
+- **Evidence.** Real `rehearse-dataverse.sh` passed (`all fake Dataverse rehearsal checks passed`);
+  real `rehearse-stripe-api.sh` passed (`all fake Stripe API rehearsal checks passed`);
+  real `rehearse-local-registry.sh` passed (registry tags, pull through the override, revision
+  label and compose resolution); after fixing its image-cleanup loop it passed again and left no
+  registry container, images or network. Focused build with `-warnaserror` clean; focused tests
+  (LocalRehearsalTests, OwnerHandoverTests, OperationsRunbookTests, DataverseClientTests,
+  ExampleSettingsTests): 36 passed, 0 failed.
+- **Audit and branch split.** The handover work moves to its own `owner-handover` branch in
+  separate commits for owner configuration, helper scripts and drills, the registry cleanup fix,
+  and evidence.
+
+### 2026-12-20 (Dataverse authority allowlist and full suite gate)
+
+- **Production authority rule.** Production now accepts only `https://login.microsoftonline.com`
+  for `DATAVERSE_AUTHORITY_BASE_URL`, unless the host is in the new
+  `DATAVERSE_AUTHORITY_HOST_ALLOWLIST`. `DATAVERSE_ALLOW_LOCAL=true` still lets the local drill
+  use the fake endpoint. DbAdmin, Compose and `deploy/prod.env.example` pass the allowlist.
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after the change:
+  1311 passed, 0 skipped, 0 failed, 1153 s. Before the gate, focused tests passed (41 passed,
+  0 failed) and `scripts/rehearse-dataverse.sh` passed.
+
+### 2026-12-20 (fresh-eyes review of owner handover)
+
+- **Cut unused paths.** Removed the `DBADMIN_CMD` branch from `scripts/corpus-sign.sh` (Compose
+  is the only path), removed `--secret` from `scripts/fake-stripe-webhook.sh` (the secret comes
+  from `STRIPE_WEBHOOK_SECRET` only), trimmed the fake webhook to the payment-failed payload and
+  the record-only branch, and fixed `scripts/owner-checklist.sh --help` to exit 0.
+- **Shared rehearsal setup.** `scripts/rehearsal-lib.sh` now writes the synthetic env file and
+  builds/starts the throwaway database for the three extra drills. Their project names include
+  the shell PID, so concurrent runs cannot remove each other's resources. Fixed the duplicated
+  Dataverse sentence in `docs/operations.md`.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (LocalRehearsalTests,
+  OwnerHandoverTests, OperationsRunbookTests, DataverseClientTests, ExampleSettingsTests):
+  41 passed, 0 failed. `rehearse-dataverse.sh`, `rehearse-stripe-api.sh` and
+  `rehearse-local-registry.sh` passed. `local-owner-drill.sh --skip-pack --skip-restore` passed.
+  The local owner drill must run without `MSYS2_ARG_CONV_EXCL='*'` exported, because
+  `verify-proxy.sh` needs Git Bash path conversion for `docker cp`.
+
+### 2026-12-20 (full suite gate after rehearsal refactor)
+
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after the rehearsal
+  refactor and review cuts: 1311 passed, 0 skipped, 0 failed, 1058 s.
+
+### 2026-12-20 (full suite gate after validation helper sharing)
+
+- **Full suite gate.** `scripts/verify-all.sh suite` passed on `owner-handover` after sharing the
+  validation rules in `scripts/validation-lib.sh`: 1311 passed, 0 skipped, 0 failed, 990 s. A second
+  gate run after the record-only `progress.md` update passed the same way: 1311 passed, 0 skipped,
+  0 failed, 1009 s.
+
+### 2026-12-20 (owner handover brainstorm pass)
+
+- **Shared drill helpers.** `scripts/rehearsal-lib.sh` now owns `hostpath`, `rehearsal_check_tools`,
+  `rehearsal_wait_for_http` and an optional env-file target for `rehearsal_write_env`, and it runs a
+  script's extra cleanup after `compose down`. `scripts/local-owner-drill.sh` sources the library
+  and no longer defines its own path helpers; `scripts/rehearse-key-rotation.sh` uses the shared
+  init, env writer, cleanup, compose and finish helpers and has a PID-suffixed project name.
+- **Shared test helpers.** New `tests/AIEnabledRma.Tests/TestRepo.cs` owns `RepositoryRoot`,
+  `RepositoryText`, `Script`, `CopyDirectory`, `CountOccurrences`, `MakeExecutable` and `RunScript`.
+  `OwnerHandoverTests`, `LocalRehearsalTests`, `TrialPreflightTests` and `DataverseClientTests` use
+  it instead of local copies.
+- **Real Dataverse validation in the checklist.** `DbAdmin validate-dataverse` checks the
+  `DATAVERSE_*` settings offline through `DataverseOptions.Validate()` and shares the setting
+  reader with `kb-cases`. `scripts/owner-checklist.sh` check 5 calls it in the built `migrate`
+  image, lists every missing value for each check in order, and no longer prints `first missing`.
+- **Reliable proxy wait.** `scripts/verify-proxy.sh` waits for the published HTTPS port before
+  copying the root certificate, retries the copy with the last `docker cp` error in the failure
+  message, and converts the certificate path for Docker and curl. It passed normally and with
+  `MSYS2_ARG_CONV_EXCL='*'` set.
+- **Owner request and status view.** `docs/owner-request.md` now links each check to its section
+  in `docs/operations.md` instead of repeating values. New `scripts/handover-status.sh` lists the
+  six open owner checks and the latest recorded pass for each local drill in `progress.md`.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests,
+  TrialPreflightTests, LocalRehearsalTests, OperationsRunbookTests, ExampleSettingsTests,
+  HostedProviderEvalTests, DataverseClientTests): 50 passed, 0 failed. `scripts/rehearse-key-rotation.sh`
+  passed and cleaned up; `scripts/local-owner-drill.sh --skip-pack --skip-restore` passed with
+  `scripts/verify-proxy.sh`, `scripts/corpus-sign.sh` signing 19 articles in a temporary copy, and
+  the key rotation rehearsal, then cleaned up; `scripts/rehearse-local-registry.sh` passed and
+  cleaned up. Direct `DbAdmin validate-dataverse` runs exited 0 for valid Production settings and
+  1 for an http `DATAVERSE_BASE_URL`.
+- **Fresh-eyes review.** Cut the dead trial-preflight fallback in `scripts/owner-checklist.sh`, the
+  unused bash check in `scripts/local-owner-drill.sh`, the repeated authority parse and duplicate
+  user-info check in `DataverseOptions.Validate()`, and the `proof`/`ok` alternatives in
+  `scripts/handover-status.sh` (every drill entry says `passed`). Fixed the stale
+  `scripts/fake-stripe-webhook.sh` examples and the handover status row in the launch checklist.
+  Focused tests: 50 passed, 0 failed; `scripts/local-owner-drill.sh --skip-pack --skip-restore`
+  passed and cleaned up.
+- **Gate:** `suite` 1314 passed, 0 skipped, 0 failed, all gates passed, 2004 s (xUnit 23.77 min);
+  the dependency audit is clean. The first run was stalled by a runner restart and ended with 1312
+  passed and 2 `WebWizardTests` timed out on canceled requests; the rerun passed both in 5 s and
+  1 s, so the failures came from the stall, not from the code. A second run on the same tree
+  passed cleanly: `suite` 1314 passed, 0 skipped, 0 failed, all gates passed, 1206 s (xUnit
+  11.98 min); the dependency audit is clean.
+
+### 2026-12-20 (handover status, checklist and second-host pass)
+
+- **Status shows the real state.** `scripts/owner-checklist.sh --state` prints one line per check,
+  `<number> SET|OPEN`, and `scripts/handover-status.sh` reads it for the env file (`--env-file`,
+  default `prod.env`). Each owner check now shows `(values set)`, `(values missing)` or `closed`
+  with the heading that recorded it. A check closes when a `progress.md` entry says
+  `Owner check <n> closed`, and the runbook gives the entry format.
+- **One check at a time.** `scripts/owner-checklist.sh --only <n>` runs and prints only check n;
+  for check 2 it prints the note that check 1 comes first. A bad number exits 2.
+- **Generic runbook links test.** `OwnerHandoverTests` reads every `operations.md#...` link in
+  `docs/*.md` and `README.md` and fails when no heading produces that anchor. The owner-request
+  test now takes the six section anchors from the runbook headings instead of a hardcoded list.
+- **One command for all local drills.** `scripts/local-owner-drill.sh` now runs
+  `scripts/rehearse-local-registry.sh`, `scripts/rehearse-dataverse.sh` and
+  `scripts/rehearse-stripe-api.sh` after the key-rotation rehearsal; `--skip-extra` leaves them
+  out.
+- **Second-host rotation proof.** `scripts/rehearse-local-registry.sh` starts a second pack from
+  the pulled registry images, applies migrations and proves a rotated `RMA_OPERATIONS_KEY`: the new
+  key answers 200 on `/metrics` and the old key 404. The shared `rehearsal_http_status` and
+  `rehearsal_wait_web_ready` helpers now live in `scripts/rehearsal-lib.sh` and serve both drills.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests,
+  TrialPreflightTests, LocalRehearsalTests, OperationsRunbookTests, ExampleSettingsTests,
+  HostedProviderEvalTests, DataverseClientTests): 54 passed, 0 failed. `scripts/rehearse-local-registry.sh`
+  passed and cleaned up; `scripts/local-owner-drill.sh --skip-pack --skip-restore`   passed with
+  `scripts/verify-proxy.sh`, `scripts/rehearse-key-rotation.sh`, the local registry, fake Dataverse
+  and fake Stripe API rehearsals, then cleaned up.
+
+### 2026-12-21 (fresh-eyes review of handover changes)
+
+- `scripts/handover-status.sh` now ends a `###` entry body at the next level 1 to 3 heading, so a
+  later `##` section cannot close a check or credit a drill by leak. It counts values set only for
+  open checks. The runbook says the closed record needs a `###` entry.
+- `scripts/owner-checklist.sh` builds the selected check list once, instead of repeating the
+  `--only` guard in three loops.
+- Tests: the status test asserts the `(values missing)` suffix in one loop, and its progress fixture
+  has a later `##` section to guard the heading boundary. Removed a stale `first missing` check.
+- Evidence: `bash -n` on the changed shell scripts is clean; focused build with `-warnaserror`
+  clean; focused tests (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests): 25
+  passed, 0 failed. `scripts/handover-status.sh --env-file deploy/prod.env.example` prints six open
+  checks and 9 of 9 local drills with a recorded pass.
+
+### 2026-12-21 (owner-handover suite gate after status and drill changes)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current owner-handover working tree:
+  1318 passed, 0 skipped, 0 failed, all requested gates passed. xUnit time 15.87 min (952 s); wall
+  time 1960 s (32 min 40 s); solution build 6 min 19 s; the dependency audit is clean. No failure
+  needed a fix. Log: `/tmp/rma-suite-final.log`.
+
+### 2026-12-21 (handover follow-ups: live state, preflight, docs guards, gate log, alert route)
+
+- **Runbook state follows real state.** The Owner handover section no longer says six checks are
+  still open and its table has no hardcoded State column; it names `scripts/handover-status.sh` as
+  the source of the current state. A test keeps hardcoded state out of the section.
+- **Second-host preflight and copyable steps.** Check 6 now has a "Second-host preflight" block
+  that runs `scripts/trial-preflight.sh prod.env` and checks the registry override, then copyable
+  commands for all five rotations with the old key kept for the 200/404 proof.
+- **Ready progress entry.** `scripts/owner-checklist.sh --only <n>` prints a ready `### <date>
+  (owner check <n> closed)` entry when check n has its values set; the full run points to it.
+- **Docs link and script guards.** `OwnerHandoverTests` now checks every relative link in
+  `docs/*.md` and `README.md` points at a file and heading, and every `scripts/*.sh` the docs name
+  exists. The new guard found a dead `#security-model` anchor in `README.md`; it now points at
+  `#security-model-of-the-wizard`.
+- **Drill list guard.** A test reads the drills array from `scripts/handover-status.sh` and fails
+  when a listed script is missing, a `scripts/rehearse-*.sh` is not listed, or a listed drill is
+  not run by `scripts/local-owner-drill.sh`. The status test reads the same list.
+- **Gate wall time and log path.** `scripts/verify-all.sh` copies its output through `tee` to
+  `VERIFY_ALL_LOG` (default a new file under `artifacts/`) and prints `wall time: <n> s; log: <path>` on pass
+  and fail. `docs/mcp.md` names the variable.
+- **Local alert-route proof.** `scripts/local-owner-drill.sh` now posts a systemd failure alert
+  with `scripts/alert-webhook.sh rma-backup.service` to its local receiver and checks the
+  receiver log for the POST to `/alerts/rma`, without an owner account.
+- **Evidence.** `bash -n` clean on the changed scripts; focused build with `-warnaserror` clean;
+  focused tests (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests):
+  47 passed, 0 failed. `scripts/local-owner-drill.sh --skip-pack --skip-restore --skip-corpus
+  --skip-extra` passed the proxy, signed Stripe event and alert-route checks, then exceeded the
+  280 s tool timeout in the key-rotation rehearsal and was stopped; its leftover receiver
+  container was removed. `VERIFY_ALL_LOG=/tmp/verify-all-test.log ./scripts/verify-all.sh bogus`
+  exited 1, printed `wall time: 1 s; log: /tmp/verify-all-test.log`, and wrote the output to the
+  log. The full suite gate was not run for these follow-ups.
+
+### 2026-12-21 (fresh-eyes review of handover follow-ups)
+
+- **Cuts.** `scripts/owner-checklist.sh` now always prints the `--only` progress-entry hint (it was
+  missing when all six checks had values set). Check 6 preflight drops `git log` and
+  `docker compose version`; `scripts/verify-all.sh` no longer converts a relative log path. Tests
+  lost brittle wording and internal-line checks, and the check 6 test reads the step comments.
+  Fixed paragraph wraps in `docs/operations.md` and `README.md`.
+- **Evidence.** `bash -n` clean; `scripts/verify-all.sh bogus` exited 1 and printed wall time and
+  log path; focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests,
+  LocalRehearsalTests, OperationsRunbookTests, GateScriptTests): 47 passed, 0 failed.
+
+### 2026-12-21 (full suite gate for handover follow-ups)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current owner-handover working tree:
+  1324 passed, 0 skipped, 0 failed, all requested gates passed. xUnit time 31.74 min (1905 s);
+  wall time 3365 s (56 min 5 s); the dependency audit is clean. No failure needed a fix.
+  Log: `/tmp/rma-suite-followups.log`.
+
+### 2026-12-21 (handover follow-up ideas)
+
+- **Owner check 1.** Still blocked on real owner values; nothing was fabricated or recorded.
+- **Scheduled local rehearsals.** New `.github/workflows/local-rehearsals-scheduled.yml` runs
+  `scripts/local-owner-drill.sh --skip-pack --skip-restore` weekly (Wednesdays 05:17 UTC) and on
+  demand. `nightly-alert` watches it with the other scheduled workflows; the watchdog allows 192
+  hours.
+- **Gate logs under `artifacts/`.** `scripts/verify-all.sh` now writes its default log under
+  `artifacts/` (ignored by git); `VERIFY_ALL_LOG` still overrides it. `docs/mcp.md` follows.
+- **Close helper.** New `scripts/close-owner-check.sh <n> --proof "<text>"` appends a valid
+  `(owner check <n> closed)` entry to `progress.md` and checks that `scripts/handover-status.sh`
+  lists the check as closed. `scripts/owner-checklist.sh --only` names the helper.
+- **Second-host preflight.** New `scripts/second-host-preflight.sh` checks `RMA_IMAGE_REGISTRY`,
+  `RMA_IMAGE_TAG`, the trial preflight and the registry override resolve. Check 6 names it.
+- **Stale passes and strict mode.** `scripts/handover-status.sh` marks passes older than 30 days
+  as stale (`--max-age-days <n>`, `--today <date>`) and `--strict` exits 1 while a check is open,
+  a drill has no record or a pass is stale.
+- **Ready drill entry.** `scripts/local-owner-drill.sh` prints a ready `progress.md` entry on
+  success.
+- **Evidence.** `bash -n scripts/*.sh` and `git diff --check` clean; focused build with
+  `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests,
+  OperationsRunbookTests, GateScriptTests, NightlyAlertWorkflowTests): 56 passed, 0 failed,
+  0 skipped. `scripts/verify-all.sh bogus` exited 1 and wrote its default log under
+  `artifacts/`. The full suite gate and the local-owner drill were not rerun for this pass.
+
+### 2026-12-21 (fresh-eyes review of handover follow-ups, second pass)
+
+- **Cuts.** `scripts/handover-status.sh` lost `--today` and `--max-age-days`; the stale limit is a
+  fixed 30 days. `scripts/close-owner-check.sh` lost `--date` and the `--check` alias. The duplicate
+  manual preflight block is gone from the "Second-host preflight" section of `docs/operations.md`.
+  Tests now build dates from the real UTC date. Fixed the `restore-drill-scheduled` indent in
+  `.github/workflows/nightly-alert.yml`.
+- **Evidence.** `bash -n` and `git diff --check` clean; focused build with `-warnaserror` clean;
+  focused tests (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
+  NightlyAlertWorkflowTests): 56 passed, 0 failed, 0 skipped.
+- **Full suite gate attempts.** Both stopped with Docker's `error waiting for container: unexpected
+  EOF` while the engine returned 500 errors: 855 passed then 440 passed, 0 failed. Logs:
+  `artifacts/verify-all-20261221T185252Z-703927.log` (5388 s) and
+  `artifacts/verify-all-20261221T202425Z-755790.log` (3499 s). A full run on the final tree is open.
+
+### 2026-12-22 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current working tree: 1328 passed,
+  0 skipped, 0 failed, all requested gates passed. The dependency audit is clean. No failure
+  needed a fix. Wall time 1968 s (32 min 48 s). It replaces the two Docker-failed attempts above.
+  Log: `artifacts/verify-all-20261222T004540Z-762873.log`.
+
+### 2026-12-22 (handover review fixes and local drill pass)
+
+- **Review fixes.** `scripts/handover-lib.sh` holds the one drill list and the `progress.md`
+  heading rules. `scripts/handover-status.sh` counts a drill pass only when the drill name and
+  `passed` are in the same sentence without a failure word, and marks a heading with no valid date
+  or a future date as stale. `scripts/close-owner-check.sh` reads `--proof -` from stdin and
+  checks the entry on a temporary copy before it changes `progress.md`.
+  `scripts/owner-checklist.sh` uses the UTC date, lists the articles that still name `docs-team`
+  for check 4, and prints the closing proof command and what to look for with `--only`.
+  `scripts/second-host-preflight.sh` rejects a trailing or empty registry path part. The rotation
+  steps in `docs/operations.md` pipe the `ALTER ROLE` SQL to `psql` on stdin, so the password is
+  not in a command line and a pasted block does not stall. The scheduled
+  workflow comment ties the weekly cron to the 192-hour watchdog and records the measured drill
+  wall time.
+- **Tests.** `OwnerHandoverTests` runs `handover-status.sh` on a temp file for the false-credit,
+  undated, future and partial-run cases, runs `second-host-preflight.sh` on bad registry paths,
+  and covers the stdin proof and the check 4 article list. Source-string tests were cut from
+  `OwnerHandoverTests` and `LocalRehearsalTests` where the scripts can run. The drill list guard
+  reads `scripts/handover-lib.sh`.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
+  NightlyAlertWorkflowTests): 58 passed, 0 failed, 0 skipped.
+  `scripts/local-owner-drill.sh --skip-pack --skip-restore` passed: all requested local owner
+  drill checks passed (wall 954 s, rc 0). `scripts/handover-status.sh --env-file
+  deploy/prod.env.example` shows 9 of 9 local drills with a recorded pass. The full suite gate was
+  not rerun for this pass.
+
+### 2026-12-22 (fresh-eyes review of handover review fixes)
+
+- **Cuts.** `scripts/handover-lib.sh` has one closing-heading helper that takes the check number
+  instead of a generic needle and pattern. `scripts/close-owner-check.sh` drops the status check
+  after the append; the temporary-copy check already proves the entry. `scripts/owner-checklist.sh`
+  no longer stores a proof copy for checks 2, 3 and 5 that equals the command; `--only` falls back
+  to the command. The rotation blocks in `docs/operations.md` read the new database password with
+  `sed` into a lowercase shell variable and pipe the SQL to `psql` on stdin, so the password is not
+  exported or put in a command line. Tests cover the heredoc form and reject `psql -c`.
+- **Evidence.** `bash -n scripts/*.sh` and the heredoc snippet clean; focused build with
+  `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests,
+  OperationsRunbookTests, GateScriptTests, NightlyAlertWorkflowTests): 58 passed, 0 failed,
+  0 skipped. The full suite gate was not rerun for this pass.
+
+### 2026-12-22 (handover brainstorm: safe close, fast status, weekly record)
+
+- **Safe close.** `scripts/close-owner-check.sh` refuses a proof that looks like a key, token or
+  long value (`sk_`, `whsec_`, `Bearer`, `TOKEN=`, 32 or more hex characters, 40 or more base64
+  characters) and folds line breaks onto one line. It checks the entry with
+  `scripts/handover-status.sh --closed-only`, so it no longer runs `scripts/owner-checklist.sh`
+  twice. `--env-file` is gone from the close helper.
+- **Fast status.** `scripts/handover-status.sh` adds `--fast` (value shapes only: no corpus review
+  or Dataverse validator) and `--closed-only` (closed or open record only). The default stays the
+  full check.
+- **Workflow record.** `scripts/local-owner-drill.sh` prints one `passed` line for each drill it
+  ran. The weekly `local-rehearsals-scheduled` workflow writes that ready entry into the run
+  summary; a person pastes it into `progress.md` because the workflow has read-only permission.
+  `progress.md` keeps older drill records as history; a pass turns stale 30 days after its heading
+  date and a new pasted entry refreshes it.
+- **Registry and request.** `scripts/second-host-preflight.sh` rejects `.` and `..` path parts,
+  uppercase repository parts and a registry with no path. `docs/owner-request.md` has a neutral
+  title and points to `scripts/handover-status.sh` for current state.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
+  NightlyAlertWorkflowTests): 60 passed, 0 failed, 0 skipped. `scripts/verify-all.sh suite` exited
+  0 on the current tree: 1332 passed, 0 skipped, 0 failed, audit clean, wall time 975 s (16 min
+  15 s). Log: `artifacts/verify-all-20261222T032659Z-814870.log`.
+
+### 2026-12-22 (fresh-eyes review of the handover follow-up commits)
+
+- **Cuts.** `scripts/second-host-preflight.sh` checks the registry path with one regular
+  expression that rejects empty, `.`, `..` and uppercase parts, instead of a regex plus an IFS
+  loop. The stale `registry_is_valid` special cases for the host stay.
+- **Pass rule.** `scripts/handover-lib.sh` treats `not pass` like `not passed`, so a sentence such
+  as "passed the first step but did not pass the last" does not count as a drill pass.
+- **Tests.** `LocalRehearsalTests` again checks that the extra rehearsals use throwaway projects
+  and fake endpoints, and that the temporary corpus project releases its fixed network before
+  key rotation starts. The stale/strict test reads the drill count instead of hard-coding 9.
+  `progress.md` has the missing blank line between two entries.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, OperationsRunbookTests, GateScriptTests,
+  NightlyAlertWorkflowTests): 61 passed, 0 failed, 0 skipped. The full suite gate was not rerun
+  for this pass.
+
+### 2026-12-22 (owner request wording follows real state)
+
+- **Owner request.** `docs/owner-request.md` no longer says "open items": the reply checklist now
+  asks the owner to answer every check that `scripts/handover-status.sh` lists as open. The test
+  rejects "open items" and requires that wording. All six checks are currently open and no check
+  is closed in `progress.md`.
+- **Evidence.** Focused build with `-warnaserror` clean;   `OwnerHandoverTests`: 26 passed, 0 failed,
+  0 skipped. The full suite gate was not rerun for this pass.
+
+### 2026-12-22 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the current tree (`9c82b2a`): **1333 tests
+  passed, 0 failed, 0 skipped**; the dependency audit is clean. Wall time 931 s (15 min 31 s).
+  Log: `artifacts/verify-all-20261222T042721Z-816326.log`.
+
+### 2026-12-22 (handover follow-up batch: review holes, docs, alert, workflow test)
+
+- **Review holes.** `scripts/handover-lib.sh` rejects a drill sentence that says skip or skipped
+  (option names like `--skip-pack` still count as a pass). `scripts/close-owner-check.sh` refuses a
+  proof that names another closed owner check and rejects AIza, AKIA, GitHub, Slack and JWT key
+  shapes. `scripts/handover-status.sh` honours `--strict` with `--closed-only` and shares one
+  owner-check print loop. `scripts/second-host-preflight.sh` rejects empty, leading or trailing
+  hyphen or dot host labels and non-numeric ports.
+- **Docs check 6.** `docs/operations.md` check 6 now points at the section 5 rotation steps and no
+  longer sources `prod.env` or repeats the five rotation commands; the old and new operator key
+  proof stays.
+- **Stale drill alert.** `scripts/nightly-alert.sh watchdog` opens an issue when `progress.md` has
+  no fresh pass for any local drill (missing, older than 30 days, undated or future) and closes it
+  when a fresh pass is recorded.
+- **Workflow test.** `GateScriptTests` runs the weekly workflow's summary shell from the YAML with
+  success and failure outcomes and checks the extracted ready entry.
+- **Trimmed tests.** `OwnerHandoverTests` checks field names and commands instead of repeating long
+  prose snippets.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests
+  (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests): 63 passed, 0 failed, 0 skipped. The full suite gate was started, but the
+  runner restarted mid-run; the surviving container then recorded BrowserChatTests timeouts and
+  the gate did not finish. The Docker daemon became unresponsive afterwards, so the gate was not
+  rerun.
+
+### 2026-12-23 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `a6bc1fa`: **1335 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 950 s (15 min 50 s). Log:
+  `artifacts/verify-all-20261222T234923Z-910250.log`.
+- **Docker state.** Docker Desktop was stopped when this pass started; it was started and the
+  daemon answered as 29.9.3. Two earlier runs on the same tree exited 125 when the Docker engine
+  restarted mid-run (`error waiting for container: unexpected EOF`) at 679 and 333 tests passed
+  with 0 failed; the gate record above is from the third run.
+
+### 2026-12-23 (handover follow-up review cleanup)
+
+- **Shared stale rule.** `scripts/handover-lib.sh` now owns `handover_pass_stale_reason`;
+  `scripts/handover-status.sh` and `scripts/nightly-alert.sh` call it instead of repeating the
+  30-day, undated and future-date checks. The skip words are a second `s !~` clause in the pass
+  check.
+- **Smaller guards.** `scripts/second-host-preflight.sh` validates the host and optional port in
+  one pattern. `scripts/close-owner-check.sh` says "an owner check" in the cross-check refusal and
+  also catches `ASIA` keys and other Slack token prefixes.
+- **Runbook.** Check 6 now says to recreate with `$COMPOSE up -d --no-build --wait <service>`
+  where section 5 calls `scripts/prod-up.sh`. The operator key in the smoke, section 5 and check 6
+  proofs goes to curl on stdin (`-H @-`), so it is not in the command line.
+- **Tests.** `GateScriptTests` uses `TestRepo.RunScript` (new optional working directory) instead
+  of its own `RunShell` helper; the runbook test checks the stdin header form, and the close test
+  covers the wider secret guard.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests): 63 passed, 0 failed, 0 skipped. The full suite gate was not rerun
+  after this review pass.
+
+### 2026-12-23 (handover follow-ups: portable dates, env file guards, reports and helpers)
+
+- **Status and alerts.** `scripts/handover-status.sh` accepts `--today <YYYY-MM-DD>` to pin the
+  pass age check and `--format json` for one machine-readable object. The fixed 2026-12-21 status
+  test pins `--today 2026-12-22`. `scripts/nightly-alert.sh` names the configured progress log in
+  the stale-pass issue title and body instead of hardcoding `progress.md`. Date parsing in
+  `scripts/handover-lib.sh` and `scripts/nightly-alert.sh` tries GNU `date -d` and falls back to
+  BSD and macOS `date -j` or `date -r`.
+- **Env file guards.** `scripts/validation-lib.sh` gains git-tracking and other-user access
+  checks. `scripts/trial-preflight.sh` fails when `prod.env` or the alert env file is tracked by
+  git or accessible to other users.
+- **Closing and recording.** `scripts/close-owner-check.sh` lists the owner checks still open in
+  order and warns when check 2 closes while check 1 is open. `scripts/record-drill-pass.sh`
+  appends the ready drill pass entry from a saved `drill.log` (or stdin) after checking the
+  success line, the drill names and the 30-day freshness rule on a temporary copy.
+- **Final report.** `scripts/handover-report.sh` prints closed checks with their proofs, open
+  checks with value state and local drills; `--record` appends the `owner handover complete`
+  entry only when handover is ready.
+- **Runbook and README.** Check 1 and the launch-checklist Stripe row read values from `prod.env`
+  with `sed` instead of sourcing it. The runbook and README describe the new options, scripts and
+  env file rules.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. One earlier
+  parallel focused run had a transient failure in an existing handover-status test and passed on
+  rerun. The full suite gate was not rerun after this pass.
+
+### 2026-12-23 (full suite gate on the handover follow-up tree)
+
+- **First run failed on `9dbde78`.** `scripts/verify-all.sh suite` exited 1: 1339 tests passed,
+  1 failed (`OwnerHandoverTests.The_handover_report_prints_closed_and_open_checks_and_records_only_when_ready`),
+  0 skipped. Wall time 1206 s (20 min 6 s). Log:
+  `artifacts/verify-all-20261223T031738Z-955209.log`. The script `scripts/handover-report.sh`
+  held an apostrophe inside a single-quoted `printf` string, so bash stopped at end of file with
+  exit 2.
+- **Fix.** Commit `bc29771` rewords that sentence to "the closing proof of each check".
+  `bash -n scripts/*.sh` is clean. Focused `OwnerHandoverTests`: 30 passed, 0 failed, 0 skipped.
+- **Interrupted run.** One gate started after the fix exited 125 after 162 s with "error waiting
+  for container: unexpected EOF" (the Docker engine restarted mid-run). Log:
+  `artifacts/verify-all-20261223T034038Z-958603.log`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `bc29771`: **1340 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1871 s (31 min 11 s). Log:
+  `artifacts/verify-all-20261223T034332Z-958793.log`.
+
+### 2026-12-23 (fresh-eyes review of 9dbde78)
+
+- **JSON output.** `json_escape` in `scripts/handover-status.sh` now escapes with `perl JSON::PP`, the same writer `scripts/nightly-alert.sh` uses. Bash pattern replacement did not double backslashes on Git Bash, so `C:\backup` came out as a `\b` escape that parsed to a backspace. `--format json` now exits 2 when perl is missing. The JSON test now covers a quote, a backslash and a tab in a proof.
+- **Record guard.** `scripts/handover-report.sh --record` ignores CR when it checks `progress.md` for an existing record for the day, so a CRLF log does not get a second record. The report test covers a CRLF log.
+- **Env file access.** `file_is_other_accessible` in `scripts/validation-lib.sh` now runs `stat -L`, so a symlink is checked through to its target. The preflight test covers a symlink to a private env file.
+- **Test helper.** `TestRepo.RunCommand` and `RunScript` now share one private process runner. Behavior is unchanged.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests, OperationsRunbookTests, TrialPreflightTests): 72 passed, 0 failed, 0 skipped. Host Git Bash JSON output parsed with `perl JSON::PP` and kept the backslash and quote. The full suite gate was not rerun after this pass.
+
+### 2026-12-23 (full suite gate on the review tree)
+
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `1f994af`: **1340 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 981 s (16 min 21 s). Log:
+  `artifacts/verify-all-20261223T163122Z-969870.log`.
+
+### 2026-12-23 (handover next, dry-run, since options and review cuts)
+
+- **Changes.** `scripts/handover-status.sh --next` prints the first open check and the
+  `scripts/owner-checklist.sh --only <n>` command to run. `scripts/close-owner-check.sh --dry-run`
+  prints the entry and leaves `progress.md` unchanged. `scripts/handover-report.sh --since <day>`
+  shows only checks closed on or after that day. The cut: `scripts/owner-checklist.sh` no longer
+  has the `--reviewer` option, which no script, test or doc used. The weekly drills workflow now
+  prints from the drill success line through the ready entry, so
+  `scripts/record-drill-pass.sh` can read the saved block. `docs/operations.md`, `README.md` and
+  `docs/owner-request.md` describe the new options; `docs/operations.md` and `README.md` also say
+  that `--format json` needs `perl`.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 76 passed, 0 failed, 0 skipped. New tests cover
+  `--next`, `--dry-run`, `--since` and one end-to-end path that closes all six checks, records the
+  drill passes, passes `--strict` and appends the final record.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `ab750fc`: **1344 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 4363 s (1 h 12 min 43 s). Log:
+  `artifacts/verify-all-20261223T194713Z-986941.log`. Another project's gate ran on the same
+  machine at the same time, so this run was slower than earlier gates.
+
+### 2026-12-23 (review fixes for the handover options)
+
+- **Changes.** Review findings fixed: `scripts/handover-report.sh` rejects `--since` with
+  `--record` (exit 2), so an appended record cannot hide earlier checks. A closure with no valid
+  heading date stays shown under `--since` and is counted. `scripts/handover-lib.sh` has one
+  `handover_heading_date` helper for the stale rule and the report.
+  `scripts/close-owner-check.sh --dry-run` shows the check 2 order warning.
+  `scripts/handover-status.sh --next` rejects `--closed-only`, `--format json` and `--strict`.
+  The weekly drills workflow and `docs/operations.md` tell the owner to copy only the lines inside
+  the block. `docs/operations.md` notes that `scripts/handover-status.sh` is a live view and is not
+  copied into `progress.md`. Tests cover the new guards, the undated closure and the dry-run
+  warning; the dry-run test and the end-to-end path do not depend on one UTC day.
+- **Evidence.** `bash -n scripts/*.sh` clean; focused build with `-warnaserror` clean; focused
+  tests (OwnerHandoverTests, LocalRehearsalTests, GateScriptTests, NightlyAlertWorkflowTests,
+  OperationsRunbookTests, TrialPreflightTests): 76 passed, 0 failed, 0 skipped. Host Git Bash
+  checks: `--since --record` exit 2, `--next --strict` exit 2, dry-run check 2 prints the warning
+  and leaves the file unchanged, undated closure shown under `--since`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `6a49b22`: **1344 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1416 s (23 min 36 s). Log:
+  `artifacts/verify-all-20261223T224753Z-1085818.log`.
+### 2026-12-24 (nine ranked follow-ups and PR check fixes)
+
+- **Changes.** Nine follow-ups: `scripts/verify-all.sh` now runs `suite`, `auth`, `images`,
+  `restore`, `secrets` and `release`; `scripts/with-age.sh` pins the SHA-256 of the three age
+  v1.4.0 archives; release evidence workflow, manifest, SBOM upload and optional cosign signing;
+  Dependabot Docker ecosystems for the four Dockerfiles; CodeQL workflow for C# and
+  JavaScript/TypeScript; AI provider daily cap and circuit breaker with `rma_chat_refusals_total`
+  and the `RmaProviderCallsRefused` alert; TLS certificate expiry check in the nightly watchdog;
+  request IDs through Web, MCP, RAG, triage refusals and MCP tool calls with the `AddRequestIds`
+  migration; four CI test shards behind the required `build-and-test` aggregate job. Also fixed
+  the PR #27 check failures: updated the aspnet:10.0 base digest to the image with the fixed
+  shadow-utils package, and made the Prometheus work directory readable by promtool. Tests
+  normalize raw-string env files to LF for Linux preflight checks, and the scope mutation filter
+  includes the new tests that construct `ScopeGuard`.
+- **Evidence.** Focused Release build with `-warnaserror` clean; targeted tests for the fixes
+  pass; `scripts/verify-alerts.sh` exit 0; `scripts/test-shard.sh` splits the real
+  `--list-tests` output into 35/36/35/35 classes with no missing or duplicate class; CodeQL SHA
+  and age checksums checked against GitHub.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `dcc1aea`: **1410 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 1018 s (16 min 58 s). Log:
+  `artifacts/verify-all-20261224T023227Z-1573.log`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on `dcc1aea`: 491 commits scanned, no leaks
+  found. Wall time 28 s. Log: `artifacts/verify-all-20261224T024936Z-1522.log`.
+
+### 2026-12-24 (review fixes and fresh gates)
+
+- **Review fixes.** Closed gaps found in the follow-up review: local `image-scan` gate, CodeQL
+  watchdog entry, release tag and image revision label checks, request-id indexes, refusal alert
+  threshold of five in 15 minutes, breaker generation tokens, browser install only on its shard,
+  and the `with-age.sh`, test environment and stale gate-list assertions.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `205d746`: **1412 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean. Wall time 970 s (16 min 10 s). Log:
+  `artifacts/verify-all-20261224T032701Z-1632.log`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on `205d746`: 493 commits scanned, no leaks
+  found. Wall time 30 s. Log: `artifacts/verify-all-20261224T034317Z-1142.log`.
+
+### 2026-12-24 (follow-ups: request timeline, watchdog, release evidence)
+
+- **Follow-ups.** Added the request timeline, the watchdog self-check, the production config drift
+  test, the release manifest verify mode with provenance attestation and a signed-tag helper, the
+  Trivy and layer cache reuse in the image scan, and the README layout row for `AIEnabledRma.Http`.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on `bae1650` plus the uncommitted follow-up
+  changes: **1432 tests passed, 0 failed, 0 skipped**; the dependency audit is clean. Suite time
+  12.29 min.
+- **Gate:** `scripts/verify-all.sh image-scan` exited 0 on the same tree: the four images (web,
+  mcp, rag, dbadmin) carry no HIGH or CRITICAL vulnerability with a published fix, and their SBOMs
+  are in `artifacts/sbom/`.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 495 commits scanned, no
+  leaks found. Wall time 27 s.
+- **Combined log:** `artifacts/verify-all-20261224T043325Z-475.log` (three gates, exit 0, wall time
+  1484 s).
+
+### 2026-12-24 (brainstorm follow-ups: attestation verify, dry run, watchdog clear, secrets, rollback, provenance, cache, timeline JSON)
+
+- **Follow-ups.** The release workflow now verifies every attestation with `gh attestation verify`,
+  and its `dry_run` input builds, attests and verifies the files on disk without touching a
+  release. `release-manifest.sh --verify` also checks the provenance block (builder, repository,
+  workflow run URL). A successful watchdog run clears both its failed-run issue and its own
+  missing-run issue. `DATAVERSE_CLIENT_SECRET`, `SMTP_USERNAME` and `SMTP_PASSWORD` are classified
+  in `ExampleSettingsTests`, and `ProductionConfiguration` refuses the SMTP placeholders by name.
+  `MigrationRollbackTests` rolls back and re-applies whatever the newest migration is, with the
+  request-id column and index check kept separately. The Trivy database cache uses one key per
+  ISO week, so the cache history stays bounded. `DbAdmin request-timeline <id> --json` writes the
+  same rows as one compact object.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 on the working tree with these changes:
+  **1437 tests passed, 0 failed, 0 skipped**; the dependency audit is clean. Suite time 32.35 min.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 503 commits scanned, no
+  leaks found.
+- **Combined log:** `artifacts/verify-all-20261224T191657Z-1715.log` (suite and secrets, exit 0,
+  wall time 2526 s).
+
+### 2026-12-24 (code review fixes: manifest verification, nightly clear, timeline arguments, shard parsing)
+
+- **Review fixes.** Closed the code review findings on `follow-ups-9`:
+  - `scripts/release-manifest.sh --verify` now requires each image to name `rma-scan-<name>:local`
+    with a `sha256:` 64-hex ID and a 64-hex SBOM hash. A GitHub Actions manifest must use the
+    `push` or `workflow_dispatch` event, the tag ref `refs/tags/<tag>`, a numeric run id and
+    attempt, and a run URL that matches the repository and run id. The release workflow pins
+    `GITHUB_REF` to the tag ref on the manifest write step, so a manual run records the tag ref.
+  - The nightly-alert clear step runs only on a scheduled run and passes `RUN_URL`, `RUN_ID` and
+    `RUN_HEAD`, so the closing comment names the recovery run. The watchdog script skips its own
+    stale check on a scheduled run, where that clear step owns the recovery, so it does not open
+    and close the missing-run issue in the same run. A manual run still checks the schedule itself.
+  - `DbAdmin request-timeline` argument parsing moved to `RequestTimelineReport.ParseArguments`
+    and has a test: `--json` in any order, a mistyped `--` flag, a missing or invalid id.
+    `RequestId.IsAccepted` uses `\z`, so a trailing newline is refused. Removed the pass-through
+    `RequestTimelineReport.IsAccepted`.
+  - `scripts/test-shard.sh` refuses a test-name line it cannot parse instead of skipping it.
+  - `MigrationRollbackTests` no longer pins the request-id migration as the newest migration.
+  - README and `docs/operations.md` state the manifest provenance rules exactly.
+  - Workflow tests extract the step block they assert on, and the release dry-run guards are
+    asserted per step. `release-evidence.yml` uses CRLF in the working tree like its siblings.
+- **Focused tests:** 59 tests in the six affected classes passed in Docker with PostgreSQL.
+- **Gate:** `scripts/verify-all.sh suite` exited 0 with these changes: **1440 tests passed,
+  0 failed, 0 skipped**; the dependency audit is clean. Test time 14.95 min.
+- **Gate:** `scripts/verify-all.sh secrets` exited 0 on the same tree: 510 commits scanned, no
+  leaks found.
+- **Combined log:** `artifacts/verify-all-20261224T220011Z-1139.log` (suite and secrets, exit 0,
+  wall time 1223 s).
+### 2026-12-25 (follow-ups: rotation drill, host checks, shard weights, line endings, alert webhook)
+
+- **Changes.** The five follow-ups from the brainstorm, plus one fix the gate found:
+  - `scripts/rehearse-key-rotation.sh` now starts `rag` and proves all five compiled rotation keys
+    the runbook lists. It adds `RAG_ADMIN_KEY` (`/diagnostics` 200 with the new key, 404 with the
+    old) and `STRIPE_WEBHOOK_SECRET` (a signed webhook gets 200 with the new secret and 400 with the
+    old), beside the three it proved before. The runbook rotation section names the same five keys,
+    and `LocalRehearsalTests` requires each one in the script and the section.
+  - `DbAdmin prune --check` is a read-only mode: same dry-run report, no sweep ledger row, exit 1
+    when any table is past its window, and `--check --apply` is refused. Flags parse in
+    `PruneArguments` (`DbAdminPruneTests`). `scripts/retention-window-check.sh` runs it through the
+    pack's one-shot `migrate` service; the new `deploy/rma-retention-check.service` and `.timer`
+    (05:47) alert on failure through `rma-alert@%n.service`.
+  - `scripts/disk-space-check.sh` checks free space on the Docker volume store, the backup staging
+    directory and the checkout (`RMA_DISK_MIN_FREE_PERCENT`, default 10). The new
+    `deploy/rma-disk-space.service` and `.timer` (05:37) alert on failure.
+  - Test shards balance by measured cost: `scripts/test-shard-weights.tsv` records per-class time
+    from the 2026-12-24 suite log, `scripts/test-shard.sh` accepts the weights file and `ci.yml`
+    passes it. `TestShardTests` requires a row per test class. A class added later starts at 1 ms
+    until the next measurement.
+  - `scripts/check-line-endings.sh` checks the index for CRLF in pinned files, mixed endings and
+    non-executable `scripts/*.sh` (the sourced `*-lib.sh` files excepted). `verify-all.sh suite`
+    runs it on the checkout. It found 19 command scripts that were mode 100644 in the index; all
+    are 100755 now.
+  - `scripts/nightly-alert.sh` posts one Alertmanager-shaped payload (`RmaNightlyAlert`, `firing`
+    when a new issue opens, `resolved` when an open issue closes) to the optional
+    `RMA_ALERT_WEBHOOK_URL`. The workflow passes that secret to its four script steps. A bad URL or
+    a failed post is a warning; issue handling does not depend on it.
+  - The three age v1.4.0 archive digests in `scripts/with-age.sh` were re-checked against the
+    `digest` fields of the v1.4.0 assets in the GitHub releases API; all three matched.
+  - The first gate run failed `TestShardTests.Empty_or_malformed_input_is_refused` with a broken
+    pipe: the helper wrote input to a script that had already exited on bad arguments. The helper
+    now ignores that write error; the exit code and error message assertions are unchanged.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (DbAdminPrune,
+  LineEndingCheck, BackupAlert, LocalRehearsal, TestShard, NightlyAlertWorkflow, GateScript,
+  CiWorkflow, OperationsRunbook, ProductionPackReadiness, WithAge): 116 passed, 0 failed,
+  0 skipped. `TestShardTests` then passed 7 of 7 in three runs. `bash -n scripts/*.sh` clean;
+  `scripts/check-line-endings.sh` exit 0; both changed workflows parsed as YAML. The key-rotation
+  rehearsal and the host timers were not run (they need Docker builds and a Linux host).
+- **Not run, needs GitHub.** The release-evidence workflow was not run: `gh` is not installed here
+  and nothing was pushed. A manual `dry_run` run, a tagged release, the first CodeQL and Dependabot
+  runs, the branch-protection required checks and `REQUIRE_SIGNED_RELEASE_TAG` are for the owner.
+- **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1457 tests passed, 0 failed,
+  0 skipped**; the dependency audit is clean; 516 commits scanned, no leaks found. Wall time
+  1028 s. Log: `artifacts/verify-all-20261225T005401Z-1774.log`.
+### 2026-12-29 (review round 2: rotation proof, measured shard weights, outbox erasure, host and gate checks)
+
+- **RAG rotation proof fixed.** The `rag` image is chiseled and has no shell, so `rehearsal_http_status rag`
+  always came back empty. `scripts/rehearsal-lib.sh` gains `rehearsal_http_status_from`, and the rotation
+  rehearsal now asks `rag:8080` from the `web` container for `/health` and `/diagnostics`.
+  `LocalRehearsalTests` refuses `rehearsal_http_status rag` in the script. The drill itself was not run
+  here: it builds images and needs a Linux host.
+- **Shard weights regenerated correctly.** The old extraction read `[2 s]` as `2 ms` and skipped
+  `[1 m 27 s]`. New `scripts/measure-test-classes.sh` reads `< 1 ms`, `ms`, `s`, `m` and `m s` and refuses
+  any other format; the committed file was regenerated from the 2026-12-25 suite log (146 rows;
+  `MutationGateTests` 368,475 ms, `WebWizardTests` 46,866, `BrowserChatTests` 70,000,
+  `NightlyAlertWorkflowTests` 13,533). `TestShardTests` covers the generator's formats and the file header.
+- **Outbox privacy gap closed.** `CustomerEraser.EraseAsync` redacts `notification_outbox` rows addressed to
+  the customer (address, name, subject, body, last error) in the same transaction and reports the count.
+  `notification_outbox` (sent or failed only) is the seventh prune table with a 90-day window; pending rows
+  are never pruned. `prune --notification-outbox` selects it. `NotificationOutboxProcessor` marks `Sent`
+  only while it still holds its lease.
+- **`prune --check` exits 3, not 1.** Exit 1 stays for a usage or database error, so the retention timer no
+  longer tells an operator to run `prune --apply` on a broken host. `tools/DbAdmin/PruneRunner.cs` moves the
+  command out of top-level Program; a live-database test proves exit 3 with no sweep row, apply records one
+  sweep row, and a clean check exits 0.
+- **One Alertmanager payload.** New `scripts/alert-payload-lib.sh` owns the URL rules, the payload shape
+  and the fingerprint; `alert-webhook.sh` and `nightly-alert.sh` both call it. The fingerprint comes from
+  the alert title/unit, so two alerts get different fingerprints and firing/resolved for one title share
+  one. `find_issue` reads every page of open issues, not only the first 100.
+- **Gate parity and line endings.** CI `test-shard` runs `./scripts/check-line-endings.sh`, and a test
+  requires it in CI and in `verify-all.sh suite`. The script drops the unused `awk` requirement, fails
+  with exit 2 when `git ls-files` fails, and new tests cover the pinned `i/lf` + `w/crlf` working copy and
+  the `w/-text` working copy.
+- **Host preflight and age proofs.** `scripts/trial-preflight.sh` refuses an other-readable `rclone.conf`
+  or `backup.age.key` when present (`RCLONE_CONFIG_DIR`, `BACKUP_AGE_IDENTITY`). The three age v1.4.0
+  `.proof` files were downloaded and their SHA-256 values recorded in `scripts/with-age.sh`; no `minisign`
+  binary was on the host, so the proof signatures themselves were not cryptographically verified.
+- **Evidence.** Focused build with `-warnaserror` clean; focused tests (changed areas 79, gate/runbook classes
+  59) passed; `bash -n scripts/*.sh` clean; both changed workflows parsed as YAML; `check-line-endings.sh`
+  exit 0 (566 tracked files).
+- **Gate:** `scripts/verify-all.sh suite secrets` exited 0: **1464 tests passed, 0 failed, 0 skipped**;
+  dependency audit clean; 517 commits scanned, no leaks. Wall time 4401 s (long: another project's gate ran
+  at the same time). Log: `artifacts/verify-all-20261229T022650Z-22823.log`.
+- **Key-rotation rehearsal run on this host.** `scripts/rehearse-key-rotation.sh` exited 0 with Docker on the local pack: all five rotations passed, including the rag check asked from the `web` container (new `RAG_ADMIN_KEY` 200, old key 404). The run took about 13 minutes under heavy host load from another project. The first start was cut by a tool time limit and left four stopped containers; they were removed.
+### 2026-12-29 (follow-ups: outbox alerts, outbox erasure by customer, age proofs, gate shards)
+
+- **Outbox alerts.** `RmaMetrics` has two new gauges: `rma_notifications_outbox_failed` and
+  `rma_notifications_outbox_oldest_pending_seconds`. `OperationsGaugeProbe` (was
+  `ReviewQueueGaugeProbe`) polls the review queue and the outbox health (`NotificationOutboxHealthAsync`).
+  `deploy/prometheus/rules.yml` now has 11 alert rules, including `RmaNotificationOutboxStuck`
+  (oldest pending over 1 h for 15 min) and `RmaNotificationOutboxFailed` (a failed message in 1 h,
+  for 5 min), each with fire and quiet cases in `rules_test.yml`. `scripts/verify-alerts.sh` passed.
+- **Outbox erasure by customer.** `notification_outbox` has a nullable `customer_id` column (migration
+  `AddNotificationOutboxCustomerId`, index `ix_notification_outbox_customer`), filled by the workflow
+  and operator notifications. `CustomerEraser` redacts rows that match the customer id, the current
+  email or a secondary email. `CustomerErasureTests` covers all three and a row of another customer.
+- **Drill pass staleness.** `docs/operations.md` says how a green scheduled restore-drill run
+  refreshes a stale pass in this file: record the run URL in the row.
+- **Age proof signatures verified.** The age v1.4.0 `.proof` files are Sigsum transparency proofs, not
+  minisign signatures. `scripts/verify-age-proof.sh` downloads the three archives and their proofs
+  and runs `sigsum-verify` v0.13.1 with the two keys age publishes (`sigsum-generic-2025-1`). It
+  passed for all three archives in a Go container. `restore-drill-scheduled.yml` installs
+  `sigsum-verify` and runs the script.
+- **Faster local gate (optional shards).** `verify-all.sh` accepts `RMA_GATE_SHARDS` (default 1):
+  with a number above 1 it splits the test classes with `test-shard.sh` and the weights file, runs
+  the shards in parallel and fails if any shard fails. `ci.yml` writes `Test shard N of M: <secs> s`
+  to the run page. `scripts/test-shard-weights.tsv` was regenerated from the 2026-12-29 serial gate
+  log. `mutation/trials/operations-service.txt` row lines were updated after `Operations.cs` moved;
+  `scripts/mutation-trials.sh --check` passes.
+- **Owner request note.** The email draft was folded into `docs/owner-request.md` as a send-ready
+  note with a Subject line; the untracked `docs/owner-request-email.md` was deleted.
+- **Evidence.** Focused tests passed for the changed areas; `scripts/verify-alerts.sh` exit 0;
+  `bash -n scripts/verify-all.sh` exit 0; `check-line-endings.sh` exit 0. Serial gate
+  `scripts/verify-all.sh suite secrets` exited 0: **1466 tests passed, 0 failed, 0 skipped**;
+  dependency audit clean; no leaks found. Wall time 1233 s. Log:
+  `artifacts/verify-all-20261229T061146Z-6608.log`. Two-shard measurement
+  `RMA_GATE_SHARDS=2 scripts/verify-all.sh suite secrets` exited 0: all gates passed, wall time
+  1078 s (155 s shorter, about 13%). Log: `artifacts/verify-all-20261229T063414Z-1872.log`. The shard
+  count echo printed `0 test class(es)` in that run (display only; the filter was correct); it was
+  fixed after the run.
+- **Not done, needs the owner.** Item 2: run `release-evidence.yml` on a real `v*` tag, and set the
+  GitHub repository settings (CodeQL, Dependabot, required checks, `REQUIRE_SIGNED_RELEASE_TAG`).
+  `gh` is not installed here.
+### 2026-12-29 (follow-ups: shard diagnostics, outbox runbook, age proof fail-closed, measurements)
+
+- **Shard gate diagnostics.** With `RMA_GATE_SHARDS` above 1, `scripts/verify-all.sh` now prints the
+  combined shard log (`cat test.log`) before any failure exit. The temporary copy is deleted on
+  exit, so a failed shard with no output above left nothing to diagnose. `GateScriptTests` covers
+  the shard branch.
+- **Outbox alerts runbook.** `docs/operations.md` has a new section, `## When the outbox is stuck or
+  a message fails`, with steps for both outbox rules: check the web service and log, read the
+  gauges and `weekly-digest`, fix the cause, then restart or re-queue. Both rules and their
+  `rules_test.yml` cases point at that section; a `PrometheusAlertTests` case asserts the heading
+  and the links. `scripts/verify-alerts.sh` now also checks that both outbox alerts route to the
+  operator receiver with `amtool config routes test`.
+- **Outbox rows written before `customer_id`.** The runbook names the limit: those rows have no
+  id and erasure matches them only by the customer's current or secondary address. A row sent to an
+  address the customer has since removed must be read and deleted by hand before the erasure is
+  closed. `OperationsRunbookTests` covers the wording.
+- **Age proof check fails closed.** `scripts/verify-age-proof.sh` now appends a byte to a copy of
+  each archive and requires `sigsum-verify` to reject it. `WithAgeTests` proves both directions with
+  a fake verifier (a matching archive passes; a verifier that accepts the tampered copy fails the
+  script). A real run in `golang:1.25` exited 0: all three age v1.4.0 archives matched and all
+  three tampered copies were refused. `GateScriptTests` pins the workflow step and verifier version.
+- **Owner handover.** `scripts/handover-status.sh` reports 6 owner checks open (0 with values set)
+  and 9 of 9 local drills with a recorded pass. `docs/owner-request.md` is ready to send. It was
+  not sent: the owner's mailbox is one of the open checks, so the repository has no address to
+  send to, and the six checks stay open.
+- **Measurements.** Focused tests for the changed classes (GateScript, OperationsRunbook,
+  PrometheusAlert, WithAge) passed 46 of 46 in Docker with PostgreSQL; `bash -n` clean;
+  `scripts/verify-alerts.sh` exit 0; `check-line-endings.sh` exit 0.
+- **3-shard gate.** `RMA_GATE_SHARDS=3 scripts/verify-all.sh suite secrets` exited 0: **1472 tests
+  passed** (64 + 630 + 778), 0 failed, 0 skipped; dependency audit clean; no leaks found. Wall time
+  3564 s. Log: `artifacts/verify-all-20261229T160026Z-684.log`. The wall time is not a fair shard
+  comparison: shard 1 held only `MutationGateTests` and took 51.9 min, because the mutation
+  selector test ran `scripts/mutation-touched.sh` many times and each call was slow on this host's
+  bind mount (about 45 s per call; a single grep over the 145 test files took 2.4 s). The earlier
+  2-shard run was 1078 s and the serial run 1233 s on a faster host window.
+- **4-shard run and quiet weight measurement not done.** The 4-shard run was not started in this
+  session: the single-class shard would repeat the same long tail. `scripts/test-shard-weights.tsv`
+  was not replaced from the 3-shard log because that log is noisy: its class times are 6 to 9 times
+  the committed values (for example `MutationGateTests` 3,071,178 ms against 355,307 ms and
+  `WebWizardTests` 431,000 ms against 52,042 ms). CI shard times were not watched because this
+  machine has no GitHub run access.
+- **4-shard gate.** `RMA_GATE_SHARDS=4 scripts/verify-all.sh suite secrets` exited 0 on the third
+  attempt: **1472 tests passed** (64 + 430 + 462 + 516), 0 failed, 0 skipped; dependency audit
+  clean; no leaks found. Wall time **1610 s**. Log:
+  `artifacts/verify-all-20261229T221755Z-26252.log`. The two earlier 4-shard attempts ran on a
+  busy host (another project's gate was running; the host has 8 GB of memory) and failed on host
+  limits, not on code: the first (exit 1, wall 2361 s, log
+  `artifacts/verify-all-20261229T210715Z-604.log`) had one browser page-load timeout
+  (`BrowserChatTests.Every_wizard_page_meets_the_accessibility_baseline_in_the_browser`: 30 s
+  `Page.GotoAsync` timeout), and the second (exit 1, wall 1815 s, log
+  `artifacts/verify-all-20261229T214707Z-19464.log`) had two `WebWizardTests` failures with
+  `System.IO.IOException` (cannot allocate memory) while the knowledge base loaded. All three
+  runs had 1472 tests in the same four shards (1 class, 46 classes, 48 classes, 51 classes).
+  `scripts/test-shard-weights.tsv` was not changed: the run was a timing measurement only.
+- **Shard weights re-measured on a quiet host.** A serial suite run on a quiet host window (no
+  other gate or build running) exited 0: 1472 tests passed, wall 2750 s, log
+  `artifacts/verify-all-20261229T224612Z-26802.log`. `scripts/measure-test-classes.sh` on that log
+  gave 146 rows and replaced `scripts/test-shard-weights.tsv`. Against the committed file (1466-test
+  serial run, 1233 s, log `artifacts/verify-all-20261229T061146Z-6608.log`) the class order
+  matches: Spearman rank correlation 0.92, the four largest classes are the same
+  (`MutationGateTests`, `BrowserChatTests`, `WebWizardTests`, `OwnerHandoverTests`), and the 4-shard
+  split keeps the same shape (one class alone, the other 145 spread over three shards). The
+  absolute scale does not match: total class time is 1633.9 s against 640.8 s (2.55x), the
+  geometric mean of the per-class ratios is 1.78x, and 72 of 146 classes are within 1-2x. The
+  classes that wait on this host's disk and CPU moved most: `WebWizardTests` 52042 -> 232589 ms
+  (4.47x), `OwnerHandoverTests` 22858 -> 138517 (6.06x), `RagAdminEndpointTests` 7248 -> 46612
+  (6.43x), `VectorStoreLiveTests` 5788 -> 38000 (6.57x), `BrowserChatTests` 67000 -> 245000
+  (3.66x), `MutationGateTests` 355307 -> 730599 (2.06x); `TrustedProxyTests` 9056 -> 1713 (0.19x)
+  and `TriageRefusalTests` 8869 -> 5807 (0.65x) fell. The passing 4-shard log was not used for the
+  weights: its total was 3.7x the committed values because four shards ran at once. Focused tests
+  for `TestShardTests` and `GateScriptTests` passed 31 of 31; `check-line-endings.sh` exit 0.
+- **Owner request as email draft.** `docs/owner-request.md` now reads as a ready-to-send email draft
+  built from `scripts/handover-status.sh`: all six owner checks open with no values set, and 9 of 9
+  local drills with a recorded pass. Each open check lists in one line what the owner must supply
+  and links its runbook section. The draft was not sent: the owner mailbox is one of the open
+  checks, so the repository has no address to send to, and all six checks stay open.
+  `OwnerHandoverTests` (owner request links, every relative docs link, every named script ships)
+  passed 3 of 3; `check-line-endings.sh` exit 0.
+- **Correction to the 4-shard bullet above.** The claim that the first two 4-shard attempts failed
+  on a busy host is partly inferred: the other project's gate started at 13:24, 17 minutes after the
+  first attempt began. The observed facts are: attempt 1 had one 30 s page-load timeout and attempt
+  2 had two `System.IO.IOException` (cannot allocate memory) failures; the host has 8 GB of memory
+  and another gate ran during part of that time. "Same shape" for the shard split also hides that
+  the assignment and loads changed (1/46/48/51 with loads 355k vs ~95k became 1/48/48/49 with
+  loads 731k vs ~301k) when the weights were later replaced.
+- **Shard weights decision.** The weights measured on the quiet serial window
+  (`verify-all-20261229T224612Z-26802.log`) stay in `scripts/test-shard-weights.tsv`. The old values
+  can be regenerated from `artifacts/verify-all-20261229T061146Z-6608.log` with
+  `scripts/measure-test-classes.sh`. Old against new total 640849 -> 1633859 ms (2.55x).
+- **MutationGateTests split.** The five selector facts moved to a new
+  `tests/AIEnabledRma.Tests/MutationSelectorTests.cs` class, so the two classes can run in
+  parallel (59 tests stay in `MutationGateTests`, 5 move). A focused run of both classes in Docker
+  passed 64 of 64 and measured 69624 ms and 1599538 ms; the old weight row 730599 ms was divided
+  between the two (69624 + 660975 = 730599) so the stored total is unchanged. With the split the
+  4-shard partition is 1/48/48/50 classes with loads 660975 ms vs 324296/324293/324295 ms.
+- **Owner request email and generator.** `docs/owner-request.md` is now a plain-text email draft
+  after a short repository header: the body has no Markdown links, no backticks and no hard-coded
+  live state, one pointer to the runbook section, and the alert webhook is named in
+  `/etc/aienabledrma/alert.env`. `scripts/handover-status.sh --email` prints the draft from the live
+  state (still-open checks with their value state; a short line when all six are closed; exit 2 with
+  `--next`, `--closed-only`, `--format json` or `--strict`). `docs/operations.md` names the option.
+  Two `OwnerHandoverTests` facts cover the plain draft and the `--email` output.
+- **Browser page-load timeout.** Both `GotoAsync("/RmaWizard/Start")` calls in `BrowserChatTests`
+  now use `PageGotoOptions { Timeout = 120_000 }`; the 30 s default timed out under four parallel
+  shards on a busy host.
+- **Trim.** A first pass added a `scripts/compare-shard-weights.sh` helper, a slowdown warning in
+  `scripts/verify-all.sh` with a CI summary line, and a `find` -> `nullglob` tweak in
+  `scripts/mutation-touched.sh`. These were removed to keep the change to the review gaps and the
+  gate tail only: the two weight totals are still recorded here.
+- **Gate runs after the follow-ups.** The 4-shard gate (`RMA_GATE_SHARDS=4 ./scripts/verify-all.sh suite secrets`)
+  exited 1 after 5236 s (log `artifacts/verify-all-20261230T151748Z-10005.log`). Shards 1 to 3 passed
+  (5, 350 and 546 tests). Shard 4 passed 564 tests and failed 11 `PublishLayoutTests` because the
+  shared publish fixture did not finish within 10 minutes: a host limit under 4 parallel shards.
+  The serial gate (`./scripts/verify-all.sh suite secrets`) then exited 0 after 4084 s with 1476
+  tests (log `artifacts/verify-all-20261230T164529Z-73196.log`). The 4-shard partition is still
+  not green on this host.
+- **Push note.** Branch `follow-ups-9` holds the follow-up commits. The owner-side handover steps
+  stay blocked: `scripts/handover-status.sh` shows 6 owner checks open and 9 of 9 local drills
+  passed. No email was sent.
+- **Selector scan and re-measure.** `scripts/mutation-touched.sh` now builds its test-file map at most
+  once per call, and only when the changed path matched neither a glob nor the gate. The map uses one
+  bash glob over `tests/*/*.cs` (no `find` fork, no `bin`/`obj` walk) and one `grep` pass that names
+  every filter entry at once, rather than one pass per entry. Output on 54 sample paths matched the
+  old script. A focused Docker run of `MutationSelectorTests` passed 5 of 5 in 576 s (build 4 m 21 s,
+  test time 4.2 min) against about 50 min before. The weight row is now 226053 ms instead of
+  660975 ms.
+- **Code review fixes.** `progress.md` is stored as LF again (was 6896 CRLF lines) and pinned
+  `text eol=lf` in `.gitattributes`; `scripts/check-line-endings.sh` now reports text-suffix files
+  that git reads as binary, with a new `LineEndingCheckTests` fact. `RmaNotificationOutboxFailed`
+  uses `delta(rma_notifications_outbox_failed[1h]) > 0` (the value is a gauge; `increase` fired
+  after a prune lowered it), with a falling-series case in `deploy/prometheus/rules_test.yml`.
+  `PruneArguments` prints the table count from `Tables.Count` ("all 7 tables") and a test pins it.
+  The http loopback alert URL is allowed only when `RMA_ALERT_ALLOW_LOOPBACK_HTTP=1`; the script
+  tests set it and `BackupAlertTests` pins refusal without it. The `CustomerEraser` comment now
+  matches the pre-migration limit the runbook states. `MutationGateTests` and
+  `MutationSelectorTests` share `MutationScript.cs` instead of two copies of five helpers, and the
+  selector test reads each test file once. `docs/owner-request.md` no longer says "Six checks
+  need"; a test forbids it. `PublishLayoutFixture` timeout is 20 minutes
+  (`RMA_PUBLISH_TIMEOUT_MINUTES` overrides it). Pushing the serial gate from a Linux runner is
+  still blocked: this machine has no GitHub CLI or credentials, and the workflow runs on main,
+  pull requests or a manual dispatch.
+- **Review fixes verified and measured.** Focused Docker run covered 128 tests: 127 passed first, the one
+  failure was `BackupAlertTests` expecting the https message for a refused loopback URL;
+  `scripts/alert-webhook.sh` now gates its own loopback branch on `RMA_ALERT_ALLOW_LOOPBACK_HTTP=1`
+  too, and its rerun passed 11 of 11. `scripts/verify-alerts.sh` passed with the new `delta` rule
+  and the falling-series case. `MutationSelectorTests` test time fell from 4.2 min to about 54 s
+  (the slow fact 3 m 31 s -> 39 s). The weight row is now 54038 ms (was 226053 ms). A 4-shard
+  gate run follows.
+- **4-shard gate green.** After the review fixes, `RMA_GATE_SHARDS=4 ./scripts/verify-all.sh suite secrets`
+  exited 0 in 918 s (log `artifacts/verify-all-20261230T200251Z-762.log`). Shards 1 to 4 held
+  29/34/42/42 classes and passed 235/371/481/388 tests. The shared publish finished inside the new
+  20-minute timeout. This is the first green 4-shard run on this host.
+
+### 2026-12-30 (follow-ups round 3: default shards, proof job, alert URL rules, Linux checkout check)
+
+- **Default shards and per-shard databases.** `scripts/verify-all.sh suite` now defaults to 4 shards
+  when Docker reports at least 4 CPUs and 4 GiB of memory, and to 1 otherwise; `RMA_GATE_SHARDS`
+  overrides it with any positive integer. Each shard gets its own PostgreSQL server container
+  (`rma-verify-all-pg-<n>`), as each CI shard gets its own service container, and the cleanup trap
+  removes all of them. `scripts/test-shard-weights.tsv` was regenerated from the green 4-shard log
+  `artifacts/verify-all-20261230T200251Z-762.log` with `scripts/measure-test-classes.sh`.
+- **Gate green with defaults.** `./scripts/verify-all.sh suite secrets` exited 0 in 1388 s (log
+  `artifacts/verify-all-20261230T214601Z-1830.log`). It chose 4 shards (23/41/41/42 test classes)
+  and passed 215, 550, 360 and 351 tests; the secret scan found no leaks.
+- **Owner request wording.** `docs/owner-request.md` and `scripts/handover-status.sh --email` now
+  share the closing wording, and the static request carries no script name inside its email draft;
+  `docs/operations.md` points to `--email`. The closed message reads `All 6 owner checks are closed.`
+  from the check count in `docs/operations.md` instead of a hard-coded word.
+- **Age proof job.** `.github/workflows/restore-drill-scheduled.yml` now verifies the age proofs in
+  a separate `verify-age-proofs` job before the restore-drill job, so a proof failure names that
+  step.
+- **Alert URL rules share one library.** `scripts/render-alertmanager-config.sh` sources
+  `scripts/alert-payload-lib.sh` (`alert_url_allowed`, `alert_url_host`) and drops its own copy of
+  the example host list; it refuses example hosts and non-https URLs, including loopback http.
+- **Line endings and binary files.** `scripts/verify-auth.sh` and `progress.md` no longer carry
+  literal CR bytes; the CR in `verify-auth.sh` is written as `$'\r'`. `scripts/check-line-endings.sh`
+  reports any pinned file that git reads as binary, in the index or the working copy.
+- **Linux checkout check.** New `scripts/verify-linux-checkout.sh` clones HEAD with Linux git
+  defaults inside the SDK container and runs `check-line-endings.sh`, `bash -n` on every command
+  script, `handover-status.sh --closed-only`, locked restore and the `-warnaserror` build.
+- **Review leftovers.** Fixed the `NightlyAlertWorkflowTests` indentation; focused Docker runs
+  passed 36 of 36 `OwnerHandoverTests` after `scripts/close-owner-check.sh` sourced
+  `scripts/handover-lib.sh`; `scripts/verify-alerts.sh` passed.
+- **Drills refreshed.** `scripts/with-age.sh scripts/restore-drill.sh` passed all 18 checks in
+  232 s on this Windows/Docker host (staging mode note only, because chmod does not restrict on
+  MINGW). `scripts/release-rehearsal.sh` passed all checks in 883 s: two deploys of one commit, kept
+  first-release images, two rollbacks, and `/health/ready` 200 after rollback.
+- **Still blocked.** A pull request from `follow-ups-9` to `main` needs GitHub credentials; this
+  machine has no `gh` CLI and no GitHub login. The progress index/archive idea is not done: it
+  needs a decision on the append-only `progress.md` convention. `scripts/handover-status.sh` still
+  lists 6 owner checks open; no email was sent.
+
+### 2026-12-31 (review fixes: pinned binary index, count owner, shard readiness and cleanup)
+
+- **Pinned binary index.** `scripts/check-line-endings.sh` now reports a pinned file when the
+  index copy reads as binary (`i/-text`), even with a clean LF working copy. `LineEndingCheckTests`
+  covers the index-only case and the clean rerun.
+- **One owner for the owner check count.** `scripts/handover-lib.sh` has
+  `handover_owner_check_count`, and its title rule accepts any check number. `handover-status.sh`,
+  `close-owner-check.sh` and `handover-report.sh` use the helper; `close-owner-check.sh` accepts
+  checks from 1 to the listed count.
+- **Gate database readiness and cleanup.** `scripts/verify-all.sh` waits with `pg_isready` for each
+  shard database before tests start. It removes every `rma-verify-all-pg-<n>` container on exit and
+  before a new run, including a container from a killed run.
+- **Alert URL one owner.** `scripts/render-alertmanager-config.sh` uses `alert_url_allowed` for the
+  scheme and example rule; `scripts/alert-payload-lib.sh` names the renderer as a user.
+  `scripts/verify-alerts.sh` exited 0.
+- **Docs and tests.** `docs/owner-request.md` says the live email shares the closing wording, not
+  "prints the same draft". `docs/operations.md` states `progress.md` is append-only with no
+  separate index or archive file; that closes the archive question with no script change.
+  `README.md` and `docs/mcp.md` name `scripts/verify-linux-checkout.sh`, which now uses its own
+  NuGet volume. `scripts/test-shard-weights.tsv` is regenerated by
+  `scripts/measure-test-classes.sh` with the generator's exact header. New `GateScriptTests`
+  checks the shard default, the bad override, readiness and cleanup; `OwnerHandoverTests` checks
+  the static record count.
+- **Checks.** Focused Docker runs covered the changed test classes; `LineEndingCheckTests` passed
+  4 of 4 after the index-only case was added. The default `./scripts/verify-all.sh suite secrets`
+  run exited 0 in 888 s (log `artifacts/verify-all-20261231T042326Z-1788.log`): 4 shards passed
+  215, 550, 361 and 351 tests, the secret scan found no leaks and no shard container was left.
+  An earlier 4-shard run that day (log `artifacts/verify-all-20261231T020426Z-51670.log`) failed
+  one `PiiRedactorTests` regex timeout while another gate used the host CPU; the rerun passed.
+- **Still blocked.** A pull request from `follow-ups-9` to `main` still needs GitHub credentials;
+  this machine has no `gh` CLI and no GitHub login. Six owner checks stay open; no email was sent.
+
+
+### 2026-12-31 (review follow-ups: integer guards, one owner count, renderer reasons, gate lock)
+
+- **Positive integers only.** `scripts/validation-lib.sh` has `is_positive_integer`.
+  `scripts/verify-all.sh` and `scripts/close-owner-check.sh` use it, so `0`, `00` and `07` are
+  refused as usage errors. `GateScriptTests` and `OwnerHandoverTests` cover the leading-zero cases.
+- **One owner for the owner checklist.** `scripts/owner-checklist.sh` now takes the check titles,
+  the count and the `--only` range from `scripts/handover-lib.sh`. A check added to
+  `docs/operations.md` without a checklist routine stays OPEN with a message. `OwnerHandoverTests`
+  adds check 7 in a temporary copy and checks that the checklist and `scripts/handover-status.sh`
+  list it.
+- **Count-free docs.** `docs/operations.md` and `README.md` no longer say "six" for the owner
+  checks. The README weights note names the suite log in the file header instead of a date.
+  `TestShardTests` checks that the committed TSV header equals the generator header exactly.
+- **Renderer refusals.** `scripts/alert-payload-lib.sh` adds `alert_url_refusal_reason` with one
+  reason per case: not an https URL, a URL with no host, an example host, a placeholder host or a
+  rehearsal host. `scripts/render-alertmanager-config.sh` prints only the host, never the full URL.
+  `AlertRoutingTests` runs the renderer on each bad URL and on a good one. `scripts/verify-alerts.sh`
+  exited 0.
+- **Gate readiness and lock.** `scripts/verify-all.sh` probes `pg_isready` over loopback TCP and
+  checks all shards in each round. A run holds `artifacts/verify-all.lock`; a live lock stops a
+  second run before it touches any container, and a dead lock is taken over. `GateScriptTests`
+  covers the lock, the stale lock and the exit codes. `scripts/verify-linux-checkout.sh` warns when
+  the working tree has uncommitted changes because it reads HEAD only.
+- **Small cleanup.** `scripts/check-line-endings.sh` has one flattened pinned-file rule.
+  `README.md` and `docs/mcp.md` document the 4-shard default and `RMA_GATE_SHARDS`; `GateScriptTests`
+  checks both files name the variable.
+- **Checks.** Focused Docker run: 78 of 78 tests passed in 174 s (the changed test classes).
+  `./scripts/verify-all.sh suite secrets` exited 0 in 823 s (log
+  `artifacts/verify-all-20261231T062010Z-934.log`): 4 shards passed 216, 551, 361 and 351 tests,
+  the secret scan found no leaks, the lock was removed and no shard container was left.
+
+
+### 2026-12-31 (review cycles: host lock library, gap guard, refusal reasons, cleanup order)
+
+- **Host-wide gate lock.** The lock now lives in `scripts/gate-lock-lib.sh` and defaults to
+  `/tmp/rma-verify-all.lock`, outside every checkout and independent of `TMPDIR`; `RMA_VERIFY_ALL_LOCK`
+  moves it for tests and every run on the machine must use the same value. The lock clears an empty
+  or non-numeric owner folder, takes over a dead PID or a recycled PID whose `/proc` start time
+  differs, and stays held in `scripts/verify-all.sh` cleanup until the shard containers, network and
+  copied tree are gone. `GateScriptTests` covers live, dead, empty, malformed, recycled and
+  cleanup-held cases.
+- **Contiguous owner checks.** `scripts/handover-lib.sh` parses the Owner handover headings once and
+  refuses a numbering gap with exit 2; `owner-checklist.sh`, `close-owner-check.sh`,
+  `handover-status.sh` and `handover-report.sh` all stop on a gap. `OwnerHandoverTests` adds a gap
+  case and the added-check case.
+- **Renderer refusals.** `scripts/render-alertmanager-config.sh` takes every refusal and the no-host
+  message from `alert_url_refusal_reason`, prints only the host and one reason, and its header lists
+  the reasons. `AlertRoutingTests` covers non-https, example, placeholder, rehearsal and no-host
+  URLs plus a good one.
+- **Docs and small fixes.** `README.md` and `docs/mcp.md` document the shard default, the lock and
+  `RMA_VERIFY_ALL_LOCK`; `docs/operations.md` states the contiguous numbering rule. README wraps at
+  the page width, and the pinned-file rule in `scripts/check-line-endings.sh` is one flattened
+  branch.
+- **Checks and review cycles.** Focused Docker runs passed 79 of 79 tests. The final
+  `./scripts/verify-all.sh suite secrets` exited 0 in 1084 s (log
+  `artifacts/verify-all-20261231T072342Z-399.log`): 4 shards passed 216, 552, 361 and 351 tests, the
+  secret scan found no leaks, the lock was removed and no shard container was left. Review cycles 1
+  to 3 found and fixed the lock location, empty lock recovery, `/proc` fallback coverage, cleanup
+  release order and repeated test setup; cycle 4 found no code defect.
+
+
+### 2026-12-31 (review cycle 6: renderer test assertion)
+
+- `tests/AIEnabledRma.Tests/AlertRoutingTests.cs` checks that the renderer names
+  `alert_url_refusal_reason` and not the removed `alert_url_allowed` mention, and the comment in
+  `scripts/render-alertmanager-config.sh` names the same helper.
+- Focused Docker run: 29 of 29 tests passed (`AlertRoutingTests`, `GateScriptTests`);
+  `scripts/verify-alerts.sh` exited 0.
+
+
+### 2026-12-31 (follow-ups: lock-scoped names, no-/proc test, gate cleanup docs)
+
+- **Lock-scoped container names.** A run with a non-default `RMA_VERIFY_ALL_LOCK` now adds a short
+  hash suffix from the lock path to its container and network names (`gate_lock_name_suffix` in
+  `scripts/gate-lock-lib.sh`). The default lock keeps `rma-verify-all` and `rma-verify-all-pg`.
+  Two runs with different lock values can no longer remove each other's containers.
+- **No-`/proc` fallback test.** `RMA_GATE_PROC_ROOT` changes the proc lookup folder for tests.
+  `GateScriptTests` now exercises the fallback on every host: a live PID with a different start
+  marker still holds the lock when the proc lookup is absent. `TestRepo` clears the variable.
+- **Test cleanup.** The fake Docker setup and lock fixture in `GateScriptTests` moved into
+  `GateFixture`, `WriteFakeDocker` and `InitGateRepo`. The test also records fake Docker calls and
+  checks that the scoped network, shard container name and network removal match.
+- **Docs.** `README.md`, `docs/mcp.md` and `docs/operations.md` describe scoped names, how to check
+  a reported lock owner, clean up leftover shard containers and networks, and why the lock stays
+  held until cleanup finishes.
+- **Checks.** Focused Docker run passed 29 of 29 tests (`GateScriptTests`, `LineEndingCheckTests`);
+  `scripts/check-line-endings.sh` passed after staging.
+
+- **CI environment leak.** `TestRepo.RunScript` now clears the GitHub Actions provenance variables
+  (`GITHUB_ACTIONS`, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`,
+  `GITHUB_RUN_ATTEMPT`, `GITHUB_EVENT_NAME`, `GITHUB_REF`), so a test that checks local manifest
+  defaults does not inherit the runner's pull-request values. With those variables set, focused
+  `ReleaseEvidenceTests` passed 15 of 15.
+

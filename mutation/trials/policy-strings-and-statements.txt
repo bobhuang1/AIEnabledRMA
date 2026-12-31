@@ -39,4 +39,4 @@
 198@"We could not confirm the fault automatically, so a specialist will review it."@""@Low_confidence_escalates_once_the_lockdown_is_relaxed
 209@"This item is covered and the fault has been confirmed by troubleshooting."@""@In_warranty_device_is_eligible
 222@ArgumentNullException.ThrowIfNull(device);@@SelectWarranty_rejects_a_null_device
-300@$"fraud.prefix:{prefix}"@$""@A_fraud_flagged_serial_escalates_rather_than_denying
+295@$"fraud.prefix:{prefix}"@$""@A_fraud_flagged_serial_escalates_rather_than_denying

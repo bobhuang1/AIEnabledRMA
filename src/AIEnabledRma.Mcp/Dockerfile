@@ -18,6 +18,7 @@ COPY AIEnabledRma.slnx ./
 COPY src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj src/AIEnabledRma.Domain/packages.lock.json src/AIEnabledRma.Domain/
 COPY src/AIEnabledRma.Data/AIEnabledRma.Data.csproj src/AIEnabledRma.Data/packages.lock.json src/AIEnabledRma.Data/
 COPY src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj src/AIEnabledRma.Ai/packages.lock.json src/AIEnabledRma.Ai/
+COPY src/AIEnabledRma.Http/AIEnabledRma.Http.csproj src/AIEnabledRma.Http/packages.lock.json src/AIEnabledRma.Http/
 COPY src/AIEnabledRma.Rag/AIEnabledRma.Rag.csproj src/AIEnabledRma.Rag/packages.lock.json src/AIEnabledRma.Rag/
 COPY src/AIEnabledRma.Mcp/AIEnabledRma.Mcp.csproj src/AIEnabledRma.Mcp/packages.lock.json src/AIEnabledRma.Mcp/
 RUN dotnet restore src/AIEnabledRma.Mcp/AIEnabledRma.Mcp.csproj --locked-mode
@@ -32,7 +33,7 @@ RUN dotnet publish src/AIEnabledRma.Mcp -c Release -o /app --no-restore -p:GitRe
 # The ASP.NET runtime, not the plain one: the same binary serves the streamable HTTP transport,
 # which needs the shared framework the stdio path never touches. stdio on this image behaves
 # exactly as before — it simply carries a framework it does not use.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
 WORKDIR /app
 
 # The Ubuntu base image lags the security archive: it shipped libc6 and libc-bin 2.39-0ubuntu8.12

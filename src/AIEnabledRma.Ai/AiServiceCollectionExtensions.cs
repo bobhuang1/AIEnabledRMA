@@ -3,6 +3,7 @@ using AIEnabledRma.Domain.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace AIEnabledRma.Ai;
@@ -59,14 +60,38 @@ public static class AiServiceCollectionExtensions
         // against (Ollama, LM Studio, llama.cpp) run without one, and demanding it would break
         // exactly the deployments that are easiest to try.
 
+        // The guard is shared by every request: one daily allowance and one breaker per process.
+        // TimeProvider is optional in a bare container; the host registers its own clock above.
+        services.AddOptions<ProviderGuardOptions>()
+            .Bind(configuration.GetSection(ProviderGuardOptions.SectionName))
+            .Validate(
+                o => o.MaxCallsPerDay >= 0,
+                "Ai:ProviderGuard:MaxCallsPerDay must be zero (no daily cap) or greater.")
+            .Validate(
+                o => o.FailureThreshold > 0,
+                "Ai:ProviderGuard:FailureThreshold must be greater than zero.")
+            .Validate(
+                o => o.CooldownSeconds > 0,
+                "Ai:ProviderGuard:CooldownSeconds must be greater than zero.")
+            .ValidateOnStart();
+
+        services.TryAddSingleton(sp => new ProviderCallGuard(
+            sp.GetRequiredService<IOptions<ProviderGuardOptions>>().Value,
+            sp.GetService<TimeProvider>() ?? TimeProvider.System));
+
         switch (provider)
         {
             case ExampleLocalProviderName:
-                services.TryAddSingleton<IChatModel, ExampleLocalChatModel>();
+                services.TryAddSingleton<ExampleLocalChatModel>();
+                services.TryAddSingleton<IChatModel>(sp => new GuardedChatModel(
+                    sp.GetRequiredService<ExampleLocalChatModel>(),
+                    sp.GetRequiredService<ProviderCallGuard>()));
                 break;
 
             case OpenAiCompatibleProviderName:
-                services.AddHttpClient<IChatModel, OpenAiCompatibleChatModel>((sp, http) =>
+                // The named client keeps the name the host already uses and the cap on what a
+                // response may buffer, so a test or diagnostic that reads it sees the same rule.
+                services.AddHttpClient(nameof(IChatModel), (sp, http) =>
                 {
                     var options = sp.GetRequiredService<IOptions<OpenAiCompatibleOptions>>().Value;
                     http.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
@@ -75,6 +100,13 @@ public static class AiServiceCollectionExtensions
                     // or hostile, and buffering it is how it would exhaust memory (plan S10).
                     http.MaxResponseContentBufferSize = OutboundLimits.ChatResponseBytes;
                 });
+                services.TryAddTransient<OpenAiCompatibleChatModel>(sp => new OpenAiCompatibleChatModel(
+                    sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IChatModel)),
+                    sp.GetRequiredService<IOptions<OpenAiCompatibleOptions>>(),
+                    sp.GetRequiredService<ILogger<OpenAiCompatibleChatModel>>()));
+                services.TryAddTransient<IChatModel>(sp => new GuardedChatModel(
+                    sp.GetRequiredService<OpenAiCompatibleChatModel>(),
+                    sp.GetRequiredService<ProviderCallGuard>()));
                 break;
 
             default:

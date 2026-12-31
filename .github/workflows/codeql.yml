@@ -1,0 +1,82 @@
+name: codeql
+
+# Static analysis for the code this repository ships: the C# solution and the browser scripts the
+# web host serves. Build, tests, the package audit, the image scan and the secret scan each answer a
+# different question; none of them reads the source for an injection, auth or logic flaw the way
+# CodeQL does. The repository is public, so scanning is free, and the findings appear on the
+# Security tab and as annotations on the pull request.
+#
+# The workflow is advisory and is not one of the required checks on main: a finding starts a
+# conversation, and making it a hard gate on every pull request is a separate decision.
+#
+# Actions are pinned by commit sha with the release in a comment, like every other workflow here.
+# The .NET SDK comes from the same version ci.yml installs because the solution targets it; the
+# build runs as a separate step so the C# extractor sees the compiled assembly, and the JavaScript
+# extractor needs no build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, after the Monday dependency and audit runs.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+
+concurrency:
+  # A pull request is superseded by its next push; a commit on main keeps its run, because its run
+  # is the evidence that commit has.
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [csharp, javascript-typescript]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up the SDK the solution targets
+        if: matrix.language == 'csharp'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      # CodeQL's C# extractor runs during a build, so the extractor is initialized before the build
+      # and the analysis runs after it. The interpreted language needs no build step.
+      - name: Initialize CodeQL for the compiled language
+        if: matrix.language == 'csharp'
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: csharp
+          build-mode: manual
+
+      - name: Initialize CodeQL for the interpreted language
+        if: matrix.language == 'javascript-typescript'
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: javascript-typescript
+
+      # The same restore and build the gate runs, so the extractor reads the solution the tests and
+      # the images are built from rather than a second build configuration.
+      - name: Build the solution for CodeQL
+        if: matrix.language == 'csharp'
+        run: |
+          dotnet restore AIEnabledRma.slnx --locked-mode
+          dotnet build AIEnabledRma.slnx --no-restore
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"

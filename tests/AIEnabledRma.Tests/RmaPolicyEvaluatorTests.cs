@@ -814,8 +814,7 @@ public sealed class RmaPolicyEvaluatorTests
         });
 
         // A term with nothing word-like in it cannot be found by a token scan, so the matcher falls
-        // back to literal containment. Removing that fallback makes such a term unmatchable, and
-        // `First()` instead of `FirstOrDefault()` throws on it instead of falling back at all.
+        // back to literal containment. Removing that fallback makes such a term unmatchable.
         Assert.Equal(RmaDecisionReason.ExcludedCause, decision.Reason);
     }
 

@@ -70,7 +70,8 @@ decisions (D1–D6) are in section 4; this table covers the engineering choices 
   streamable HTTP behind Keycloak-issued tokens.
 - **Payments:** `FakePaymentGateway` (accept-all, in memory) for development and tests, and
   `StripePaymentGateway` behind `Payments:Provider=stripe` — manual capture, idempotency keys and a signed
-  webhook; the account, keys and card form wait on D5.
+  webhook; the Elements card form is in the tree and tested against local stubs; the account, test-mode keys and
+  webhook registration wait on D5.
 - **Ops:** Dockerfiles for Web and MCP (non-root) and `tools/DbAdmin`.
 - **CI** (`.github/workflows/ci.yml`): pushes to `main`, pull requests and manual runs — restore in `--locked-mode`, build
   with `-warnaserror`, the EF model-and-migration comparison, the suite against a `postgres:16` service, a
@@ -80,7 +81,7 @@ decisions (D1–D6) are in section 4; this table covers the engineering choices 
 - An authenticated *customer*: D6 keeps the wizard anonymous, so the operator area (P10) is the first place a
   person signs in; the RAG admin endpoints take a shared key.
 - A real CRM import: P6's Dataverse source runs against a fake API until the owner's tenant (D1) is configured.
-- A real payment: the Stripe client is in the tree, but the account, keys and card form are D5's.
+- A real payment: the Stripe client and Elements card form are in the tree, but the account, keys and webhook registration are D5's.
 - A model-backed name pass in the redactor: **shipped on 2026-12-06 behind `Privacy:NamePass:Enabled` and measured
   6 of 6 on the cue-less cases** P3 was missing — a name with no cue, one in another script, one beside a role word —
   with the deterministic pass still masking the cue-present control (§ 5 P3, § 9 row 6). It stays off until a
@@ -128,7 +129,7 @@ Severity is for a deployment that faces real customers. None of these bite in th
 | D2 | How agents reach the MCP server | **Decided:** stdio for a developer; anything shared is streamable HTTP behind a standard OpenID Connect provider (Keycloak here). See the P2 status. | Nothing for the code. |
 | D3 | Unmasked customer contact data for agents | **Decided:** masked by default; unmasking only for an authenticated support role, audited. | Nothing. |
 | D4 | Embedding model | **Decided:** a local model by default (Ollama: `nomic-embed-text` or `bge-m3`), interchangeable with a hosted one by configuration (`Embeddings:Provider` = `ollama`, `openai-compatible`, or `hashing` for tests). The store refuses to mix models or dimensions. | Nothing; the model is pulled on the host. |
-| D5 | Payment provider | **Decided:** Stripe, test mode first (P9). | The Stripe account, keys, webhook registration and the Elements card form; real payments wait only on this. |
+| D5 | Payment provider | **Decided:** Stripe, test mode first (P9). | The Stripe account, test-mode keys and webhook registration; the Elements card form is in the tree and tested with local stubs, so real payments wait only on the account. |
 | D6 | Customer sign-in for the wizard | **Decided:** stays anonymous, with link expiry and rate limits (P8). | Nothing. |
 
 ## 5. Workstreams
@@ -935,8 +936,9 @@ the latest green run on `main` is `48216134971` at `d19fa46`, and the secrets wo
 > **Merged 2026-11-20** from the parallel branch (see progress.md for the commits and evidence).
 > Built: `StripePaymentGateway` (PaymentIntents over REST, manual capture, idempotency keys, 3-D Secure sent to
 > human review), a signed webhook, `Payments:Provider=stripe`, test keys only outside Production; the owner's fake
-> gateway and its rule are unchanged when Stripe is not selected. **Waiting on D5** for the account, keys and card
-> form.
+> gateway and its rule are unchanged when Stripe is not selected. The Elements card form is in the tree;
+> `BrowserChatTests` proves it against local `js.stripe.com` and PaymentIntents stubs. **Waiting on D5** for the
+> account, test-mode keys and webhook registration.
 
 - A Stripe `IPaymentGateway`:
   - manual capture to match "authorised now, captured on inspection";
@@ -1086,7 +1088,7 @@ What remains is either a measurement or something only the owner can supply.
 | 2 | P4's corpus review | **Closed 2026-12-10.** All nineteen articles were read against the rules the corpus states about itself, and two did not follow them: `kb-0018` and `kb-0019` asserted a coverage outcome that `kb-0016` says the assistant cannot state. Both now defer to the returns system, as `kb-0001`, `kb-0011` and `kb-0016` do; `scripts/corpus-review.sh` marked exactly those two files `CHANGED`, `--write` rewrote two lines of `REVIEWED.sha256`, and both golden sets were re-recorded on the new fingerprint. The other seventeen articles are byte-identical, so the manifest diff is two lines and not a re-review. What the manifest still cannot say is *who* read the corpus: the provenance is `docs-team`, a synthetic name, so it proves the bytes have not moved since the read and not that a named person made it. A deployment that needs the second thing re-reviews and signs under its own name. | done |
 | 3 | P7's real-provider eval | One eval run against a real model, appended to the measurement history in `eval/triage-golden.json` rather than editing the existing entry. Needs a provider and a key. | owner |
 | 4 | P6's real import | The D1 tenant: Dataverse URL, app registration and the field list. Then `DbAdmin kb-cases` dry run, a reviewed sample, and a publish. | owner |
-| 5 | P9's real payments | The D5 Stripe account, keys and the Elements card form. The gateway, signed webhook and capture path are in the tree and tested against Stripe's fake. | owner |
+| 5 | P9's real payments | The D5 Stripe account, test-mode keys and webhook registration. The gateway, signed webhook, capture path and Elements card form are in the tree; the browser test drives the form against local stubs. | owner |
 | 6 | P3's model-backed name pass | **Shipped and measured on 2026-12-06**, behind `Privacy:NamePass:Enabled`: on the six cue-less cases the deterministic pass missed it masked **6 of 6** — a bare name, a two-word name, Cyrillic, Han, an honourific outside the list and a name beside a role word — with the cue-present control still masked by the pattern pass alone. It runs inside `TriagePipeline` before retrieval, on text the session has already redacted, and the session masks its candidates (`ModelNameRecognizer`, `PiiRedactorTests`, `TriagePipelineTests`). The model is `qwen2.5:1.5b-instruct`, chosen against two runners-up measured through the same seam: the 0.5B qwen masked 4 of 6, missing both non-Latin names, and `llama3.2:1b` tied at 6 of 6 but is 1.3 GB against 986 MB. Its other side is measured too: seven in-scope statements with no person in them gained no extra placeholder, after the first run masked the fault code `E4` and a candidate carrying a digit started being refused. What is left is a choice rather than work: the switch is off by default, and a deployment that wants it pulls a chat model (the measurement used `qwen2.5:1.5b-instruct`) and spends one more completion per triage. | owner, optional |
 | 7 | The gate on a pull request | **The pull-request path exists and is measured on this machine since 2026-12-07**; what closes it is a push and a repository setting, not code. `scripts/mutation-touched.sh` selects the shards a diff can reach from each shard's own config: its `mutate` globs, the test files that declare a class its `test-case-filter` names (declarations, not any mention — privacy's filter, `PiiRedactor` and `Redact`, matched seven files and now matches the one that declares the class), and the gate's own files (`scripts/mutation.sh` and `mutation/baseline.json` for every shard, a shard's config for itself). A shard whose config cannot be read answers 2 and fails the `Decide` step instead of reading as untouched, a pull request's concurrency group is keyed on its number so a newer push supersedes its waiting run, and `MutationGateTests` pins all of it. What is left: watch one real pull request and mark the job required; `main` went up at `cff2025` with CI run `48158078103` and secrets run `48158077977` green. The latest push, `1abbd1a`, is green on the same four jobs (`48233006456`) and on the secrets scan (`48233006448`). **Closed 2026-12-10:** pull request #10 (`pin-the-hybrid-top-k`, one live test that pins the lexical `TopK` hand-off) ran the whole pull-request path on a runner — 15 checks, every one green: `build-and-test`, `image-scan`, `auth-flows`, `runtime-images`, `restore-drill`, `release-rehearsal`, `history` and all eight `mutation` shards — and merged into `main` by fast-forward at `079c767`. The seven stable jobs are now the required status checks on `main`, with no required review and no required linear history; a pull request cannot merge before they pass. The owner's own direct push was exempt until 2026-12-14, because admin bypass was on — that switch is now off (see below). | done |
 

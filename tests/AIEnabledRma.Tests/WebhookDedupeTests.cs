@@ -66,6 +66,29 @@ public sealed class WebhookDedupeTests
     }
 
     [Fact]
+    public async Task A_signed_refund_files_a_payment_refunded_item_with_its_amount()
+    {
+        const string refund = """
+            {"id":"evt_refund","type":"charge.refunded","data":{"object":{"id":"ch_refund","payment_intent":"pi_refund","amount_refunded":6900,"currency":"usd","refunds":{"object":"list","data":[{"id":"re_refund","object":"refund","status":"succeeded"}]},"metadata":{"rma_number":"RMA-2026-00007"}}}}
+            """;
+        var ledger = new RecordingLedger();
+
+        await using var factory = new StripeFactory(ledger);
+        using var client = factory.CreateClient();
+
+        var response = await PostSignedAsync(client, refund);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var effect = Assert.Single(ledger.Effects);
+        Assert.Equal(ReviewSources.PaymentRefunded, effect.Item.Source);
+        Assert.Equal(69m, effect.Item.ProviderAmount);
+        Assert.Equal("USD", effect.Item.ProviderCurrencyCode);
+        Assert.Equal("re_refund", effect.Item.ProviderId);
+        Assert.Equal("succeeded", effect.Item.ProviderState);
+        Assert.Equal("RMA-2026-00007", effect.RmaNumber);
+    }
+
+    [Fact]
     public async Task A_delivery_of_a_different_event_is_still_processed()
     {
         var ledger = new RecordingLedger();
@@ -121,7 +144,21 @@ public sealed class WebhookDedupeTests
         Assert.Empty(ledger.Items);
     }
 
-    private static Task<HttpResponseMessage> PostSignedAsync(HttpClient client, string payload)
+    [Fact]
+    public async Task A_delivery_signed_with_the_previous_secret_is_accepted_during_rotation()
+    {
+        var ledger = new RecordingLedger();
+
+        await using var factory = new StripeFactory(ledger, previousSecret: "whsec_previous");
+        using var client = factory.CreateClient();
+
+        var response = await PostSignedAsync(client, CanceledIntent, "whsec_previous");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(ledger.Items);
+    }
+
+    private static Task<HttpResponseMessage> PostSignedAsync(HttpClient client, string payload, string secret = WebhookSecret)
     {
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var request = new HttpRequestMessage(HttpMethod.Post, "/payments/stripe/webhook")
@@ -131,7 +168,7 @@ public sealed class WebhookDedupeTests
 
         request.Headers.Add(
             "Stripe-Signature",
-            $"t={timestamp},v1={StripeWebhookSignature.Sign(payload, timestamp, WebhookSecret)}");
+            $"t={timestamp},v1={StripeWebhookSignature.Sign(payload, timestamp, secret)}");
 
         return client.SendAsync(request, TestContext.Current.CancellationToken);
     }
@@ -172,7 +209,7 @@ public sealed class WebhookDedupeTests
         }
     }
 
-    private sealed class StripeFactory(RecordingLedger ledger)
+    private sealed class StripeFactory(RecordingLedger ledger, string? previousSecret = null)
         : WebApplicationFactory<global::WebAppAnchor>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -182,6 +219,11 @@ public sealed class WebhookDedupeTests
             builder.UseSetting("Payments:Provider", "stripe");
             builder.UseSetting("Payments:Stripe:SecretKey", "sk_test_synthetic");
             builder.UseSetting("Payments:Stripe:WebhookSecret", WebhookSecret);
+
+            if (previousSecret is not null)
+            {
+                builder.UseSetting("Payments:Stripe:WebhookPreviousSecret", previousSecret);
+            }
 
             // Registered after the host's own, which is what the request resolves: the default
             // registration would open PostgreSQL for the ledger.

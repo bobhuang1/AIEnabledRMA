@@ -11,6 +11,12 @@
       "aienabledrma.domain": {
         "type": "Project"
       },
+      "aienabledrma.http": {
+        "type": "Project",
+        "dependencies": {
+          "AIEnabledRma.Domain": "[1.0.0, )"
+        }
+      },
       "aienabledrma.privacy": {
         "type": "Project",
         "dependencies": {

@@ -106,12 +106,13 @@ public sealed class TriagePipelineTests
         double confidence = 0.8,
         string summary = "The supply is not reaching the unit.",
         string[]? articleIds = null,
-        string[]? stepArticleIds = null) => $$"""
+        string[]? stepArticleIds = null,
+        string categoryJson = "\"power\"") => $$"""
         {
           "resolved": {{(resolved ? "true" : "false")}},
           "confidence": {{confidence.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
           "summary": "{{summary}}",
-          "problem_category_code": "power.supply",
+          "problem_category_code": {{categoryJson}},
           "steps": [
             { "instruction": "Reseat the supply connector.", "article_id": "{{(stepArticleIds ?? articleIds ?? [RealArticle])[0]}}" }
           ],
@@ -189,7 +190,7 @@ public sealed class TriagePipelineTests
 
         Assert.False(result.RefusedByScopeGuard);
         Assert.Single(model.Requests);
-        Assert.Equal("power.supply", result.Verdict.ProblemCategoryCode);
+        Assert.Equal("power", result.Verdict.ProblemCategoryCode);
     }
 
     // ---------- fail closed ----------
@@ -270,7 +271,7 @@ public sealed class TriagePipelineTests
         var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
 
         Assert.False(result.UsedFallback);
-        Assert.Equal("power.supply", result.Verdict.ProblemCategoryCode);
+        Assert.Equal("power", result.Verdict.ProblemCategoryCode);
     }
 
     // ---------- citation verification ----------
@@ -379,6 +380,82 @@ public sealed class TriagePipelineTests
         var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
 
         Assert.Equal("abc", result.Verdict.Summary);
+    }
+
+    [Fact]
+    public async Task A_valid_problem_category_is_trimmed_and_stored_in_the_allowlist_spelling()
+    {
+        var (pipeline, _) = Build(
+            modelOutput: DefaultVerdictJson(categoryJson: "\" POWER\\u0000 \""));
+
+        var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
+
+        Assert.False(result.UsedFallback);
+        Assert.Equal("power", result.Verdict.ProblemCategoryCode);
+    }
+
+    [Theory]
+    [InlineData("\"made.up\"")]
+    [InlineData("\"power.supply\"")]
+    [InlineData("\"   \"")]
+    [InlineData("\"\\u0000\\u0007\"")]
+    public async Task An_unknown_or_blank_problem_category_is_dropped(string categoryJson)
+    {
+        var (pipeline, _) = Build(modelOutput: DefaultVerdictJson(categoryJson: categoryJson));
+
+        var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
+
+        Assert.False(result.UsedFallback);
+        Assert.Null(result.Verdict.ProblemCategoryCode);
+    }
+
+    [Fact]
+    public async Task A_problem_category_longer_than_the_column_is_dropped()
+    {
+        var categoryJson = System.Text.Json.JsonSerializer.Serialize(new string('p', 65));
+        var (pipeline, _) = Build(modelOutput: DefaultVerdictJson(categoryJson: categoryJson));
+
+        var result = await pipeline.TriageAsync(Request(), CancellationToken.None);
+
+        Assert.False(result.UsedFallback);
+        Assert.Null(result.Verdict.ProblemCategoryCode);
+    }
+
+    [Fact]
+    public async Task System_conversation_turns_are_sent_as_system_messages()
+    {
+        var (pipeline, model) = Build();
+
+        await pipeline.TriageAsync(
+            Request(
+                conversation:
+                [
+                    new TriageTurn
+                    {
+                        Role = TriageRole.System,
+                        Content = "conversation system note",
+                        AtUtc = DateTimeOffset.UnixEpoch,
+                    },
+                    new TriageTurn
+                    {
+                        Role = TriageRole.Assistant,
+                        Content = "conversation assistant note",
+                        AtUtc = DateTimeOffset.UnixEpoch,
+                    },
+                    new TriageTurn
+                    {
+                        Role = TriageRole.Customer,
+                        Content = "conversation customer note",
+                        AtUtc = DateTimeOffset.UnixEpoch,
+                    },
+                ]),
+            CancellationToken.None);
+
+        var messages = Assert.Single(model.Requests).Messages;
+
+        Assert.Equal("system", messages.Single(m => m.Content == "conversation system note").Role);
+        Assert.Equal("assistant", messages.Single(m => m.Content == "conversation assistant note").Role);
+        Assert.Equal("user", messages.Single(m => m.Content == "conversation customer note").Role);
     }
 
     // ---------- no PII in the prompt ----------

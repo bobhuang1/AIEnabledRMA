@@ -1,0 +1,19 @@
+# Daily check that a recent encrypted database backup is present at BACKUP_REMOTE.
+#
+# The backup unit fails when the upload fails. This unit catches the case with no failed unit: a
+# timer that was disabled, a host that stayed off, or a backup that never ran. On failure it starts
+# rma-alert@rma-backup-freshness.service.
+
+[Unit]
+Description=Check that the off-host RMA database backup is fresh
+After=docker.service network-online.target
+Wants=network-online.target
+OnFailure=rma-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/aienabledrma
+EnvironmentFile=/srv/aienabledrma/prod.env
+ExecStart=/usr/bin/bash /srv/aienabledrma/scripts/backup-freshness.sh
+User=rma
+Group=docker

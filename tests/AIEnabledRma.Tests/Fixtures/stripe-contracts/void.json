@@ -1,0 +1,22 @@
+{
+  "id": "evt_contract_void",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1766050060,
+  "livemode": false,
+  "type": "payment_intent.canceled",
+  "data": {
+    "object": {
+      "id": "pi_contract_void",
+      "object": "payment_intent",
+      "amount": 6900,
+      "currency": "usd",
+      "status": "canceled",
+      "cancellation_reason": "requested_by_customer",
+      "metadata": {
+        "rma_number": "RMA-2026-00043",
+        "purpose": "Deposit"
+      }
+    }
+  }
+}

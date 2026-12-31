@@ -1,6 +1,7 @@
 using AIEnabledRma.Domain;
 using AIEnabledRma.Domain.Abstractions;
 using AIEnabledRma.Domain.Configuration;
+using AIEnabledRma.Http;
 using AIEnabledRma.Rag;
 using AIEnabledRma.Rag.Knowledge;
 
@@ -44,6 +45,10 @@ var app = builder.Build();
 // lines. The value is the build's - the one the image label also carries - not a guess from a
 // working tree that, inside the image, has no history in it.
 app.Logger.LogInformation("AIEnabledRma.Rag revision {Revision}", BuildRevision.Value);
+
+// One id per request, on the response and in the log scope, from the same middleware the Web
+// and MCP hosts use.
+app.UseMiddleware<RequestIdMiddleware>();
 
 // Stays open: a liveness probe that says nothing about the corpus. Everything else below is
 // operational, and sits behind RagAdminGate.
@@ -102,7 +107,7 @@ operations.MapGet("/diagnostics", (KnowledgeIndexHolder holder) =>
 
 // Performs a real retrieval and returns the ranked, scoped result. Deterministic, so it is
 // usable as a test surface as well as an operational check.
-operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder holder) =>
+operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder holder, HttpContext context) =>
 {
     // Bounded like TopK below: the query and the scope list are tokenized and matched against
     // every article, so their size is what a single request makes the host spend (plan S11).
@@ -127,10 +132,12 @@ operations.MapPost("/retrieve", (RetrieveRequest request, KnowledgeIndexHolder h
         // lets one request ask for the entire corpus, which turns a health check into a
         // memory-amplification vector.
         TopK = Math.Clamp(request.TopK ?? 3, 1, 25),
+        CorrelationId = context.Items[RequestId.ItemKey] as string,
     });
 
     return Results.Ok(new
     {
+        requestId = context.Items[RequestId.ItemKey] as string,
         result.CorpusOutOfScope,
         count = result.Articles.Count,
         articles = result.Articles,
@@ -158,6 +165,7 @@ operations.MapPost("/rag/reload", async (
     audit.Record(new RagReloadAttempt
     {
         AtUtc = DateTimeOffset.UtcNow,
+        RequestId = context.Items[RequestId.ItemKey] as string,
         Caller = RagAdminGate.DescribeCaller(adminKey),
         RemoteAddress = context.Connection.RemoteIpAddress?.ToString(),
         Succeeded = reloaded,

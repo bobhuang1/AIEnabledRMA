@@ -96,6 +96,12 @@
       "aienabledrma.domain": {
         "type": "Project"
       },
+      "aienabledrma.http": {
+        "type": "Project",
+        "dependencies": {
+          "AIEnabledRma.Domain": "[1.0.0, )"
+        }
+      },
       "aienabledrma.privacy": {
         "type": "Project",
         "dependencies": {
@@ -106,6 +112,7 @@
         "type": "Project",
         "dependencies": {
           "AIEnabledRma.Domain": "[1.0.0, )",
+          "AIEnabledRma.Http": "[1.0.0, )",
           "AIEnabledRma.Privacy": "[1.0.0, )",
           "Npgsql": "[10.0.3, )"
         }

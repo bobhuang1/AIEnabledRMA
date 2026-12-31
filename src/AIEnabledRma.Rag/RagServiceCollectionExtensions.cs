@@ -50,10 +50,15 @@ public static class RagServiceCollectionExtensions
         // Limits and provenance come from configuration, with one rule the deployment cannot
         // forget: Production always requires review. An unreviewed article is an unreviewed
         // policy answer, and the environment is a fact about the host, not a preference.
+        services.AddOptions<KnowledgeBaseOptions>()
+            .Bind(configuration.GetSection(KnowledgeBaseOptions.SectionName))
+            .Validate(o => o.ReviewIntervalDays > 0, "Rag:KnowledgeBase:ReviewIntervalDays must be greater than zero.")
+            .Validate(o => o.OverdueGraceDays >= 0, "Rag:KnowledgeBase:OverdueGraceDays cannot be negative.")
+            .ValidateOnStart();
+
         services.AddSingleton(sp =>
         {
-            var options = new KnowledgeBaseOptions();
-            configuration.GetSection(KnowledgeBaseOptions.SectionName).Bind(options);
+            var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<KnowledgeBaseOptions>>().Value;
 
             if (sp.GetService<IHostEnvironment>()?.IsProduction() == true)
             {

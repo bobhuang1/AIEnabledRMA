@@ -16,6 +16,7 @@ COPY src/AIEnabledRma.Domain/AIEnabledRma.Domain.csproj src/AIEnabledRma.Domain/
 COPY src/AIEnabledRma.Data/AIEnabledRma.Data.csproj src/AIEnabledRma.Data/packages.lock.json src/AIEnabledRma.Data/
 COPY src/AIEnabledRma.Ai/AIEnabledRma.Ai.csproj src/AIEnabledRma.Ai/packages.lock.json src/AIEnabledRma.Ai/
 COPY src/AIEnabledRma.Privacy/AIEnabledRma.Privacy.csproj src/AIEnabledRma.Privacy/packages.lock.json src/AIEnabledRma.Privacy/
+COPY src/AIEnabledRma.Http/AIEnabledRma.Http.csproj src/AIEnabledRma.Http/packages.lock.json src/AIEnabledRma.Http/
 COPY src/AIEnabledRma.Rag/AIEnabledRma.Rag.csproj src/AIEnabledRma.Rag/packages.lock.json src/AIEnabledRma.Rag/
 COPY src/AIEnabledRma.Web/AIEnabledRma.Web.csproj src/AIEnabledRma.Web/packages.lock.json src/AIEnabledRma.Web/
 RUN dotnet restore src/AIEnabledRma.Web/AIEnabledRma.Web.csproj --locked-mode
@@ -34,7 +35,7 @@ RUN test -f /app/knowledge-base/REVIEWED.sha256 \
     && find /app/knowledge-base -name '*.md' | grep -q . \
     || (echo "knowledge-base is missing from /app: the publish output carried no corpus" >&2; exit 1)
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
 WORKDIR /app
 
 # The Ubuntu base image lags the security archive. On 2026-12-10 it shipped libc6 and libc-bin
@@ -46,6 +47,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app ./
+
+# Data-protection keys live on a named volume. The directory exists here owned by the app user, so
+# a new volume mounted on it is writable by the process that runs as $APP_UID.
+RUN install -d -o "$APP_UID" -g "$APP_UID" -m 700 /var/lib/rma/keys
 
 # The commit this image was built from. scripts/verify-images.sh passes it and compares the label
 # with the checkout, so "is this image from before or after the fix" is a question the image answers

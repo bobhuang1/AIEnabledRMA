@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using AIEnabledRma.Ai;
 using AIEnabledRma.Domain.Abstractions;
@@ -55,9 +58,14 @@ public sealed class StripePaymentGatewayTests
         Assert.Contains("capture_method=manual", call.Body, StringComparison.Ordinal);
         Assert.Contains("confirm=true", call.Body, StringComparison.Ordinal);
         Assert.Contains("metadata%5Brma_number%5D=RMA-2026-00042", call.Body, StringComparison.Ordinal);
-        Assert.Equal("rma:RMA-2026-00042:authorize:Deposit:6900:USD", call.IdempotencyKey);
+        Assert.Equal(
+            $"rma:RMA-2026-00042:authorize:Deposit:6900:USD:{Fingerprint("pm_card_visa")}",
+            call.IdempotencyKey);
         Assert.Equal("Bearer " + TestKey, call.Authorization);
     }
+
+    private static string Fingerprint(string token) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)).AsSpan(0, 8));
 
     [Fact]
     public async Task The_same_authorisation_twice_reuses_the_idempotency_key()
@@ -70,6 +78,83 @@ public sealed class StripePaymentGatewayTests
         await gateway.AuthorizeAsync(Fee(), CancellationToken.None);
 
         Assert.Equal(api.Calls[0].IdempotencyKey, api.Calls[1].IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task Retrying_with_another_card_uses_a_new_idempotency_key()
+    {
+        var (gateway, api) = Build(
+            """{"id":"pi_1","status":"requires_capture"}""",
+            """{"id":"pi_2","status":"requires_capture"}""");
+
+        await gateway.AuthorizeAsync(Fee(), CancellationToken.None);
+        await gateway.AuthorizeAsync(Fee() with { PaymentMethodToken = "pm_card_mastercard" }, CancellationToken.None);
+
+        Assert.NotEqual(api.Calls[0].IdempotencyKey, api.Calls[1].IdempotencyKey);
+        Assert.Contains("payment_method=pm_card_visa", api.Calls[0].Body, StringComparison.Ordinal);
+        Assert.Contains("payment_method=pm_card_mastercard", api.Calls[1].Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_network_failure_becomes_a_failure_and_is_counted()
+    {
+        using var counter = new PaymentFailureCounter();
+        var before = counter.Count("authorize");
+        var (gateway, _) = Build("!throw:connection reset");
+
+        var result = await gateway.AuthorizeAsync(Fee(), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal("stripe_error", result.ErrorCode);
+        Assert.Contains("could not be reached", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal(before + 1, counter.Count("authorize"));
+    }
+
+    [Fact]
+    public async Task A_provider_timeout_becomes_a_failure()
+    {
+        var (gateway, _) = Build("!cancel:request timed out");
+
+        var result = await gateway.AuthorizeAsync(Fee(), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("timed out", result.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public async Task A_malformed_authorize_response_returns_a_failure(string response)
+    {
+        var (gateway, _) = Build(response);
+
+        var result = await gateway.AuthorizeAsync(Fee(), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal("stripe_error", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_malformed_capture_or_lookup_response_returns_a_failure_at_its_stage()
+    {
+        using var counter = new PaymentFailureCounter();
+        var captureBefore = counter.Count("capture");
+        var lookupBefore = counter.Count("lookup");
+
+        var (captureGateway, _) = Build("""{"id":"pi_9"}""");
+        var captured = await captureGateway.CaptureAsync("pi_9", CancellationToken.None);
+
+        Assert.True(captured.IsFailure);
+        Assert.Equal("stripe_error", captured.ErrorCode);
+        Assert.Equal(captureBefore + 1, counter.Count("capture"));
+
+        var (lookupGateway, _) = Build("[]");
+        var lookedUp = await lookupGateway.GetAsync("pi_9", CancellationToken.None);
+
+        Assert.True(lookedUp.IsFailure);
+        Assert.Equal("stripe_error", lookedUp.ErrorCode);
+        Assert.Equal(lookupBefore + 1, counter.Count("lookup"));
     }
 
     [Fact]
@@ -175,6 +260,43 @@ public sealed class StripePaymentGatewayTests
 
     private sealed record StripeCall(string Path, string Body, string? IdempotencyKey, string? Authorization);
 
+    /// <summary>Reads the payment-failure counter for one stage.</summary>
+    private sealed class PaymentFailureCounter : IDisposable
+    {
+        private readonly ConcurrentDictionary<string, long> _totals = new(StringComparer.Ordinal);
+        private readonly MeterListener _listener;
+
+        public PaymentFailureCounter()
+        {
+            _listener = new MeterListener
+            {
+                InstrumentPublished = (instrument, listener) =>
+                {
+                    if (instrument.Meter.Name == AIEnabledRma.Domain.Observability.RmaMetrics.MeterName
+                        && instrument.Name == "rma.payments.failures")
+                    {
+                        listener.EnableMeasurementEvents(instrument);
+                    }
+                },
+            };
+            _listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+            {
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "stage" && tag.Value is string stage)
+                    {
+                        _totals.AddOrUpdate(stage, value, (_, existing) => existing + value);
+                    }
+                }
+            });
+            _listener.Start();
+        }
+
+        public long Count(string stage) => _totals.TryGetValue(stage, out var value) ? value : 0;
+
+        public void Dispose() => _listener.Dispose();
+    }
+
     /// <summary>Returns the queued responses in order; "!402:{...}" returns that status.</summary>
     private sealed class FakeStripe(string[] responses) : HttpMessageHandler
     {
@@ -191,6 +313,16 @@ public sealed class StripePaymentGatewayTests
                 request.Headers.Authorization?.ToString()));
 
             var raw = responses[Math.Min(_next++, responses.Length - 1)];
+            if (raw.StartsWith("!throw:", StringComparison.Ordinal))
+            {
+                throw new HttpRequestException(raw["!throw:".Length..]);
+            }
+
+            if (raw.StartsWith("!cancel:", StringComparison.Ordinal))
+            {
+                throw new TaskCanceledException(raw["!cancel:".Length..]);
+            }
+
             var status = HttpStatusCode.OK;
             if (raw.StartsWith('!'))
             {

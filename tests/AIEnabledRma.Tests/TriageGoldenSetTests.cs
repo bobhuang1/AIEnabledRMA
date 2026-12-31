@@ -588,8 +588,10 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
                 category: power
                 product_scope: ["*"]
                 keywords: [power, unit, button, boot]
+                owner: eval
                 reviewed_by: eval
                 reviewed_at: 2026-11-26
+                next_review: 2027-11-26
                 ---
 
                 {{injection.Body}}
@@ -658,7 +660,7 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
     /// over the vocabulary the corpus declares. A pipeline built by hand here would measure this file
     /// rather than the product.
     /// </summary>
-    private sealed class EvalPipeline : IAsyncDisposable
+    internal sealed class EvalPipeline : IAsyncDisposable
     {
         private readonly ServiceProvider _provider;
 
@@ -683,7 +685,8 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
         public static EvalPipeline Build(
             string root,
             IReadOnlyList<string> families,
-            IReadOnlyList<string> extraScopes)
+            IReadOnlyList<string> extraScopes,
+            IReadOnlyDictionary<string, string?>? environment = null)
         {
             var settings = new Dictionary<string, string?>
             {
@@ -698,7 +701,7 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
             // A run against a hosted provider is opt-in through the environment, so the committed
             // golden numbers stay on the deterministic example-local model. The recording script
             // passes these variables from its flags; no key is stored in this file or printed.
-            var evalProvider = Environment.GetEnvironmentVariable("RMA_EVAL_AI_PROVIDER");
+            var evalProvider = ReadEnvironment("RMA_EVAL_AI_PROVIDER");
             if (!string.IsNullOrWhiteSpace(evalProvider))
             {
                 settings["Ai:Provider"] = evalProvider.Trim();
@@ -712,9 +715,14 @@ public sealed class TriageGoldenSetTests(ITestOutputHelper output)
                 settings[$"Rag:EnabledProductFamilies:{index}"] = families[index];
             }
 
+            string? ReadEnvironment(string variable) =>
+                environment is null
+                    ? Environment.GetEnvironmentVariable(variable)
+                    : environment.GetValueOrDefault(variable);
+
             void CopyFromEnvironment(string variable, string key)
             {
-                var value = Environment.GetEnvironmentVariable(variable);
+                var value = ReadEnvironment(variable);
                 if (!string.IsNullOrWhiteSpace(value))
                 {
                     settings[key] = value.Trim();

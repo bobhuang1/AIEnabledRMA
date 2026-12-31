@@ -49,7 +49,7 @@ public sealed partial class DeviceIdentifierClassifier
                            || normalized.Length >= rule.MinLength.Value;
 
             var exactLengthOk = rule.ExactLengths is null
-                                || !rule.ExactLengths.Contains(normalized.Length);
+                                || rule.ExactLengths.Contains(normalized.Length);
 
             var patternOk = rule.Pattern is null
                             || Regex.IsMatch(normalized, rule.Pattern, RegexOptions.IgnoreCase);

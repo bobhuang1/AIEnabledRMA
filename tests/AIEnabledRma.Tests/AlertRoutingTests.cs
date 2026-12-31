@@ -16,7 +16,7 @@ namespace AIEnabledRma.Tests;
 /// </remarks>
 public sealed class AlertRoutingTests
 {
-    private const string ConfigPath = "deploy/prometheus/prometheus.yml";
+    private const string ConfigPath = "deploy/prometheus/prometheus.yml.tmpl";
     private const string RulesPath = "deploy/prometheus/rules.yml";
     private const string TemplatePath = "deploy/prometheus/alertmanager.yml.tmpl";
     private const string RendererPath = "scripts/render-alertmanager-config.sh";
@@ -126,8 +126,71 @@ public sealed class AlertRoutingTests
         var renderer = RepositoryFile(RendererPath);
 
         Assert.Contains("RMA_ALERT_WEBHOOK_URL", renderer, StringComparison.Ordinal);
-        Assert.Contains("example.com", renderer, StringComparison.Ordinal);
+        Assert.Contains("alert-payload-lib.sh", renderer, StringComparison.Ordinal);
+        Assert.Contains("alert_url_refusal_reason", renderer, StringComparison.Ordinal);
+        Assert.DoesNotContain("alert_url_allowed", renderer, StringComparison.Ordinal);
         Assert.Contains("exit 1", renderer, StringComparison.Ordinal);
+
+        // The example-host list has one owner, the shared alert library, and the renderer uses it
+        // instead of keeping a second copy that can drift.
+        var library = RepositoryFile("scripts/alert-payload-lib.sh");
+        Assert.Contains("example.com", library, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.com", renderer, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A refusal prints the host and one reason, never the URL: a receiver URL can hold a token in
+    /// its path, and a message that names the wrong rule sends the operator to the wrong fix.
+    /// </summary>
+    [Fact]
+    public void The_renderer_prints_the_host_and_one_refusal_reason_but_not_the_url()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-render-refusals-");
+
+        try
+        {
+            var output = Path.Combine(directory.FullName, "alertmanager.yml");
+            var slashOutput = output.Replace('\\', '/');
+
+            foreach (var (url, reason, host) in new[]
+                     {
+                         ("http://hooks.internal.corp/T000/secret-token", "not an https URL", "hooks.internal.corp"),
+                         ("https://alerts.example.com/rma", "an example host", "alerts.example.com"),
+                         ("https://replace-me.com/hook", "a placeholder host", "replace-me.com"),
+                         ("https://alerts.rehearsal.invalid/rma", "a rehearsal host", "alerts.rehearsal.invalid"),
+                         ("https:///path", "a URL with no host", string.Empty),
+                     })
+            {
+                var (exit, _, error) = TestRepo.RunScript(
+                    RendererPath,
+                    [slashOutput],
+                    new Dictionary<string, string> { ["RMA_ALERT_WEBHOOK_URL"] = url });
+
+                Assert.Equal(1, exit);
+                Assert.Contains(reason, error, StringComparison.Ordinal);
+                if (host.Length > 0)
+                {
+                    Assert.Contains(host, error, StringComparison.Ordinal);
+                }
+                Assert.DoesNotContain(url, error, StringComparison.Ordinal);
+                Assert.DoesNotContain("secret-token", error, StringComparison.Ordinal);
+                Assert.False(File.Exists(output));
+            }
+
+            var (okExit, okOutput, okError) = TestRepo.RunScript(
+                RendererPath,
+                [slashOutput],
+                new Dictionary<string, string>
+                {
+                    ["RMA_ALERT_WEBHOOK_URL"] = "https://alerts.rma-internal.net/rma",
+                });
+            Assert.True(okExit == 0, $"{okOutput}\n{okError}");
+            Assert.True(File.Exists(output));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     private static string Normalize(string text) => Regex.Replace(text, @"\s+", " ").Trim();

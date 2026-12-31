@@ -214,10 +214,13 @@ public sealed class RequestConcurrencyTests
         await database.InitializeAsync();
 
         var request = Request(RmaRequestStatus.Approved);
+        var address = TestData.Address();
+        request.ShipToAddressId = address.Id;
 
         await using (var seed = database.CreateContext())
         {
             await seed.Database.MigrateAsync(Ct);
+            seed.Addresses.Add(address);
             seed.RmaRequests.Add(request);
             await seed.SaveChangesAsync(Ct);
         }

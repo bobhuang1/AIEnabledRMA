@@ -9,10 +9,16 @@
 # that made the decisions, and docker-compose.prod.yml gives only `web` the operator key that
 # /metrics checks. The RAG host's operational endpoints are diagnostics, not counters.
 #
-# The key is a file, not a value. This file is committed; the key is the same RMA_OPERATIONS_KEY
-# that prod.env holds, and a literal here would publish it with the repository, which is what the
-# example env file's placeholder rule exists to stop. `files:` is read on every scrape, so a
-# rotation needs no restart of either process: replace the file, keep prometheus out of it.
+# This is a template, not a configuration: the host differs per deployment, so the committed file
+# carries `${RMA_WEB_HOST}` and `scripts/render-prometheus-config.sh` substitutes the operator's
+# value from prod.env. The rendered file is not committed. The same name RMA_WEB_HOST holds is what
+# the proxy's certificate is issued for, so the scrape passes the certificate check on a working
+# deployment.
+#
+# The key is a file, not a value. The key is the same RMA_OPERATIONS_KEY that prod.env holds, and a
+# literal here would publish it with the repository, which is what the example env file's
+# placeholder rule exists to stop. `files:` is read on every scrape, so a rotation needs no restart
+# of either process: replace the file, keep prometheus out of it.
 #
 # The header name is the gate's, not one chosen here: src/AIEnabledRma.Rag/RagAdminGate.cs owns it,
 # and tests/AIEnabledRma.Tests/PrometheusAlertTests.cs reads this file against that constant.
@@ -54,4 +60,4 @@ scrape_configs:
       # The same name RMA_WEB_HOST holds in prod.env: the proxy's certificate is issued for it, and
       # an address would fail the certificate check on a deployment that is working.
       - targets:
-          - returns.example.com:443
+          - ${RMA_WEB_HOST}:443

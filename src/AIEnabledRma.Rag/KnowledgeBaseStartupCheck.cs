@@ -19,7 +19,8 @@ namespace AIEnabledRma.Rag;
 public sealed class KnowledgeBaseStartupCheck(
     KnowledgeBaseLoadResult loaded,
     IHostEnvironment environment,
-    ILogger<KnowledgeBaseStartupCheck> logger) : IHostedService
+    ILogger<KnowledgeBaseStartupCheck> logger,
+    KnowledgeBaseOptions options) : IHostedService
 {
     /// <summary>How many problems the refusal quotes before it summarises the rest.</summary>
     private const int QuotedProblems = 5;
@@ -44,7 +45,23 @@ public sealed class KnowledgeBaseStartupCheck(
             KnowledgeBaseLoader.ReviewedHashesFileName,
             problems.Count);
 
-        if (problems.Count == 0)
+        var now = DateTimeOffset.UtcNow;
+        var intervalDays = options.ReviewIntervalDays;
+        var overdue = KnowledgeReview.Due(loaded.Articles, now, intervalDays);
+        var pastGrace = KnowledgeReview.PastGrace(loaded.Articles, now, intervalDays, options.OverdueGraceDays);
+
+        if (overdue.Count > 0)
+        {
+            logger.LogWarning(
+                "Knowledge base review is overdue for {Overdue} of {Articles} article(s): {Ids}.",
+                overdue.Count,
+                loaded.Articles.Count,
+                string.Join(", ", overdue.Take(10).Select(article => article.Id)));
+        }
+
+        var refuseOverdue = options.RefuseStartupWhenOverdue && pastGrace.Count > 0;
+
+        if (problems.Count == 0 && !refuseOverdue)
         {
             return Task.CompletedTask;
         }
@@ -54,14 +71,22 @@ public sealed class KnowledgeBaseStartupCheck(
             logger.LogError("Knowledge base check: {Problem}", problem);
         }
 
+        if (refuseOverdue)
+        {
+            logger.LogError(
+                "Knowledge base review is past the {Grace}-day grace period for {Count} article(s): {Ids}.",
+                options.OverdueGraceDays,
+                pastGrace.Count,
+                string.Join(", ", pastGrace.Take(10).Select(article => article.Id)));
+        }
+
         if (environment.IsDevelopment())
         {
             logger.LogWarning(
-                "The knowledge base at {Root} does not match {Manifest}, and the host is starting anyway "
-                + "because this is Development. Retrieval will answer from what is on disk, which is not "
-                + "the reviewed corpus. Run in a non-Development environment to make this a startup failure.",
-                loaded.RootPath,
-                KnowledgeBaseLoader.ReviewedHashesFileName);
+                "The knowledge base at {Root} failed the startup check, and the host is starting anyway "
+                + "because this is Development. Run in a non-Development environment to make this a "
+                + "startup failure.",
+                loaded.RootPath);
 
             return Task.CompletedTask;
         }
@@ -70,13 +95,24 @@ public sealed class KnowledgeBaseStartupCheck(
         var remaining = problems.Count - quoted.Count;
         var suffix = remaining > 0 ? $" (and {remaining} more)" : string.Empty;
 
+        var problemsMessage = problems.Count == 0
+            ? string.Empty
+            : $"The knowledge base at {loaded.RootPath} does not match "
+              + $"{KnowledgeBaseLoader.ReviewedHashesFileName}: {problems.Count} problem(s){suffix}: "
+              + $"{string.Join(" | ", quoted)}. ";
+
+        var overdueMessage = refuseOverdue
+            ? $"The knowledge base at {loaded.RootPath} has {pastGrace.Count} article(s) past the "
+              + $"{options.OverdueGraceDays}-day grace period after their next review date: "
+              + $"{string.Join(", ", pastGrace.Select(article => article.Id))}. "
+            : string.Empty;
+
         throw new InvalidOperationException(
-            $"The knowledge base at {loaded.RootPath} does not match "
-            + $"{KnowledgeBaseLoader.ReviewedHashesFileName}: {problems.Count} problem(s){suffix}: "
-            + $"{string.Join(" | ", quoted)}. "
-            + "An empty or drifted corpus answers every question as though the policy said nothing, so "
-            + "outside Development the host refuses to start. Restore the corpus and its manifest from "
-            + "the reviewed change, or run in Development to inspect it.");
+            problemsMessage + overdueMessage
+            + "An empty, drifted or overdue corpus answers with policy nobody has checked, so "
+            + "outside Development the host refuses to start. Restore the corpus and its manifest, "
+            + "complete the review, or set Rag:KnowledgeBase:RefuseStartupWhenOverdue to false. "
+            + "Run in Development to inspect the corpus.");
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

@@ -7,6 +7,7 @@ using AIEnabledRma.Domain.Operations;
 using AIEnabledRma.Domain.Rma;
 using AIEnabledRma.Domain.Rules;
 using AIEnabledRma.Rag;
+using AIEnabledRma.Web;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -738,8 +739,6 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.StartsWith("/RmaWizard/ChooseCustomer", started.Path, StringComparison.Ordinal);
 
         var chooserHtml = await started.Page.Content.ReadAsStringAsync(ct);
-        var carried = Regex.Match(chooserHtml, "name=\"identifiers\"[^>]*value=\"(?<ids>[^\"]*)\"");
-        Assert.True(carried.Success, "the chooser did not carry the identifiers on");
 
         var startStep = await PostStepAsync(
             client,
@@ -747,7 +746,6 @@ public sealed class WebWizardTests : IAsyncLifetime
             TokenOf(chooserHtml),
             [
                 ("customerId", string.Empty),
-                ("identifiers", carried.Groups["ids"].Value),
                 ("offer", OfferOf(chooserHtml)),
             ],
             ct);
@@ -898,7 +896,13 @@ public sealed class WebWizardTests : IAsyncLifetime
 
         var startStep = await BeginAsync(client, CustomerEmail, identifier, ct);
 
-        Assert.StartsWith("/RmaWizard/Triage/", startStep.Path, StringComparison.Ordinal);
+        Assert.True(
+            startStep.Path.StartsWith("/RmaWizard/Triage/", StringComparison.Ordinal),
+            $"identifier '{identifier}' landed at {startStep.Path} with "
+            + $"{(int)startStep.Page.StatusCode} {startStep.Page.StatusCode} via "
+            + $"{startStep.Page.RequestMessage?.Method} (allow: "
+            + $"{string.Join(",", startStep.Page.Content.Headers.Allow)}): "
+            + Truncate(await startStep.Page.Content.ReadAsStringAsync(ct)));
     }
 
     [Fact]
@@ -1123,8 +1127,8 @@ public sealed class WebWizardTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
 
         // The request id in the address bar is the capability. A page kept by a shared browser or
-        // an intermediary outlives the session that produced it, and expiry only bounds drafts: a
-        // page for a confirmed return would sit there indefinitely. no-store rather than no-cache,
+        // an intermediary outlives the session that produced it, and expiry bounds every live
+        // request, including a confirmed return. no-store rather than no-cache,
         // because the second still allows a copy to be written to disk. Antiforgery marks this page
         // too, so the max-age is what distinguishes this middleware here; the redirect below is the
         // response only this middleware marks.
@@ -1227,7 +1231,6 @@ public sealed class WebWizardTests : IAsyncLifetime
 
         var html = await chooser.Content.ReadAsStringAsync(ct);
         var offer = OfferOf(html);
-        var carried = Regex.Match(html, "name=\"identifiers\"[^>]*value=\"(?<ids>[^\"]*)\"");
         var account = Regex.Match(html, "name=\"customerId\" value=\"(?<id>[0-9a-fA-F-]{36})\"");
 
         Assert.False(string.IsNullOrEmpty(offer), "the chooser page carried no offer key");
@@ -1240,7 +1243,6 @@ public sealed class WebWizardTests : IAsyncLifetime
             [
                 new KeyValuePair<string, string>("__RequestVerificationToken", TokenOf(html)),
                 new KeyValuePair<string, string>("customerId", account.Groups["id"].Value),
-                new KeyValuePair<string, string>("identifiers", carried.Groups["ids"].Value),
                 new KeyValuePair<string, string>("offer", offer),
             ]),
             ct);
@@ -1715,13 +1717,28 @@ public sealed class WebWizardTests : IAsyncLifetime
         var customer = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
 
         var start = await customer.GetAsync("/RmaWizard/Start", ct);
-        await PostStepAsync(
+        var chooser = await PostStepAsync(
             customer,
             "/RmaWizard/Start",
             TokenOf(await start.Content.ReadAsStringAsync(ct)),
             [("Customer", "Qzxvq Wplkh"), ("Identifiers", EligibleSerial), ("CurrencyCode", CurrencyCode), ("RegionCode", "ZZ")],
             ct);
 
+        // Every start goes through the chooser, including one that matched no account.
+        Assert.StartsWith("/RmaWizard/ChooseCustomer", chooser.Path, StringComparison.Ordinal);
+        var chooserHtml = await chooser.Page.Content.ReadAsStringAsync(ct);
+
+        await PostStepAsync(
+            customer,
+            "/RmaWizard/ChooseCustomer",
+            TokenOf(chooserHtml),
+            [
+                ("customerId", string.Empty),
+                ("identifiers", EligibleSerial),
+                ("offer", OfferOf(chooserHtml)),
+                ("region", "ZZ"),
+            ],
+            ct);
 
         Guid itemId;
         await using (var db = CreateContext())
@@ -1959,6 +1976,196 @@ public sealed class WebWizardTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_confirmed_return_past_the_capability_window_refuses_its_pages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        var started = await BeginAsync(client, CustomerEmail, EligibleSerial, ct);
+        var rmaId = IdFromPath(started.Path);
+
+        await using (var db = CreateContext())
+        {
+            var request = await db.RmaRequests.SingleAsync(r => r.Id == rmaId, ct);
+            request.Status = RmaRequestStatus.AwaitingShipment;
+            request.CreatedAtUtc = AnchorInstant.AddDays(-31);
+            await db.SaveChangesAsync(ct);
+        }
+
+        var page = await client.GetAsync($"/RmaWizard/Confirm/{rmaId}", ct);
+
+        Assert.Equal(HttpStatusCode.Gone, page.StatusCode);
+        var html = await page.Content.ReadAsStringAsync(ct);
+        Assert.Contains("expired", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("confirmed", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Nothing was charged", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_problems_form_with_a_duplicated_line_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        var startStep = await BeginAsync(client, CustomerEmail, EligibleSerial, ct);
+        var rmaId = IdFromPath(startStep.Path);
+        var triagePage = await client.GetAsync($"/RmaWizard/Triage/{rmaId}", ct);
+        var triageStep = await PostStepAsync(
+            client,
+            $"/RmaWizard/Triage/{rmaId}",
+            TokenOf(await triagePage.Content.ReadAsStringAsync(ct)),
+            [("Statement", "The screen stays black although the fan is running.")],
+            ct);
+        Assert.Equal($"/RmaWizard/Problems/{rmaId}", triageStep.Path);
+
+        var problemsPage = await client.GetAsync($"/RmaWizard/Problems/{rmaId}", ct);
+        var deviceId = await DeviceIdAsync(EligibleSerial, ct);
+
+        // Two lines naming the same device: the count matches one line, but the set does not.
+        var posted = await PostStepAsync(
+            client,
+            "/RmaWizard/Problems",
+            TokenOf(await problemsPage.Content.ReadAsStringAsync(ct)),
+            [
+                ("RmaId", rmaId.ToString()),
+                ("Lines[0].DeviceId", deviceId.ToString()),
+                ("Lines[0].Description", "First description."),
+                ("Lines[1].DeviceId", deviceId.ToString()),
+                ("Lines[1].Description", "Second description."),
+            ],
+            ct);
+
+        Assert.Equal("/RmaWizard/Problems", posted.Path);
+        Assert.Contains(
+            "not part of this return",
+            await posted.Page.Content.ReadAsStringAsync(ct),
+            StringComparison.Ordinal);
+
+        await using var db = CreateContext();
+        var line = await db.RmaLines.SingleAsync(l => l.RmaRequestId == rmaId, ct);
+        Assert.Equal(string.Empty, line.ProblemDescription);
+    }
+
+    [Fact]
+    public async Task A_shipping_step_with_no_address_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        var rmaId = await ReachShippingStepAsync(client, ct);
+        var shippingPage = await client.GetAsync($"/RmaWizard/Shipping/{rmaId}", ct);
+
+        var posted = await PostStepAsync(
+            client,
+            $"/RmaWizard/Shipping/{rmaId}",
+            TokenOf(await shippingPage.Content.ReadAsStringAsync(ct)),
+            [("RmaId", rmaId.ToString())],
+            ct);
+
+        Assert.Equal($"/RmaWizard/Shipping/{rmaId}", posted.Path);
+        Assert.Contains(
+            "Choose a stored address",
+            await posted.Page.Content.ReadAsStringAsync(ct),
+            StringComparison.Ordinal);
+
+        await using var db = CreateContext();
+        var request = await db.RmaRequests.SingleAsync(r => r.Id == rmaId, ct);
+        Assert.Equal(RmaRequestStatus.Draft, request.Status);
+        Assert.Null(request.ShipToAddressId);
+    }
+
+    [Fact]
+    public async Task A_shipping_step_with_another_customers_address_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        var rmaId = await ReachShippingStepAsync(client, ct);
+        var shippingPage = await client.GetAsync($"/RmaWizard/Shipping/{rmaId}", ct);
+
+        Guid foreignAddressId;
+        await using (var db = CreateContext())
+        {
+            foreignAddressId = await db.Addresses
+                .Where(a => a.Customer!.Email != CustomerEmail)
+                .Select(a => a.Id)
+                .FirstAsync(ct);
+        }
+
+        var posted = await PostStepAsync(
+            client,
+            $"/RmaWizard/Shipping/{rmaId}",
+            TokenOf(await shippingPage.Content.ReadAsStringAsync(ct)),
+            [("RmaId", rmaId.ToString()), ("AddressId", foreignAddressId.ToString())],
+            ct);
+
+        Assert.Equal($"/RmaWizard/Shipping/{rmaId}", posted.Path);
+        Assert.Contains(
+            "not on your account",
+            await posted.Page.Content.ReadAsStringAsync(ct),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_chooser_with_an_unknown_offer_returns_to_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateClient();
+
+        using var response = await client.GetAsync(
+            "/RmaWizard/ChooseCustomer?offer=not-a-real-offer",
+            ct);
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.StartsWith("/RmaWizard/Start", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_readiness_probe_is_rate_limited()
+    {
+        AssertRateLimited("health/ready", RateLimitPolicies.HealthReady);
+    }
+
+    [Fact]
+    public void The_stripe_webhook_is_rate_limited()
+    {
+        using var factory = _factory!.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Payments:Provider", "stripe");
+            builder.UseSetting("Payments:Stripe:SecretKey", "sk_test_placeholder");
+            builder.UseSetting("Payments:Stripe:WebhookSecret", "whsec_placeholder");
+        });
+
+        AssertRateLimited(factory, "payments/stripe/webhook", RateLimitPolicies.StripeWebhook);
+    }
+
+    private void AssertRateLimited(string route, string policy) =>
+        AssertRateLimited(_factory!, route, policy);
+
+    private static void AssertRateLimited(
+        WebApplicationFactory<global::WebAppAnchor> factory,
+        string route,
+        string policy)
+    {
+        var endpoints = factory.Services
+            .GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .ToList();
+        var endpoint = endpoints.FirstOrDefault(e =>
+            string.Equals(e.RoutePattern.RawText?.TrimStart('/'), route, StringComparison.Ordinal));
+
+        Assert.True(
+            endpoint is not null,
+            $"no endpoint for '{route}'. Mapped: "
+            + string.Join(", ", endpoints.Select(e => e.RoutePattern.RawText)));
+        Assert.Contains(
+            endpoint!.Metadata,
+            m => m is Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute a
+                && a.PolicyName == policy);
+    }
+
+    [Fact]
     public async Task Security_headers_are_sent_with_the_page()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -2018,11 +2225,6 @@ public sealed class WebWizardTests : IAsyncLifetime
         var html = await chooser.Content.ReadAsStringAsync(cancellationToken);
         var offered = Regex.Match(html, "name=\"customerId\" value=\"(?<id>[0-9a-fA-F-]{36})\"");
 
-        // The chooser carries the server's own joined identifier list, which is not the same
-        // string the visitor typed (several serials are joined with '|'). Posting the typed
-        // text back would drop every identifier but the first.
-        var carried = Regex.Match(html, "name=\"identifiers\"[^>]*value=\"(?<ids>[^\"]*)\"");
-
         // The chooser posts its server-side offer key back, and that is the only thing that
         // makes the next POST legitimate. Without it every walk-through would bounce to Start
         // and no test below would be exercising the step it names.
@@ -2037,7 +2239,6 @@ public sealed class WebWizardTests : IAsyncLifetime
             TokenOf(html),
             [
                 ("customerId", offered.Success ? offered.Groups["id"].Value : string.Empty),
-                ("identifiers", carried.Success ? carried.Groups["ids"].Value : identifiers),
                 ("offer", OfferOf(html)),
             ],
             cancellationToken);

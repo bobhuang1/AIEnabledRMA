@@ -95,6 +95,13 @@ public sealed class FakePaymentGateway(
                 return Task.FromResult(Result<PaymentReceipt>.Success(existing.Receipt));
             }
 
+            if (existing.Receipt.Status == PaymentStatus.Voided)
+            {
+                return Task.FromResult(Result<PaymentReceipt>.Failure(
+                    "voided_authorization",
+                    "That authorisation was released and cannot be captured."));
+            }
+
             var captured = existing.Receipt with { Status = PaymentStatus.Captured };
             _authorizations[authorizationId] = existing with { Receipt = captured };
 
@@ -132,20 +139,31 @@ public sealed class FakePaymentGateway(
     {
         lock (_gate)
         {
-            if (_authorizations.TryGetValue(authorizationId, out var existing)
-                && existing.Receipt.Status != PaymentStatus.Voided)
+            if (!_authorizations.TryGetValue(authorizationId, out var existing))
             {
-                _authorizations[authorizationId] = existing
-                    with { Receipt = existing.Receipt with { Status = PaymentStatus.Voided } };
+                return Task.FromResult(Result.Failure(
+                    "unknown_authorization",
+                    "That authorisation could not be found."));
+            }
 
+            if (existing.Receipt.Status == PaymentStatus.Voided)
+            {
+                // Releasing twice is not a second release.
                 return Task.FromResult(Result.Success());
             }
-        }
 
-        // Already voided, or never known: releasing twice is not a second release.
-        return Task.FromResult(Result.Failure(
-            "unknown_authorization",
-            "That authorisation could not be found."));
+            if (existing.Receipt.Status == PaymentStatus.Captured)
+            {
+                return Task.FromResult(Result.Failure(
+                    "already_captured",
+                    "That authorisation was already captured and cannot be released."));
+            }
+
+            _authorizations[authorizationId] = existing
+                with { Receipt = existing.Receipt with { Status = PaymentStatus.Voided } };
+
+            return Task.FromResult(Result.Success());
+        }
     }
 
     /// <summary>Everything the fake gateway has seen. Exposed for the diagnostics endpoint.</summary>

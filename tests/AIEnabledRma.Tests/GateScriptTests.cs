@@ -39,6 +39,7 @@ public sealed class GateScriptTests
 
         Assert.Contains("./scripts/verify-auth.sh", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/verify-images.sh", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-proxy.sh", script, StringComparison.Ordinal);
         Assert.Contains("dotnet test AIEnabledRma.slnx --no-build", script, StringComparison.Ordinal);
 
         // The build-and-test job also refuses a model that disagrees with its migrations and a
@@ -65,12 +66,20 @@ public sealed class GateScriptTests
         // here, and its own job in CI. Migrations are forward-only and `reset --force` drops the
         // database, so this is the only check that speaks for the way back.
         Assert.Contains("./scripts/restore-drill.sh", script, StringComparison.Ordinal);
-        Assert.Contains("set -- suite auth images restore", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-image-scan.sh", script, StringComparison.Ordinal);
+        Assert.Contains("set -- suite auth images image-scan restore secrets release", script, StringComparison.Ordinal);
         Assert.Contains("restore-drill:", workflow, StringComparison.Ordinal);
 
         // CI has no age on the image, so it runs the drill through the script the docs give a machine
         // without it. The drill itself is still the command both gates run.
         Assert.Contains("run: ./scripts/with-age.sh ./scripts/restore-drill.sh", workflow, StringComparison.Ordinal);
+
+        // The same wrapper is used by the scheduled copy of the drill, so its runner needs no
+        // package step either.
+        var scheduled = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
+        Assert.Contains("./scripts/with-age.sh ./scripts/verify-all.sh restore", scheduled, StringComparison.Ordinal);
+        Assert.DoesNotContain("apt-get install", scheduled, StringComparison.Ordinal);
 
         // The database and the skip check travel together: without a connection string the live
         // suites skip, and a green run that ran no database test is the failure the gate exists for.
@@ -81,6 +90,639 @@ public sealed class GateScriptTests
         var runbook = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "mcp.md"));
 
         Assert.Contains("./scripts/verify-all.sh", runbook, StringComparison.Ordinal);
+
+        // The suite's default shard count and its override are documented where an operator looks.
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
+        Assert.Contains("RMA_GATE_SHARDS", runbook, StringComparison.Ordinal);
+        Assert.Contains("RMA_GATE_SHARDS", readme, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_local_gate_reports_its_wall_time_and_keeps_a_log()
+    {
+        var script = Script("verify-all.sh");
+
+        Assert.Contains("VERIFY_ALL_LOG", script, StringComparison.Ordinal);
+        Assert.Contains("LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-", script, StringComparison.Ordinal);
+        Assert.Contains("tee \"$LOG_PATH\"", script, StringComparison.Ordinal);
+        Assert.Contains("wall time: %s s; log: %s", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_optional_shard_gate_prints_its_log_and_fails_on_a_failed_shard()
+    {
+        var script = Script("verify-all.sh");
+
+        // Opt-in shard mode: every shard gets its own filter and log, the logs are joined into the
+        // log the guards read, and the joined log is printed before any failure exit so a failed
+        // shard can be diagnosed after the temporary copy is gone.
+        Assert.Contains("RMA_GATE_SHARDS", script, StringComparison.Ordinal);
+        Assert.Contains("scripts/test-shard.sh", script, StringComparison.Ordinal);
+        Assert.Contains("scripts/test-shard-weights.tsv", script, StringComparison.Ordinal);
+        Assert.Contains("cat test-shard-*.log > test.log", script, StringComparison.Ordinal);
+        Assert.Contains("cat test.log", script, StringComparison.Ordinal);
+        Assert.Contains("wait \"$pid\" || shard_failed=1", script, StringComparison.Ordinal);
+        Assert.Contains("shard_failed", script, StringComparison.Ordinal);
+
+        // The default is 4 shards on a Docker host with at least 4 CPUs and 4 GiB, serial otherwise,
+        // and RMA_GATE_SHARDS still overrides it. Each shard gets its own PostgreSQL server, the way
+        // each CI shard gets its own service container.
+        Assert.Contains("docker info --format '{{.NCPU}}'", script, StringComparison.Ordinal);
+        Assert.Contains("docker info --format '{{.MemTotal}}'", script, StringComparison.Ordinal);
+        Assert.Contains("RMA_SUITE_DB", script, StringComparison.Ordinal);
+        Assert.Contains("Host=$RMA_SUITE_DB-$shard;", script, StringComparison.Ordinal);
+        Assert.Contains("remove_shard_databases", script, StringComparison.Ordinal);
+        Assert.Contains("pg_isready -h 127.0.0.1 -U rmauser -d rmadev", script, StringComparison.Ordinal);
+        Assert.Contains("database_ready", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_shard_default_follows_the_docker_host_and_refuses_a_bad_override()
+    {
+        using var gate = new GateFixture();
+
+        var (fourExit, four) = gate.RunGate("four.log", extra: new Dictionary<string, string>
+        {
+            ["FAKE_DOCKER_CALLS"] = gate.CallsPath("four-calls.txt"),
+        });
+        Assert.NotEqual(0, fourExit);
+        Assert.True(four.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), four);
+        Assert.False(Directory.Exists(gate.LockDirectory));
+        Assert.True(File.Exists(gate.CleanupLockReport), "cleanup never removed the network");
+        Assert.Equal("held", File.ReadAllText(gate.CleanupLockReport).Trim());
+
+        // A non-default lock path scopes the container and network names to that path, so a
+        // second run with another lock value cannot remove this run's containers.
+        var calls = File.ReadAllLines(gate.CallsPath("four-calls.txt"));
+        var networkCreate = calls.Single(line => line.StartsWith("network create ", StringComparison.Ordinal));
+        var networkName = networkCreate["network create ".Length..];
+        var lockSuffix = networkName["rma-verify-all".Length..];
+        Assert.Matches("^-[0-9a-f]+$", lockSuffix);
+        var databaseName = "rma-verify-all-pg" + lockSuffix + "-1";
+        Assert.Contains(
+            calls,
+            line => line.Contains("--name " + databaseName + " --network " + networkName, StringComparison.Ordinal));
+        var networkRemove = calls.Single(line => line.StartsWith("network rm ", StringComparison.Ordinal));
+        Assert.Equal(networkName, networkRemove["network rm ".Length..]);
+
+        var (oneExit, one) = gate.RunGate("one.log", "2");
+        Assert.NotEqual(0, oneExit);
+        Assert.True(one.Contains("suite: 1 test shard(s)", StringComparison.Ordinal), one);
+
+        // Leading zeros are not positive integers: they reach seq and produce no shard.
+        var badValues = new[] { "abc", "0", "00" };
+        for (var index = 0; index < badValues.Length; index++)
+        {
+            var (badExit, bad) = gate.RunGate(
+                $"bad-{index}.log",
+                extra: new Dictionary<string, string> { ["RMA_GATE_SHARDS"] = badValues[index] });
+            Assert.Equal(1, badExit);
+            Assert.True(bad.Contains("RMA_GATE_SHARDS must be a positive integer", StringComparison.Ordinal), bad);
+            Assert.DoesNotContain("test shard(s)", bad, StringComparison.Ordinal);
+        }
+
+        // A live lock refuses a second run before it touches any container or writes a log.
+        // The lock lives outside the checkout, because the container names are shared by every
+        // checkout on this machine.
+        gate.ResetLock();
+        var sleeper = StartLockHolder(gate.LockOwner);
+        try
+        {
+            var (lockedExit, _, lockedError) = gate.RunPortable("locked.log");
+            Assert.Equal(1, lockedExit);
+            Assert.Contains("another verify-all run is active", lockedError, StringComparison.Ordinal);
+            Assert.False(File.Exists(gate.LogPath("locked.log")));
+            Assert.True(File.Exists(gate.LockOwner), "the refused run removed another run's lock");
+        }
+        finally
+        {
+            gate.StopHolder(sleeper);
+        }
+
+        // A lock left by a dead process is taken over, and the run removes its own lock on exit.
+        gate.ResetLock();
+        File.WriteAllText(gate.LockOwner, "999999\n");
+        var (staleExit, stale) = gate.RunGate("stale.log");
+        Assert.NotEqual(0, staleExit);
+        Assert.True(stale.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), stale);
+        Assert.False(Directory.Exists(gate.LockDirectory), "the run did not remove its lock on exit");
+
+        // A lock folder whose owner file never appeared or holds no PID is from a killed run;
+        // the next run clears it instead of reporting a live run forever.
+        foreach (var (name, ownerText) in new[] { ("empty", (string?)null), ("malformed", "not-a-pid\n") })
+        {
+            gate.ResetLock();
+            if (ownerText is not null)
+            {
+                File.WriteAllText(gate.LockOwner, ownerText);
+            }
+            var (recoverExit, recover) = gate.RunGate($"{name}-lock.log");
+            Assert.NotEqual(0, recoverExit);
+            Assert.True(recover.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), recover);
+            Assert.False(Directory.Exists(gate.LockDirectory), $"the run did not clear the {name} lock");
+        }
+
+        // A recycled PID has a different kernel start time, so its lock is stale too.
+        if (Directory.Exists("/proc"))
+        {
+            gate.ResetLock();
+            var holder = StartLockHolder(gate.LockOwner);
+            try
+            {
+                File.WriteAllText(Path.Combine(gate.LockDirectory, "start"), "1\n");
+                var (recycledExit, recycled) = gate.RunGate("recycled.log");
+                Assert.NotEqual(0, recycledExit);
+                Assert.True(recycled.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), recycled);
+                Assert.False(Directory.Exists(gate.LockDirectory), "the run did not take over the recycled lock");
+            }
+            finally
+            {
+                gate.StopHolder(holder);
+            }
+        }
+
+        // Without /proc a PID cannot be tied to a start time, so a live PID stays a live lock.
+        // RMA_GATE_PROC_ROOT points the lookup at an absent folder so this fallback runs on a
+        // Linux host too.
+        gate.ResetLock();
+        var noProcHolder = StartLockHolder(gate.LockOwner);
+        try
+        {
+            File.WriteAllText(Path.Combine(gate.LockDirectory, "start"), "1\n");
+            var noProcRoot = gate.FileIn("no-proc").Replace('\\', '/');
+            var (noProcExit, _, noProcError) = gate.RunPortable(
+                "recycled-no-proc.log",
+                extra: new Dictionary<string, string> { ["RMA_GATE_PROC_ROOT"] = noProcRoot });
+            Assert.Equal(1, noProcExit);
+            Assert.Contains("another verify-all run is active", noProcError, StringComparison.Ordinal);
+            Assert.True(File.Exists(gate.LockOwner), "the no-/proc run removed a live lock");
+            Assert.False(File.Exists(gate.LogPath("recycled-no-proc.log")));
+        }
+        finally
+        {
+            gate.StopHolder(noProcHolder);
+        }
+    }
+
+    private sealed class GateFixture : IDisposable
+    {
+        private readonly DirectoryInfo directory;
+        private readonly string basePath;
+        private readonly string lockPath;
+
+        public GateFixture()
+        {
+            directory = Directory.CreateTempSubdirectory("rma-gate-shards-");
+            Repo = Path.Combine(directory.FullName, "repo");
+            var bin = Path.Combine(directory.FullName, "bin");
+            var scripts = Directory.CreateDirectory(Path.Combine(Repo, "scripts")).FullName;
+            Directory.CreateDirectory(bin);
+
+            foreach (var name in new[] { "verify-all.sh", "check-line-endings.sh", "validation-lib.sh", "gate-lock-lib.sh" })
+            {
+                File.Copy(Path.Combine(RepositoryRoot(), "scripts", name), Path.Combine(scripts, name));
+            }
+
+            WriteFakeDocker(Path.Combine(bin, "docker"));
+            InitGateRepo(Repo);
+
+            basePath = bin + ":" + Environment.GetEnvironmentVariable("PATH");
+            var lockRoot = Path.Combine(directory.FullName, "lockroot");
+            LockDirectory = Path.Combine(lockRoot, "rma-verify-all.lock");
+            Directory.CreateDirectory(lockRoot);
+            lockPath = LockDirectory.Replace('\\', '/');
+            LockOwner = Path.Combine(LockDirectory, "owner");
+        }
+
+        public string Repo { get; }
+
+        public string LockDirectory { get; }
+
+        public string LockOwner { get; }
+
+        public string CleanupLockReport => FileIn("cleanup-lock.txt");
+
+        public string FileIn(string name) => Path.Combine(directory.FullName, name);
+
+        public string LogPath(string logName) => FileIn(logName);
+
+        public string CallsPath(string name) => FileIn(name);
+
+        public void ResetLock()
+        {
+            if (Directory.Exists(LockDirectory))
+            {
+                Directory.Delete(LockDirectory, recursive: true);
+            }
+            Directory.CreateDirectory(LockDirectory);
+        }
+
+        public (int ExitCode, string Log) RunGate(string logName, string ncpu = "4", Dictionary<string, string>? extra = null)
+        {
+            var (exitCode, _, _) = RunPortable(logName, ncpu, extra);
+            return (exitCode, File.ReadAllText(LogPath(logName)));
+        }
+
+        public (int ExitCode, string Output, string Error) RunPortable(
+            string logName,
+            string ncpu = "4",
+            Dictionary<string, string>? extra = null)
+        {
+            var environment = new Dictionary<string, string>
+            {
+                ["PATH"] = basePath,
+                ["RMA_VERIFY_ALL_LOCK"] = lockPath,
+                ["CLEANUP_LOCK_REPORT"] = CleanupLockReport,
+                ["VERIFY_ALL_LOG"] = LogPath(logName),
+                ["FAKE_DOCKER_NCPU"] = ncpu,
+                ["FAKE_DOCKER_MEMORY"] = "5159567360",
+            };
+            if (extra is not null)
+            {
+                foreach (var (name, value) in extra)
+                {
+                    environment[name] = value;
+                }
+            }
+            return TestRepo.RunScript("scripts/verify-all.sh", ["suite"], environment, workingDirectory: Repo);
+        }
+
+        public void StopHolder(System.Diagnostics.Process holder)
+        {
+            if (!holder.HasExited)
+            {
+                holder.Kill(entireProcessTree: true);
+            }
+            holder.Dispose();
+            if (Directory.Exists(LockDirectory))
+            {
+                Directory.Delete(LockDirectory, recursive: true);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(directory.FullName))
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+    }
+
+    private static void WriteFakeDocker(string path)
+    {
+        File.WriteAllText(
+            path,
+            "#!/usr/bin/env bash\n"
+            + "if [ -n \"${FAKE_DOCKER_CALLS:-}\" ]; then echo \"$*\" >> \"$FAKE_DOCKER_CALLS\"; fi\n"
+            + "if [ \"$1\" = \"info\" ]; then\n"
+            + "    case \"$3\" in\n"
+            + "        '{{.NCPU}}') printf '%s\\n' \"${FAKE_DOCKER_NCPU:-0}\" ;;\n"
+            + "        '{{.MemTotal}}') printf '%s\\n' \"${FAKE_DOCKER_MEMORY:-0}\" ;;\n"
+            + "    esac\n"
+            + "    exit 0\n"
+            + "fi\n"
+            + "if [ \"$1\" = \"network\" ] && [ \"$2\" = \"rm\" ] && [ -n \"${CLEANUP_LOCK_REPORT:-}\" ]; then\n"
+            + "    if [ -f \"${RMA_VERIFY_ALL_LOCK:-/tmp/rma-verify-all.lock}/owner\" ]; then printf 'held\\n' > \"$CLEANUP_LOCK_REPORT\"; else printf 'free\\n' > \"$CLEANUP_LOCK_REPORT\"; fi\n"
+            + "fi\n"
+            + "if [ \"$1\" = \"run\" ]; then exit 1; fi\n"
+            + "exit 0\n");
+        TestRepo.MakeExecutable(path);
+    }
+
+    private static void InitGateRepo(string repo)
+    {
+        RunGit(repo, "init", "-q");
+        RunGit(repo, "config", "core.autocrlf", "false");
+        RunGit(repo, "config", "user.email", "test@example.invalid");
+        RunGit(repo, "config", "user.name", "Gate Shards Test");
+        RunGit(repo, "add", "-A");
+        RunGit(repo, "update-index", "--chmod=+x", "scripts/verify-all.sh", "scripts/check-line-endings.sh");
+    }
+
+    private static void RunGit(string workingDirectory, params string[] arguments)
+    {
+        var (exit, output, error) = TestRepo.RunCommand("git", arguments, workingDirectory);
+
+        Assert.True(exit == 0, $"git {string.Join(' ', arguments)} failed: {output}\n{error}");
+    }
+
+    private static System.Diagnostics.Process StartLockHolder(string ownerFile)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("bash")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("printf '%s\\n' \"$$\" > \"$1\"; exec sleep 300");
+        start.ArgumentList.Add("bash");
+        start.ArgumentList.Add(ownerFile.Replace('\\', '/'));
+        var process = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException("bash could not be started.");
+
+        for (var attempt = 0; attempt < 100 && !File.Exists(ownerFile); attempt++)
+        {
+            Thread.Sleep(50);
+        }
+
+        if (!File.Exists(ownerFile))
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            process.Dispose();
+        }
+        Assert.True(File.Exists(ownerFile), "the lock holder did not write its PID");
+        return process;
+    }
+
+    [Fact]
+    public void The_linux_checkout_gate_clones_the_commit_and_checks_it_in_a_container()
+    {
+        var script = Script("verify-linux-checkout.sh");
+
+        // A clone with Linux defaults checks out the tracked tree the way CI sees it: LF, modes
+        // from the index, no untracked file. The script checks the rules, the executable bit and
+        // the build; the full suite stays in verify-all.sh suite.
+        Assert.Contains("git clone", script, StringComparison.Ordinal);
+        Assert.Contains("git status --porcelain", script, StringComparison.Ordinal);
+        Assert.Contains("reads HEAD only", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/check-line-endings.sh", script, StringComparison.Ordinal);
+        Assert.Contains("bash -n", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/handover-status.sh --closed-only", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet restore AIEnabledRma.slnx --locked-mode", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet build AIEnabledRma.slnx --no-restore -warnaserror", script, StringComparison.Ordinal);
+        Assert.Contains("docker is required", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("rma-verify-all-nuget", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_scheduled_drill_verifies_the_age_proofs_with_a_pinned_verifier()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "restore-drill-scheduled.yml"));
+        var script = Script("verify-age-proof.sh");
+
+        Assert.Contains("sigsum.org/sigsum-go/cmd/sigsum-verify@v0.13.1", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/verify-age-proof.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("sigsum-generic-2025-1", script, StringComparison.Ordinal);
+        Assert.Contains("tampered copy is refused", script, StringComparison.Ordinal);
+
+        // The proof check is its own job, so its failure cannot be reported as a restore-drill
+        // failure on the run page.
+        Assert.Contains("verify-age-proofs:", workflow, StringComparison.Ordinal);
+        var proofsJob = workflow.IndexOf("verify-age-proofs:", StringComparison.Ordinal);
+        var drillJob = workflow.IndexOf("restore-drill:", StringComparison.Ordinal);
+        var proofStep = workflow.IndexOf("./scripts/verify-age-proof.sh", StringComparison.Ordinal);
+        var restoreStep = workflow.IndexOf("./scripts/with-age.sh ./scripts/verify-all.sh restore", StringComparison.Ordinal);
+        Assert.True(proofsJob >= 0 && drillJob > proofsJob, "verify-age-proofs is not a job before restore-drill");
+        Assert.True(proofStep > proofsJob && proofStep < drillJob, "the proof step is not in the verify-age-proofs job");
+        Assert.True(restoreStep > drillJob, "the restore step is not in the restore-drill job");
+    }
+
+    [Fact]
+    public void The_local_gate_runs_the_secret_scan_and_the_release_rehearsal()
+    {
+        var script = Script("verify-all.sh");
+        var workflow = File.ReadAllText(
+            Path.Combine(RepositoryRoot(), ".github", "workflows", "secrets.yml"));
+
+        Assert.Contains("set -- suite auth images image-scan restore secrets release", script, StringComparison.Ordinal);
+        Assert.Contains("image-scan) image_scan ;;", script, StringComparison.Ordinal);
+        Assert.Contains("secrets) secrets ;;", script, StringComparison.Ordinal);
+        Assert.Contains("release) release ;;", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/release-rehearsal.sh", script, StringComparison.Ordinal);
+
+        // The local scan is the CI scan: same pinned scanner image, config and history range.
+        var digest = System.Text.RegularExpressions.Regex.Match(
+            workflow, @"zricethezav/gitleaks@sha256:[0-9a-f]{64}");
+        Assert.True(digest.Success, "secrets.yml no longer names a digest-pinned gitleaks image");
+        Assert.Contains(digest.Value, script, StringComparison.Ordinal);
+
+        foreach (var part in new[]
+                 {
+                     "--log-opts=--all",
+                     "--config /repo/.gitleaks.toml",
+                     "--redact",
+                     "--exit-code 1",
+                     "-e GIT_CONFIG_VALUE_0=/repo",
+                     "docker is required",
+                 })
+        {
+            Assert.Contains(part, script, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_seven_required_checks_on_main_are_workflow_jobs()
+    {
+        var root = RepositoryRoot();
+        var jobs = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in new[] { "ci.yml", "release-rehearsal.yml", "secrets.yml" })
+        {
+            foreach (var job in WorkflowJobs(File.ReadAllText(
+                         Path.Combine(root, ".github", "workflows", file))))
+            {
+                jobs.Add(job);
+            }
+        }
+
+        // The names branch protection requires on main. A rename in a workflow removes the check
+        // rather than failing it, which leaves every pull request blocked with no failing test.
+        foreach (var check in new[]
+                 {
+                     "build-and-test",
+                     "image-scan",
+                     "auth-flows",
+                     "runtime-images",
+                     "restore-drill",
+                     "release-rehearsal",
+                     "history",
+                 })
+        {
+            Assert.Contains(check, jobs);
+        }
+    }
+
+    private static IEnumerable<string> WorkflowJobs(string workflow)
+    {
+        var jobs = new List<string>();
+        var inJobs = false;
+
+        foreach (var raw in workflow.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+
+            if (line == "jobs:")
+            {
+                inJobs = true;
+                continue;
+            }
+
+            if (!inJobs)
+            {
+                continue;
+            }
+
+            if (line.Length > 0 && line[0] != ' ' && !line.StartsWith('#'))
+            {
+                break;
+            }
+
+            // A job is a two-space key under jobs; a job-level name: is four spaces.
+            if (line.Length > 3
+                && line[0] == ' '
+                && line[1] == ' '
+                && line[2] != ' '
+                && line.EndsWith(':')
+                && System.Text.RegularExpressions.Regex.IsMatch(line[2..^1], "^[A-Za-z0-9_-]+$"))
+            {
+                jobs.Add(line[2..^1]);
+            }
+            else if (line.StartsWith("    name: ", StringComparison.Ordinal))
+            {
+                jobs.Add(line[10..].Trim().Trim('"', '\''));
+            }
+        }
+
+        return jobs;
+    }
+
+    /// <summary>
+    /// The extra local rehearsals ran only by hand, so a path that broke from outside the repository
+    /// had no schedule to notice it. This weekly job runs the same command the runbook gives, with
+    /// the heavy pack and restore drills left to the gates that already run them, and nightly-alert
+    /// watches it with the other scheduled workflows.
+    /// </summary>
+    [Fact]
+    public void A_schedule_runs_the_extra_local_rehearsals_without_owner_accounts()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"));
+
+        Assert.Contains("cron: \"17 5 * * 3\"", workflow, StringComparison.Ordinal);
+        Assert.Contains("./scripts/local-owner-drill.sh --skip-pack --skip-restore", workflow, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", workflow, StringComparison.Ordinal);
+        Assert.Contains("timeout-minutes:", workflow, StringComparison.Ordinal);
+        Assert.Contains("GITHUB_STEP_SUMMARY", workflow, StringComparison.Ordinal);
+        Assert.Contains("tee drill.log", workflow, StringComparison.Ordinal);
+        Assert.Contains("Paste this entry into", workflow, StringComparison.Ordinal);
+        Assert.Contains("scripts/record-drill-pass.sh", workflow, StringComparison.Ordinal);
+        Assert.Contains("all requested local owner drill checks passed", workflow, StringComparison.Ordinal);
+        Assert.Contains("read permission", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("push:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull_request:", workflow, StringComparison.Ordinal);
+
+        var alert = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "nightly-alert.yml"));
+        Assert.Contains("      - local-rehearsals-scheduled", alert, StringComparison.Ordinal);
+
+        Assert.Contains(
+            "\"local-rehearsals-scheduled.yml:192\"",
+            Script("nightly-alert.sh"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The weekly workflow writes a run-page summary with shell inside the YAML. This test takes the
+    /// summary step out of the workflow file, runs it with the job result filled in, and checks the
+    /// ready progress entry in the summary for both outcomes.
+    /// </summary>
+    [Fact]
+    public void The_local_rehearsal_workflow_summary_runs_and_extracts_the_ready_entry()
+    {
+        var workflow = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), ".github", "workflows", "local-rehearsals-scheduled.yml"))
+            .ReplaceLineEndings("\n");
+        var name = workflow.IndexOf("- name: Record the outcome on the run page", StringComparison.Ordinal);
+        Assert.True(name >= 0, "the workflow no longer has the summary step");
+        var run = workflow.IndexOf("run: |", name, StringComparison.Ordinal);
+        Assert.True(run >= 0, "the summary step no longer has a shell block");
+
+        var content = new List<string>();
+        var indent = -1;
+        foreach (var line in workflow[(run + "run: |".Length)..].Split('\n'))
+        {
+            if (line.Length == 0)
+            {
+                if (indent >= 0)
+                {
+                    content.Add(string.Empty);
+                }
+
+                continue;
+            }
+
+            var spaces = line.TakeWhile(c => c == ' ').Count();
+            if (indent < 0)
+            {
+                indent = spaces;
+            }
+
+            if (spaces < indent)
+            {
+                break;
+            }
+
+            content.Add(line[indent..]);
+        }
+
+        var shell = string.Join("\n", content).TrimEnd();
+        Assert.Contains("GITHUB_STEP_SUMMARY", shell, StringComparison.Ordinal);
+
+        var directory = Directory.CreateTempSubdirectory("rma-workflow-summary-");
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "drill.log"),
+                "all requested local owner drill checks passed\n\n"
+                + "Record this pass in progress.md:\n\n"
+                + "### 2026-12-22 (local owner drill passed)\n\n"
+                + "- `scripts/local-owner-drill.sh` passed: all requested local owner drill checks passed.\n"
+                + "- `scripts/verify-proxy.sh` passed in the local owner drill.\n");
+
+            var successScript = Path.Combine(directory.FullName, "summary-success.sh");
+            File.WriteAllText(
+                successScript,
+                shell.Replace("${{ job.status }}", "success", StringComparison.Ordinal) + "\n");
+            var summaryFile = Path.Combine(directory.FullName, "summary-success.md");
+            var (exit, _, error) = TestRepo.RunScript(
+                "summary-success.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = summaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
+            Assert.True(exit == 0, error);
+            var summary = File.ReadAllText(summaryFile);
+            Assert.Contains("## Local owner drills passed", summary, StringComparison.Ordinal);
+            Assert.Contains("### 2026-12-22 (local owner drill passed)", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/local-owner-drill.sh` passed:", summary, StringComparison.Ordinal);
+            Assert.Contains("- `scripts/verify-proxy.sh` passed", summary, StringComparison.Ordinal);
+            Assert.Contains("all requested local owner drill checks passed", summary, StringComparison.Ordinal);
+            Assert.Contains("scripts/record-drill-pass.sh", summary, StringComparison.Ordinal);
+
+            var failureScript = Path.Combine(directory.FullName, "summary-failure.sh");
+            File.WriteAllText(
+                failureScript,
+                shell.Replace("${{ job.status }}", "failure", StringComparison.Ordinal) + "\n");
+            var failedSummaryFile = Path.Combine(directory.FullName, "summary-failure.md");
+            var (failureExit, _, failureError) = TestRepo.RunScript(
+                "summary-failure.sh",
+                [],
+                new Dictionary<string, string> { ["GITHUB_STEP_SUMMARY"] = failedSummaryFile.Replace('\\', '/') },
+                workingDirectory: directory.FullName);
+            Assert.True(failureExit == 0, failureError);
+            var failedSummary = File.ReadAllText(failedSummaryFile);
+            Assert.Contains("## Local owner drills failed", failedSummary, StringComparison.Ordinal);
+            Assert.DoesNotContain("local owner drill passed)", failedSummary, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>
@@ -252,7 +894,7 @@ public sealed class GateScriptTests
         // The whole label, not the words "app layer": the header comment carries those too, and a
         // mutation that deleted the printed line passed every assertion when it was matched that way.
         Assert.Contains("app layer (COPY --from=build /app", script, StringComparison.Ordinal);
-        Assert.Contains("whole image", script, StringComparison.Ordinal);
+        Assert.Contains("whole image (sum of all layer blobs)", script, StringComparison.Ordinal);
         Assert.Contains("AIEnabledRma.Rag.dll", script, StringComparison.Ordinal);
 
         // A differing layer outside the app layer means the app-layer delta is not the whole story,
@@ -404,11 +1046,12 @@ public sealed class GateScriptTests
     {
         var pack = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.prod.yml"));
 
-        // One build definition, used by every service the pack builds. A service that grew its own
-        // context block would quietly drop the argument, which is the state this replaces.
+        // One build definition, used by every service the pack builds: web, mcp, rag, the migrate
+        // job and the reconcile job. A service that grew its own context block would quietly drop
+        // the argument, which is the state this replaces.
         Assert.Contains("x-app-build: &app-build", pack, StringComparison.Ordinal);
         Assert.Contains("GIT_REVISION: ${GIT_REVISION:-unknown}", pack, StringComparison.Ordinal);
-        Assert.Equal(4, pack.Split("<<: *app-build").Length - 1);
+        Assert.Equal(5, pack.Split("<<: *app-build").Length - 1);
 
         foreach (var dockerfile in new[]
                  {
@@ -475,8 +1118,11 @@ public sealed class GateScriptTests
         var prodUp = Script("prod-up.sh");
 
         Assert.Contains("GIT_REVISION=$(git rev-parse --verify HEAD", prodUp, StringComparison.Ordinal);
-        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" exec docker compose", prodUp, StringComparison.Ordinal);
+        Assert.Contains("GIT_REVISION=\"$GIT_REVISION\" docker compose", prodUp, StringComparison.Ordinal);
         Assert.Contains("exit 2", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/backup.sh backup", prodUp, StringComparison.Ordinal);
+        Assert.Contains("up -d --no-build --wait", prodUp, StringComparison.Ordinal);
+        Assert.Contains("./scripts/prod-rollback.sh", prodUp, StringComparison.Ordinal);
     }
 
     [Fact]

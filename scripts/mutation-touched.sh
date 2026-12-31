@@ -90,12 +90,21 @@ FILTER=$(sed -n '/"test-case-filter"[[:space:]]*:/p' "$CONFIG" \
     | tr -d '\r')
 
 TEST_FILES=''
+TEST_FILES_BUILT=0
 
-if [ -n "$FILTER" ]; then
-    # Two levels, because a test class lives in `tests/<project>/<Class>.cs`. Globbing the tree
-    # instead descends into `bin` and `obj`, which on a bind-mounted checkout cost 46 s per invocation
-    # for a list of ninety files - and an invocation is what a mocked-up pull request runs per shard.
-    TEST_SOURCES=$(find "$REPO_ROOT/tests" -maxdepth 2 -type f -name '*.cs')
+# Build the test-file map. It is called only when a changed path matched neither a glob nor the gate,
+# so most calls never read the test tree. One call reads each candidate file once: one glob over
+# `tests/*/*.cs` (no `find` fork, no descent into `bin` or `obj`) and one `grep` pass that names
+# every filter entry at once. A shard's config holds up to twelve entries, and one pass per entry
+# over a bind-mounted checkout is what made the selector tests take about fifty minutes.
+build_test_files() {
+    [ "$TEST_FILES_BUILT" = 1 ] && return 0
+    TEST_FILES_BUILT=1
+
+    [ -n "$FILTER" ] || return 0
+
+    local tokens=() token entry candidate name line declared alternation
+    local -A matched=()
 
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
@@ -105,52 +114,85 @@ if [ -n "$FILTER" ]; then
             *) token=$entry ;;
         esac
 
-        [ -n "$token" ] || continue
+        [ -n "$token" ] && tokens+=("$token")
+    done < <(printf '%s
+' "$FILTER" | tr '|' '
+')
 
-        # Folded, because the filter matches a name case-insensitively: a token compared as written
-        # would silently select nothing wherever the two disagree on case, which is the failure this
-        # whole file exists to prevent.
-        while IFS= read -r candidate; do
-            [ -n "$candidate" ] || continue
+    [ "${#tokens[@]}" -gt 0 ] || return 0
+
+    # `tests/*/*.cs` in bash rather than `find`: no fork, and the pattern never descends into `bin`
+    # or `obj`. nullglob keeps a tree with no test files from turning the pattern into a path that
+    # does not exist.
+    local sources=()
+    shopt -s nullglob
+    sources=("$REPO_ROOT"/tests/*/*.cs)
+    shopt -u nullglob
+
+    [ "${#sources[@]}" -gt 0 ] || return 0
+
+    # A file named after a test class. Tokens are read in filter order, so the token printed is the
+    # first entry that names the file. Folded, because the filter matches a name case-insensitively:
+    # a token compared as written would silently select nothing wherever the two disagree on case.
+    for token in "${tokens[@]}"; do
+        for candidate in "${sources[@]}"; do
+            [ -n "${matched[$candidate]+x}" ] && continue
 
             # Expanded rather than cut with `basename`: this runs once per test file and once per
             # filter entry, and on this machine's bash a fork per file costs seconds per shard.
             name=${candidate##*/}
             name=${name%.cs}
 
-            case "${name,,}" in
-                *"${token,,}"*) TEST_FILES+="${candidate#"$REPO_ROOT"/}|$token"$'\n' ;;
-            esac
-        done <<< "$TEST_SOURCES"
+            if [[ "${name,,}" == *"${token,,}"* ]]; then
+                matched[$candidate]=$token
+            fi
+        done
+    done
 
-        # Then the files that hold the class rather than being named after it: `McpPolicyToolTests` is
-        # declared in `McpToolTests.cs`, and a rule that read only the file name would run nothing for a
-        # change to the class the filter names.
-        #
-        # What counts is a declaration - `class`, `record`, `struct` or `interface`, then a name
-        # containing the entry - and not the entry anywhere in the file's text. Text was the first form,
-        # and it selects a shard for a comment: privacy's filter is `PiiRedactor|Redact`, and six files
-        # that only mention the type - the mutation gate's own tests among them, which name it twice in
-        # prose - were read as files its filter runs, so a change to any of them scheduled 192 mutants
-        # for code it cannot move. A declaration is what `dotnet test --filter FullyQualifiedName~X`
-        # actually runs.
-        #
-        # One grep over the list already resolved, never a walk of the tree: `bin` and `obj` on a
-        # bind-mounted checkout cost tens of seconds per invocation, which is how the first form of this
-        # rule went in and had to come out again. The entry is a class name or its prefix, which is how
-        # every committed filter is written; an entry that named a method instead would select nothing,
-        # and `MutationGateTests` fails when an entry stops resolving to a declaring file, so that would
-        # be visible rather than silent.
-        if [ -n "$TEST_SOURCES" ]; then
-            while IFS= read -r hit; do
-                [ -n "$hit" ] || continue
+    # Then the files that hold the class rather than being named after it: `McpPolicyToolTests` is
+    # declared in `McpToolTests.cs`, and a rule that read only the file name would run nothing for a
+    # change to the class the filter names.
+    #
+    # What counts is a declaration - `class`, `record`, `struct` or `interface`, then a name
+    # containing the entry - and not the entry anywhere in the file's text. Text was the first form,
+    # and it selects a shard for a comment: privacy's filter is `PiiRedactor|Redact`, and six files
+    # that only mention the type - the mutation gate's own tests among them, which name it twice in
+    # prose - were read as files its filter runs, so a change to any of them scheduled 192 mutants
+    # for code it cannot move. A declaration is what `dotnet test --filter FullyQualifiedName~X`
+    # actually runs.
+    #
+    # One grep over the list already resolved, never a walk of the tree: `bin` and `obj` on a
+    # bind-mounted checkout cost tens of seconds per invocation, which is how the first form of this
+    # rule went in and had to come out again. One pass covers every filter entry at once; an entry is
+    # a class name or its prefix, which is how every committed filter is written, and
+    # `MutationGateTests` fails when an entry stops resolving to a declaring file.
+    printf -v alternation '%s|' "${tokens[@]}"
+    alternation=${alternation%|}
 
-                TEST_FILES+="${hit#"$REPO_ROOT"/}|$token"$'\n'
-            done < <(printf '%s\n' "$TEST_SOURCES" \
-                | xargs -r -d '\n' grep -liE -- "(class|record|struct|interface)[[:space:]]+[A-Za-z0-9_]*$token" 2>/dev/null || true)
-        fi
-    done < <(printf '%s\n' "$FILTER" | tr '|' '\n')
-fi
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+
+        candidate=${line%%:*}
+        declared=${line#*:}
+        declared=${declared##*[[:space:]]}
+
+        [ -n "${matched[$candidate]+x}" ] && continue
+
+        for token in "${tokens[@]}"; do
+            if [[ "${declared,,}" == *"${token,,}"* ]]; then
+                matched[$candidate]=$token
+                break
+            fi
+        done
+    done < <(grep -HiEo -- "(class|record|struct|interface)[[:space:]]+[A-Za-z0-9_]*(${alternation})" "${sources[@]}" 2>/dev/null || true)
+
+    for candidate in "${sources[@]}"; do
+        [ -n "${matched[$candidate]+x}" ] || continue
+
+        TEST_FILES+="${candidate#"$REPO_ROOT"/}|${matched[$candidate]}"$'
+'
+    done
+}
 
 # An expanded word is one pattern, not a list of them: `case $path in $pattern)` with `a|b` in the
 # variable matches a literal `a|b` and nothing else. The two alternatives are written separately here,
@@ -205,6 +247,8 @@ matches_gate() {
 
 matches_test_file() {
     local path=$1 candidate token
+
+    build_test_files
 
     while IFS='|' read -r candidate token; do
         [ -n "$candidate" ] || continue

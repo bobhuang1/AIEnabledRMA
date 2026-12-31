@@ -112,6 +112,12 @@ public sealed class RmaLine
 
     public Catalog.Device? Device { get; set; }
 
+    /// <summary>
+    /// True when this line carries a repair fee in a paid return. Covered lines in the
+    /// same return stay false and are not charged.
+    /// </summary>
+    public bool RequiresPayment { get; set; }
+
     /// <summary>Category chosen by the customer, optionally pre-filled by AI triage.</summary>
     public string? ProblemCategoryCode { get; set; }
 

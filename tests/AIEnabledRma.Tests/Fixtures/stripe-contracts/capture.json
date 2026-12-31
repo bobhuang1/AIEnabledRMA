@@ -1,0 +1,23 @@
+{
+  "id": "evt_contract_capture",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1766050000,
+  "livemode": false,
+  "type": "payment_intent.succeeded",
+  "data": {
+    "object": {
+      "id": "pi_contract_capture",
+      "object": "payment_intent",
+      "amount": 6900,
+      "amount_received": 6900,
+      "currency": "usd",
+      "capture_method": "manual",
+      "status": "succeeded",
+      "metadata": {
+        "rma_number": "RMA-2026-00042",
+        "purpose": "Deposit"
+      }
+    }
+  }
+}

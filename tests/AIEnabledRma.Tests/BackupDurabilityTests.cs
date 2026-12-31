@@ -28,11 +28,12 @@ public sealed class BackupDurabilityTests
         Assert.Contains("not a backup; name the destination", script, StringComparison.Ordinal);
         Assert.Contains("exit 2", script, StringComparison.Ordinal);
 
-        // The example env offers the shapes, commented out, because compose does not require them.
+        // The example env ships the destination active and as a placeholder, because a deployment
+        // filled in from it must be refused until the operator names a real destination.
         var example = RepositoryFile("deploy/prod.env.example");
 
-        Assert.Contains("# BACKUP_REMOTE=", example, StringComparison.Ordinal);
-        Assert.Contains("# BACKUP_KEEP_DAYS=", example, StringComparison.Ordinal);
+        Assert.Contains("BACKUP_REMOTE=replace-with-a-destination-outside-this-host", example, StringComparison.Ordinal);
+        Assert.Contains("BACKUP_KEEP_DAYS=14", example, StringComparison.Ordinal);
         Assert.Contains("sftp:backup.example.com", example, StringComparison.Ordinal);
     }
 
@@ -249,6 +250,9 @@ public sealed class BackupDurabilityTests
         // was still needed.
         Assert.DoesNotContain("BACKUP_KEY_FILE", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("/etc/aienabledrma/backup.passphrase", readme, StringComparison.Ordinal);
+        Assert.Contains("sudo useradd --system --no-create-home --shell /usr/sbin/nologin rma", readme, StringComparison.Ordinal);
+        Assert.Contains("sudo usermod -aG docker rma", readme, StringComparison.Ordinal);
+        Assert.Contains("sudo install -d -o rma -g rma -m 700 /var/backups/aienabledrma", readme, StringComparison.Ordinal);
         Assert.Contains("sudo cp deploy/rma-backup.service deploy/rma-backup.timer /etc/systemd/system/", readme, StringComparison.Ordinal);
         Assert.Contains("systemctl enable --now rma-backup.timer", readme, StringComparison.Ordinal);
         Assert.Contains("journalctl -u rma-backup.service", readme, StringComparison.Ordinal);

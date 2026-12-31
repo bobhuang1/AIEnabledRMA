@@ -141,6 +141,163 @@ public sealed class WebhookEventLedgerTests
             sql => sql.Contains("rma_requests", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// Two events about one refund have different event ids, so the primary key on the delivery does
+    /// not recognise the repeat. The provider's refund id does: the second delivery updates the first
+    /// item's state instead of filing a second case.
+    /// </summary>
+    [Fact]
+    public async Task Two_deliveries_for_one_refund_file_one_item_and_update_its_state()
+    {
+        await using var database = new LiveDatabase("rma_webhook_refund_dedupe");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent { EventId = "evt_refund_pending", Type = "charge.refunded", ReceivedAtUtc = at },
+                Refund(firstId, at, "re_dup", "pending"),
+                ct));
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent { EventId = "evt_refund_succeeded", Type = "charge.refunded", ReceivedAtUtc = at },
+                Refund(secondId, at, "re_dup", "succeeded"),
+                ct));
+        }
+
+        await using (var check = database.CreateContext())
+        {
+            Assert.Equal(2, await check.WebhookEvents.CountAsync(ct));
+            var item = await check.ReviewItems.SingleAsync(ct);
+
+            Assert.Equal(firstId, item.Id);
+            Assert.Equal("re_dup", item.ProviderId);
+            Assert.Equal("succeeded", item.ProviderState);
+            Assert.Equal(69m, item.ProviderAmount);
+            Assert.Equal("USD", item.ProviderCurrencyCode);
+        }
+    }
+
+    /// <summary>
+    /// The closure of a dispute is a new event for the same dispute id. It updates the open item's
+    /// state and can add the return link the first delivery did not carry.
+    /// </summary>
+    [Fact]
+    public async Task A_dispute_closure_updates_the_existing_item_and_links_its_return()
+    {
+        await using var database = new LiveDatabase("rma_webhook_dispute_dedupe");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+        var firstId = Guid.NewGuid();
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Synthetic",
+            LastName = "Customer",
+            Email = "synthetic@example.test",
+            PhoneNumber = "+10000000000",
+            CreatedAtUtc = at,
+        };
+        var request = new RmaRequest
+        {
+            Id = Guid.NewGuid(),
+            RmaNumber = "RMA-2026-70002",
+            CustomerId = customer.Id,
+            Status = RmaRequestStatus.Approved,
+            Kind = RmaRequestKind.PaidRepair,
+            CreatedAtUtc = at,
+            UpdatedAtUtc = at,
+        };
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+            setup.Customers.Add(customer);
+            setup.RmaRequests.Add(request);
+            await setup.SaveChangesAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent { EventId = "evt_dispute_open", Type = "charge.dispute.created", ReceivedAtUtc = at },
+                Dispute(firstId, at, "dp_dup", "needs_response", "Stripe:charge.dispute.created", rmaNumber: null),
+                ct));
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent { EventId = "evt_dispute_closed", Type = "charge.dispute.closed", ReceivedAtUtc = at },
+                Dispute(Guid.NewGuid(), at, "dp_dup", "won", "Stripe:charge.dispute.closed", "RMA-2026-70002"),
+                ct));
+        }
+
+        await using (var check = database.CreateContext())
+        {
+            Assert.Equal(2, await check.WebhookEvents.CountAsync(ct));
+            var item = await check.ReviewItems.SingleAsync(ct);
+
+            Assert.Equal(firstId, item.Id);
+            Assert.Equal("dp_dup", item.ProviderId);
+            Assert.Equal("won", item.ProviderState);
+            Assert.Equal("Stripe:charge.dispute.closed", item.Reason);
+            Assert.Equal(request.Id, item.RmaRequestId);
+            Assert.Equal(customer.Id, item.CustomerId);
+        }
+    }
+
+    private static WebhookEffect Refund(Guid id, DateTimeOffset at, string providerId, string state) =>
+        new(
+            new ReviewItem
+            {
+                Id = id,
+                CreatedAtUtc = at,
+                Source = ReviewSources.PaymentRefunded,
+                Reason = "Stripe:charge.refunded",
+                Explanation = $"Refund {providerId} on charge ch_dup for pi_dup for an unknown return 69.00 USD.",
+                ProviderAmount = 69m,
+                ProviderCurrencyCode = "USD",
+                ProviderId = providerId,
+                ProviderState = state,
+            },
+            null);
+
+    private static WebhookEffect Dispute(
+        Guid id,
+        DateTimeOffset at,
+        string providerId,
+        string state,
+        string reason,
+        string? rmaNumber) =>
+        new(
+            new ReviewItem
+            {
+                Id = id,
+                CreatedAtUtc = at,
+                Source = ReviewSources.PaymentDisputed,
+                Reason = reason,
+                Explanation = $"Dispute {providerId} on pi_dup for {rmaNumber ?? "an unknown return"} 69.00 USD.",
+                ProviderAmount = 69m,
+                ProviderCurrencyCode = "USD",
+                ProviderId = providerId,
+                ProviderState = state,
+            },
+            rmaNumber);
+
     /// <summary>Records the text of every command the context sends, so a test can assert none did.</summary>
     private sealed class CommandWatcher : DbCommandInterceptor
     {

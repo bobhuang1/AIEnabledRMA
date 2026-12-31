@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AIEnabledRma.Http</RootNamespace>
+    <AssemblyName>AIEnabledRma.Http</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The middleware runs in all three HTTP hosts: Web, the MCP remote transport and RAG. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AIEnabledRma.Domain\AIEnabledRma.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

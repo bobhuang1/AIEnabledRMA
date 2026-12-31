@@ -27,6 +27,9 @@ public sealed record ToolCallRecord
     /// <summary>True when the call was refused, e.g. by a budget or an exactness rule.</summary>
     public bool Refused { get; init; }
 
+    /// <summary>The HTTP request id for a remote call; null on stdio.</summary>
+    public string? RequestId { get; init; }
+
     public DateTimeOffset AtUtc { get; init; }
 }
 

@@ -2,8 +2,10 @@
 id: kb-0010
 title: Laser or imager window damaged
 category: scanning
+owner: docs-team
 reviewed_by: docs-team
 reviewed_at: 2026-09-29
+next_review: 2027-09-29
 product_scope: ["*"]
 keywords: [cracked, damaged, scratched, window, lens, laser, imager, physical damage, broken]
 related: [kb-0009]

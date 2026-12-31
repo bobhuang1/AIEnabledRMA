@@ -145,13 +145,15 @@ public sealed class ProductionConfigurationTests
             ("Payments:Provider", "stripe"),
             ("Payments:Stripe:SecretKey", "sk_live_replace-me"),
             ("Payments:Stripe:WebhookSecret", "whsec_replace-me"),
-            ("Payments:Stripe:PublishableKey", "pk_live_replace-me"));
+            ("Payments:Stripe:PublishableKey", "pk_live_replace-me"),
+            ("Payments:Stripe:WebhookPreviousSecret", "whsec_replace-me"));
 
         var problems = ProductionConfiguration.Problems(config);
 
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:SecretKey", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:WebhookSecret", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("Payments:Stripe:PublishableKey", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("Payments:Stripe:WebhookPreviousSecret", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -168,6 +170,58 @@ public sealed class ProductionConfigurationTests
         Assert.DoesNotContain(
             ProductionConfiguration.Problems(config),
             p => p.Contains("Payments:Stripe:PublishableKey", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_plain_http_stripe_base_url_is_refused_in_production()
+    {
+        var config = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Payments:Provider", "stripe"),
+            ("Payments:Stripe:SecretKey", "sk_live_synthetic"),
+            ("Payments:Stripe:WebhookSecret", "whsec_synthetic"),
+            ("Payments:Stripe:BaseUrl", "http://api.stripe.test/"));
+
+        var problems = ProductionConfiguration.Problems(config);
+
+        Assert.Contains(problems, p => p.Contains("Payments:Stripe:BaseUrl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_https_or_absent_stripe_base_url_is_accepted_in_production()
+    {
+        var https = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Payments:Provider", "stripe"),
+            ("Payments:Stripe:SecretKey", "sk_live_synthetic"),
+            ("Payments:Stripe:WebhookSecret", "whsec_synthetic"),
+            ("Payments:Stripe:BaseUrl", "https://api.stripe.com/"));
+        var absent = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Payments:Provider", "stripe"),
+            ("Payments:Stripe:SecretKey", "sk_live_synthetic"),
+            ("Payments:Stripe:WebhookSecret", "whsec_synthetic"));
+
+        Assert.DoesNotContain(ProductionConfiguration.Problems(https), p => p.Contains("Payments:Stripe:BaseUrl", StringComparison.Ordinal));
+        Assert.DoesNotContain(ProductionConfiguration.Problems(absent), p => p.Contains("Payments:Stripe:BaseUrl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_plain_http_stripe_base_url_is_ignored_when_stripe_is_not_selected()
+    {
+        var config = Config(
+            ("ConnectionStrings:Rma", SafeConnection),
+            ("Ai:Provider", "openai-compatible"),
+            ("Ai:OpenAiCompatible:BaseUrl", "https://llm.example.com/v1"),
+            ("Payments:Stripe:BaseUrl", "http://api.stripe.test/"));
+
+        Assert.DoesNotContain(ProductionConfiguration.Problems(config), p => p.Contains("Payments:Stripe:BaseUrl", StringComparison.Ordinal));
     }
 
     [Fact]

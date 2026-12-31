@@ -11,9 +11,10 @@
 # rule has one case that must fire and one that must stay quiet.
 #
 # A rule that fires is still a red row on a page nobody has open until an Alertmanager receives it,
-# so the last three checks are the routing path: the template renders with a synthetic receiver,
-# `amtool check-config` accepts what it renders, and the renderer refuses the two values that would
-# make the file look configured while dropping every alert - an empty URL and a published example.
+# so the routing checks are the rest of the script: the template renders with a synthetic receiver,
+# `amtool check-config` accepts what it renders, the two outbox alerts route to the operator
+# receiver, and the renderer refuses the two values that would make the file look configured while
+# dropping every alert - an empty URL and a published example.
 #
 # Usage:
 #   scripts/verify-alerts.sh
@@ -40,9 +41,16 @@ hostpath() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
 }
 
+work=$(mktemp -d)
+# The prometheus image runs promtool as an unprivileged user, and mktemp makes a 700 directory:
+# on a Linux runner the mounted directory is then unreadable and every check fails with a
+# permission error. The rendered files hold no secret, so let the container read the directory.
+chmod 0755 "$work"
+trap 'rm -rf "$work"' EXIT
+
 promtool() {
     MSYS2_ARG_CONV_EXCL='*' docker run --rm \
-        -v "$(hostpath "$PWD/deploy/prometheus"):/etc/prometheus:ro" \
+        -v "$(hostpath "$work"):/etc/prometheus:ro" \
         --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" "$@"
 }
 
@@ -54,11 +62,30 @@ amtool() {
         --entrypoint /bin/amtool "$ALERTMANAGER_IMAGE" "$@"
 }
 
+# The scrape configuration is a template too: render it with a synthetic host the way a deployment
+# does, and check the result and the rules beside it from one mounted directory.
+RMA_WEB_HOST="returns.rma-rehearsal.net" \
+    bash ./scripts/render-prometheus-config.sh "$work/prometheus.yml" >/dev/null
+cp deploy/prometheus/rules.yml deploy/prometheus/rules_test.yml "$work/"
+
 promtool check config /etc/prometheus/prometheus.yml
 promtool test rules /etc/prometheus/rules_test.yml
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# The scrape renderer refuses an empty host and a published example, for the same reason the alert
+# receiver renderer does.
+for bad_host in "" "returns.example.com" "returns.example"; do
+    if RMA_WEB_HOST="$bad_host" \
+        bash ./scripts/render-prometheus-config.sh "$work/bad-prometheus.yml" >/dev/null 2>&1; then
+        printf 'FAIL  the scrape renderer accepted RMA_WEB_HOST=%s\n' "$bad_host" >&2
+        exit 1
+    fi
+
+done
+
+if ! grep -qF '${RMA_WEB_HOST}' deploy/prometheus/prometheus.yml.tmpl; then
+    printf 'FAIL  deploy/prometheus/prometheus.yml.tmpl no longer holds ${RMA_WEB_HOST}\n' >&2
+    exit 1
+fi
 
 # One rendered file, from a synthetic receiver: the template is what is being checked, not an
 # operator's address. The address is a `.test` name, which no resolver answers.
@@ -67,6 +94,18 @@ RMA_ALERT_WEBHOOK_URL="https://alerts.rehearsal.test/rma" \
     bash ./scripts/render-alertmanager-config.sh "$rendered" >/dev/null
 
 amtool "$rendered" check-config /etc/alertmanager/alertmanager.yml
+
+# The two outbox alerts must reach the receiver too: a rule that fires and has no route is silent.
+for alert in RmaNotificationOutboxStuck RmaNotificationOutboxFailed; do
+    if route=$(amtool "$rendered" config routes test \
+        --config.file=/etc/alertmanager/alertmanager.yml \
+        alertname="$alert" severity=warning 2>&1) && printf '%s' "$route" | grep -q 'operator'; then
+        printf 'ok    %s routes to the operator receiver\n' "$alert"
+    else
+        printf 'FAIL  %s does not route to the operator receiver: %s\n' "$alert" "$route" >&2
+        exit 1
+    fi
+done
 
 # The first refusal: no receiver at all. Alertmanager accepts an empty URL and sends nothing, which
 # is the failure this script exists to catch, so the renderer must not write the file.

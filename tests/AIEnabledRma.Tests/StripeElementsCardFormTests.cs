@@ -3,7 +3,8 @@ namespace AIEnabledRma.Tests;
 /// <summary>
 /// Decision D5's card form: the payment page renders Stripe Elements when a publishable key is
 /// configured, and the form posts the PaymentMethod id through the field the workflow already
-/// reads. The browser test of the live form needs Stripe test keys; these facts pin the wiring.
+/// reads. `BrowserChatTests` drives the form with local `js.stripe.com` and PaymentIntents stubs;
+/// only the live Stripe test-mode run needs the owner's account and keys. These facts pin the wiring.
 /// </summary>
 public sealed class StripeElementsCardFormTests
 {

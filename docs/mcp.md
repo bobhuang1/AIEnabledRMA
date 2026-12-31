@@ -23,13 +23,31 @@ not a signing key held by a test.
 ./scripts/verify-auth.sh
 ```
 
-The four gates CI runs can be run here, in the order CI runs them, without a GitHub runner and
-without a token for its logs:
+The local gates mirror CI's checks and can be run here, in the order CI runs them, without a GitHub
+runner and without a token for its logs:
 
 ```bash
-./scripts/verify-all.sh            # the suite, the auth flows, the images, then the restore drill
+./scripts/verify-all.sh            # suite, auth flows, images, image scan, restore drill, secret scan, release rehearsal
 ./scripts/verify-all.sh auth       # one of them, by name
 ```
+
+Each run prints its wall time and the path of its log at the end. Set `VERIFY_ALL_LOG` to keep the
+log at a path of your choice; the default is a new dated file under `artifacts/` (ignored by git).
+
+`scripts/verify-linux-checkout.sh` checks a fresh Linux clone of HEAD in the SDK container: line
+endings and script modes, shell syntax, a command script, the locked restore and the build. It is
+optional and is not one of the gates in `scripts/verify-all.sh`.
+
+`scripts/verify-all.sh suite` runs as four test shards when Docker reports at least 4 CPUs and
+4 GiB of memory, and as one shard otherwise; set `RMA_GATE_SHARDS` to a positive integer to
+force another count. A run holds the host-wide lock `/tmp/rma-verify-all.lock` while it runs;
+set `RMA_VERIFY_ALL_LOCK` to use another lock folder, and the run gets its own container and
+network names with a hash suffix from that path. If a run is killed, the next run clears a
+stale lock when its owner PID is gone. Check a reported live process with `ps -fp <pid>` and
+remove the lock folder by hand only when no gate run is active. Remove leftover shard
+containers named `rma-verify-all-pg-*` with `docker rm -f`, and remove a leftover network with
+`docker network rm rma-verify-all` (add the suffix from the run output when
+`RMA_VERIFY_ALL_LOCK` was set).
 
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
@@ -45,6 +63,11 @@ allow-list; `204` preflights with CORS headers for the listed origin and none fo
 the PKCE authorization-code exchange with no secret; a code refused without its verifier; and a
 replayed code refused. It mints tokens from inside the compose network, where the issuer is
 `http://keycloak:8080/…`, because that is the hostname the transport validates.
+
+Every HTTP response carries an `X-Request-ID` header. A safe caller value is echoed and any other
+value is replaced with a generated one; browser clients can read it because it is in the CORS
+exposed headers. The MCP tool audit row stores the same id (`mcp_tool_calls.request_id`; null on
+stdio), and the request's logs carry `RequestId` in their scope.
 
 CI runs the same script on every pull request (`auth-flows` in `.github/workflows/ci.yml`), so the
 realm's validity and both flows are a check rather than a memory: the import has already failed once
@@ -82,6 +105,12 @@ The realm also carries one machine client, `mcp-agent`, with `serviceAccountsEna
 the committed secret `mcp-agent-secret`, plus a development user `browser-demo` whose password is
 in the file. Every one of those is a demo value for a loopback-only container; nothing here
 belongs in a deployment.
+
+The back-office operator sign-in is in the same realm: the confidential client `rma-operator`, the
+client scope `operator-roles` whose mapper flattens realm roles into the flat `roles` claim the Web
+host's policy reads, the `rma:operator` realm role, and the user `operator-demo` holding that role.
+`scripts/verify-auth.sh` mints a token for `operator-demo` and asserts the role claim, and that a
+user without the role does not get it.
 
 `scripts/verify-auth.sh` reads all of this back from the admin API after the import — both clients'
 settings, the two scope mappers and `browser-demo`'s password credential — because the file and what

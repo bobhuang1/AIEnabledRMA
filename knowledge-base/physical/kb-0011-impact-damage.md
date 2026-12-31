@@ -2,8 +2,10 @@
 id: kb-0011
 title: Unit was dropped or suffered impact damage
 category: physical
+owner: docs-team
 reviewed_by: docs-team
 reviewed_at: 2026-09-29
+next_review: 2027-09-29
 product_scope: ["*"]
 keywords: [dropped, drop, impact, cracked, broken, physical damage, fall, knocked, smashed]
 related: [kb-0012]

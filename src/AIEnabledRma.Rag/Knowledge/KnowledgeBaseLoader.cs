@@ -31,11 +31,20 @@ public sealed record KnowledgeArticle
 
     public required IReadOnlyList<string> Related { get; init; }
 
+    /// <summary>Who owns the article and keeps it current. Required in Production.</summary>
+    public string? Owner { get; init; }
+
     /// <summary>Who last reviewed the article. Required in Production.</summary>
     public string? ReviewedBy { get; init; }
 
     /// <summary>When the article was last reviewed. Required in Production.</summary>
     public DateTimeOffset? ReviewedAt { get; init; }
+
+    /// <summary>
+    /// When the article is next due for review. Required in Production. When absent,
+    /// <see cref="KnowledgeBaseOptions.ReviewIntervalDays"/> after <see cref="ReviewedAt"/> is used.
+    /// </summary>
+    public DateTimeOffset? NextReviewAt { get; init; }
 
     /// <summary>
     /// SHA-256 of the file as loaded. Lets an operator tell "the article is what was reviewed"
@@ -80,12 +89,32 @@ public sealed class KnowledgeBaseOptions
     public int MaxFrontMatterCharacters { get; set; } = 4096;
 
     /// <summary>
-    /// When true, an article without <c>reviewed_by</c> and <c>reviewed_at</c> is refused, and its
-    /// bytes must match the hash the reviewer recorded in <c>REVIEWED.sha256</c>.
+    /// When true, an article without <c>owner</c>, <c>reviewed_by</c>, <c>reviewed_at</c> and
+    /// <c>next_review</c> is refused, and its bytes must match the hash the reviewer recorded in
+    /// <c>REVIEWED.sha256</c>.
     /// Set by the host in Production, where an unreviewed page is an unreviewed policy answer —
     /// and an edited one is an answer nobody has read.
     /// </summary>
     public bool RequireReview { get; set; }
+
+    /// <summary>
+    /// How many days after <c>reviewed_at</c> an article is due for review again when its front
+    /// matter has no <c>next_review</c>. Used by the startup warning, the operator dashboard, the
+    /// health detail and <c>DbAdmin kb-review-due</c>.
+    /// </summary>
+    public int ReviewIntervalDays { get; set; } = 365;
+
+    /// <summary>
+    /// Days after an article's next review date before <see cref="RefuseStartupWhenOverdue"/> stops
+    /// a host outside Development from starting. Defaults to 30 days.
+    /// </summary>
+    public int OverdueGraceDays { get; set; } = 30;
+
+    /// <summary>
+    /// When true, a host outside Development refuses to start when any article is past its next
+    /// review date by more than <see cref="OverdueGraceDays"/>. Off by default.
+    /// </summary>
+    public bool RefuseStartupWhenOverdue { get; set; }
 }
 
 /// <summary>
@@ -479,14 +508,29 @@ public sealed partial class KnowledgeBaseLoader
             return false;
         }
 
+        var owner = frontMatter.GetValueOrDefault("owner")?.Trim();
         var reviewedBy = frontMatter.GetValueOrDefault("reviewed_by")?.Trim();
-        var reviewedAt = ParseReviewedAt(frontMatter.GetValueOrDefault("reviewed_at"));
+        var reviewedAt = ParseDate(frontMatter.GetValueOrDefault("reviewed_at"));
+        var nextReviewRaw = frontMatter.GetValueOrDefault("next_review")?.Trim();
+        var nextReviewAt = ParseDate(nextReviewRaw);
+
+        if (!string.IsNullOrWhiteSpace(nextReviewRaw) && nextReviewAt is null)
+        {
+            error = $"Article {file} ({id}) has an unreadable next_review date '{nextReviewRaw}'. "
+                + "Use an ISO date such as 2027-09-29.";
+            _logger.LogError("{Error}", error);
+            return false;
+        }
 
         if (_options.RequireReview
-            && (string.IsNullOrWhiteSpace(reviewedBy) || reviewedAt is null))
+            && (string.IsNullOrWhiteSpace(owner)
+                || string.IsNullOrWhiteSpace(reviewedBy)
+                || reviewedAt is null
+                || nextReviewAt is null))
         {
             error = $"Article {file} ({id}) has no provenance. Production refuses an article "
-                + "that nobody has reviewed; add reviewed_by and reviewed_at to its front matter.";
+                + "that has no owner, no reviewer, or no next review date; add owner, reviewed_by, "
+                + "reviewed_at and next_review to its front matter.";
             _logger.LogError("{Error}", error);
             return false;
         }
@@ -586,8 +630,10 @@ public sealed partial class KnowledgeBaseLoader
             ProductScope = scope,
             Keywords = sanitisedKeywords,
             Related = related,
+            Owner = string.IsNullOrWhiteSpace(owner) ? null : owner,
             ReviewedBy = string.IsNullOrWhiteSpace(reviewedBy) ? null : reviewedBy,
             ReviewedAt = reviewedAt,
+            NextReviewAt = nextReviewAt,
             ContentHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
             InstructionLikeCount = instructionCount,
             Tokens = tokens,
@@ -645,7 +691,7 @@ public sealed partial class KnowledgeBaseLoader
         return false;
     }
 
-    private static DateTimeOffset? ParseReviewedAt(string? value) =>
+    private static DateTimeOffset? ParseDate(string? value) =>
         DateTimeOffset.TryParse(
             value,
             System.Globalization.CultureInfo.InvariantCulture,

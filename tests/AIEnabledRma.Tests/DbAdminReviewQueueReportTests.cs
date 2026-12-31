@@ -175,6 +175,12 @@ public sealed class DbAdminReviewQueueReportTests
         public Task<ReviewItem?> GetReviewItemAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult(Items.FirstOrDefault(item => item.Id == id));
 
+        public Task<int> CountOpenReviewItemsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Items.Count(item => item.Status == ReviewStatuses.Open));
+
+        public Task<NotificationOutboxHealth> NotificationOutboxHealthAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new NotificationOutboxHealth(0, null));
+
         /// <summary>Not what this test is about; the sweep ledger has its own tests.</summary>
         public Task<SweepRun?> LastSweepAsync(string source, CancellationToken cancellationToken) =>
             Task.FromResult<SweepRun?>(null);
@@ -187,6 +193,17 @@ public sealed class DbAdminReviewQueueReportTests
 
         public Task<IReadOnlyList<OperatorAction>> RecentActionsAsync(int take, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<OperatorAction>>([]);
+
+        public Task<IReadOnlyList<NotificationOutboxMessage>> FailedNotificationsAsync(
+            int take,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<NotificationOutboxMessage>>([]);
+
+        public Task<decimal> CapturedTodayAsync(
+            string operatorName,
+            string currencyCode,
+            DateTimeOffset sinceUtc,
+            CancellationToken cancellationToken) => Task.FromResult(0m);
 
         public void AddAction(OperatorAction action)
         {

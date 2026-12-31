@@ -16,6 +16,7 @@ Description=RMA payment reconciliation (files review items for webhooks that nev
 Documentation=file:///srv/aienabledrma/README.md
 After=docker.service network-online.target
 Wants=network-online.target
+OnFailure=rma-alert@%n.service
 
 [Service]
 Type=oneshot

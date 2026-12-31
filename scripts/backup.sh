@@ -156,6 +156,13 @@ if [ -z "$BACKUP_REMOTE" ]; then
     exit 2
 fi
 
+case "${BACKUP_REMOTE,,}" in
+    *replace-me*|*replace-with-*|*placeholder*)
+        say "backup: BACKUP_REMOTE is still the example placeholder; name a real destination."
+        exit 2
+        ;;
+esac
+
 # A path as a host binary sees it. Docker needs a Windows path for a bind mount under Git Bash, and so
 # does `age`, which is a native executable there and cannot open '/c/...'; a Linux host has nothing to
 # convert, so this is the path itself. Used at every point a path is handed to age or age-keygen,

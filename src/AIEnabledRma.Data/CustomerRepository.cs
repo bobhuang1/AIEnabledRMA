@@ -122,7 +122,7 @@ public sealed class CustomerRepository(
         var scored = addresses
             .Select(a => (Address: a, Score: FuzzyMatcher.Score(freeTextAddress, Flatten(a))))
             .OrderByDescending(x => x.Score)
-            .ThenBy(x => x.Address.IsDefault ? 1 : 0)
+            .ThenBy(x => x.Address.IsDefault ? 0 : 1)
             .ToList();
 
         if (scored[0].Score < _options.MinimumMatchScore)

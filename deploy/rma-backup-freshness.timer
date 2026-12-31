@@ -1,0 +1,15 @@
+# Daily freshness check for the off-host database backup.
+#
+# 05:20 is after the 01:20 backup and its randomized delay, so a successful night's dump is a few
+# hours old and a missed night leaves yesterday's object over the 26-hour limit.
+
+[Unit]
+Description=Daily RMA database backup freshness check
+
+[Timer]
+OnCalendar=*-*-* 05:20:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

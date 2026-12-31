@@ -157,6 +157,65 @@ public sealed class KnowledgeBaseVerificationTests
                        && message.Contains("1 line(s) in REVIEWED.sha256", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Outside_development_a_configured_grace_period_refuses_an_overdue_corpus()
+    {
+        using var corpus = new Corpus();
+        corpus.Article(
+            "connectivity/kb-0001-pairing.md",
+            "kb-0001",
+            nextReview: "2020-01-01");
+        corpus.Manifest();
+
+        var check = corpus.Check(
+            "Production",
+            new KnowledgeBaseOptions { RequireReview = true, RefuseStartupWhenOverdue = true, OverdueGraceDays = 30 });
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => check.StartAsync(CancellationToken.None));
+
+        Assert.Contains("grace period", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains("kb-0001", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task In_development_an_overdue_corpus_starts_when_refusal_is_configured()
+    {
+        using var corpus = new Corpus();
+        corpus.Article(
+            "connectivity/kb-0001-pairing.md",
+            "kb-0001",
+            nextReview: "2020-01-01");
+        corpus.Manifest();
+
+        var check = corpus.Check(
+            "Development",
+            new KnowledgeBaseOptions { RequireReview = true, RefuseStartupWhenOverdue = true, OverdueGraceDays = 30 });
+
+        await check.StartAsync(CancellationToken.None);
+
+        Assert.Contains(
+            corpus.Logger.Messages,
+            message => message.Contains("overdue", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task An_overdue_corpus_inside_grace_starts_outside_development()
+    {
+        using var corpus = new Corpus();
+        corpus.Article(
+            "connectivity/kb-0001-pairing.md",
+            "kb-0001",
+            nextReview: DateOnly.FromDateTime(DateTimeOffset.UtcNow.AddDays(-5).UtcDateTime).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        corpus.Manifest();
+
+        var check = corpus.Check(
+            "Production",
+            new KnowledgeBaseOptions { RequireReview = true, RefuseStartupWhenOverdue = true, OverdueGraceDays = 30 });
+
+        await check.StartAsync(CancellationToken.None);
+    }
+
     /// <summary>
     /// Registered by AddRag, so a host cannot forget it: the Web host and the RAG host both get the
     /// check from the same call that gives them the corpus.
@@ -193,7 +252,11 @@ public sealed class KnowledgeBaseVerificationTests
 
         public RecordingLogger<KnowledgeBaseStartupCheck> Logger { get; } = new();
 
-        public string Article(string relativePath, string id, string? body = null)
+        public string Article(
+            string relativePath,
+            string id,
+            string? body = null,
+            string nextReview = "2027-09-29")
         {
             var file = Path.Combine(Root, relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -205,8 +268,10 @@ public sealed class KnowledgeBaseVerificationTests
                 id: {id}
                 title: Article {id}
                 category: connectivity
+                owner: docs-team
                 reviewed_by: docs-team
                 reviewed_at: 2026-09-29
+                next_review: {nextReview}
                 product_scope: ["*"]
                 ---
 
@@ -236,8 +301,8 @@ public sealed class KnowledgeBaseVerificationTests
         public KnowledgeBaseLoadResult Load() =>
             new KnowledgeBaseLoader(new RecordingLogger<KnowledgeBaseLoader>(), Options.Create(new KnowledgeBaseOptions())).Load(Root);
 
-        public KnowledgeBaseStartupCheck Check(string environment) =>
-            new(Load(), new HostingEnvironment { EnvironmentName = environment }, Logger);
+        public KnowledgeBaseStartupCheck Check(string environment, KnowledgeBaseOptions? options = null) =>
+            new(Load(), new HostingEnvironment { EnvironmentName = environment }, Logger, options ?? new KnowledgeBaseOptions());
 
         public void Dispose()
         {
