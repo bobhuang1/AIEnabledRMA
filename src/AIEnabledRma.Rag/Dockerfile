@@ -48,7 +48,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:2721816bf06e13da
 # This stage is legitimate only while the base is behind LIBC6_FIXED, and the check below is what
 # retires it: the day the chiseled digest carries that version, the build stops and says so, instead
 # of copying a package over a base that already has it.
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS libc6
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS libc6
 ARG LIBC6_FIXED=2.39-0ubuntu8.13
 COPY --from=chiseled /var/lib/dpkg/status /tmp/status
 RUN apt-get update \
