@@ -847,6 +847,35 @@ public sealed class RmaPolicyEvaluatorTests
         Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
     }
 
+    [Fact]
+    public void A_term_that_is_only_the_end_of_a_word_does_not_match()
+    {
+        var device = TestData.Device(end: new DateOnly(2027, 1, 1));
+        var options = new RmaPolicyOptions
+        {
+            ExcludedCauses =
+            [
+                new ProblemCauseRule
+                {
+                    RuleId = "cause.phone",
+                    Description = "Phone fault.",
+                    Terms = ["phone"],
+                },
+            ],
+        };
+
+        var decision = Build(options).Evaluate(new RmaPolicyRequest
+        {
+            Device = device,
+            Today = Today,
+            ProblemDescription = "the headphone socket is broken",
+        });
+
+        // The whole-word match needs a space before the term as well as after it: without the
+        // leading space "phone " is inside "headphone ", so a suffix would deny this return.
+        Assert.Equal(RmaEligibility.Eligible, decision.Eligibility);
+    }
+
     // ---------- tier lookup ----------
 
     [Fact]
@@ -891,6 +920,10 @@ public sealed class RmaPolicyEvaluatorTests
     [Fact]
     public void SelectWarranty_rejects_a_null_device() =>
         Assert.Throws<ArgumentNullException>(() => Build().SelectWarranty(null!, Today));
+
+    [Fact]
+    public void SelectGoverning_rejects_a_null_device() =>
+        Assert.Throws<ArgumentNullException>(() => WarrantySelector.SelectGoverning(null!, Today));
 
     [Fact]
     public void TryGetTier_ignores_surrounding_whitespace_and_case() =>

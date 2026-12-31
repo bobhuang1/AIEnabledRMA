@@ -260,6 +260,30 @@ public sealed class WebhookEventLedgerTests
         }
     }
 
+    private static WebhookEffect ProviderEffect(
+        Guid id,
+        DateTimeOffset at,
+        string providerId,
+        decimal? amount,
+        string? currency,
+        string? explanation,
+        string? rmaNumber = null,
+        string state = "pending") =>
+        new(
+            new ReviewItem
+            {
+                Id = id,
+                CreatedAtUtc = at,
+                Source = ReviewSources.PaymentRefunded,
+                Reason = "Stripe:charge.refunded",
+                Explanation = explanation,
+                ProviderAmount = amount,
+                ProviderCurrencyCode = currency,
+                ProviderId = providerId,
+                ProviderState = state,
+            },
+            rmaNumber);
+
     private static WebhookEffect Refund(Guid id, DateTimeOffset at, string providerId, string state) =>
         new(
             new ReviewItem
@@ -509,6 +533,397 @@ public sealed class WebhookEventLedgerTests
         {
             Assert.Equal(1, await check.WebhookEvents.CountAsync(ct));
             Assert.Equal(2, await check.ReviewItems.CountAsync(ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_blank_provider_id_files_the_item_without_taking_the_provider_lock()
+    {
+        await using var database = new LiveDatabase("rma_webhook_blank_provider");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        var watcher = new CommandWatcher();
+
+        await using (var db = database.CreateContext(watcher))
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent
+                {
+                    EventId = "evt_blank_provider",
+                    Type = "payment_intent.payment_failed",
+                    ReceivedAtUtc = at,
+                },
+                ProviderEffect(Guid.NewGuid(), at, "   ", amount: null, currency: null, explanation: "No provider id."),
+                ct));
+        }
+
+        // A blank provider id cannot name a second delivery of one provider object: the branch files
+        // the item and returns before the advisory lock and the provider lookup.
+        Assert.DoesNotContain(
+            watcher.Commands,
+            sql => sql.Contains("pg_advisory_xact_lock", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(
+            watcher.Commands,
+            sql => sql.Contains("review_items", StringComparison.OrdinalIgnoreCase)
+                   && sql.Contains("SELECT", StringComparison.OrdinalIgnoreCase));
+
+        await using var check = database.CreateContext();
+        Assert.Equal(1, await check.ReviewItems.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_provider_item_takes_the_provider_lock_before_it_looks_for_an_existing_item()
+    {
+        await using var database = new LiveDatabase("rma_webhook_provider_lock");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        var watcher = new CommandWatcher();
+
+        await using (var db = database.CreateContext(watcher))
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent
+                {
+                    EventId = "evt_provider_lock",
+                    Type = "charge.refunded",
+                    ReceivedAtUtc = at,
+                },
+                ProviderEffect(Guid.NewGuid(), at, "re_lock", 69m, "USD", "Refund event."),
+                ct));
+        }
+
+        var lockIndex = watcher.Commands.FindIndex(
+            sql => sql.Contains("pg_advisory_xact_lock", StringComparison.OrdinalIgnoreCase));
+        var lookupIndex = watcher.Commands.FindIndex(
+            sql => sql.Contains("review_items", StringComparison.OrdinalIgnoreCase)
+                   && sql.Contains("SELECT", StringComparison.OrdinalIgnoreCase));
+
+        Assert.True(lockIndex >= 0, "the provider item was filed without taking the advisory lock");
+        Assert.True(lookupIndex > lockIndex, "the existing item was looked up before the provider lock was taken");
+
+        await using var check = database.CreateContext();
+        Assert.Equal(1, await check.ReviewItems.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_first_provider_item_naming_a_return_is_linked_to_it()
+    {
+        await using var database = new LiveDatabase("rma_webhook_provider_link");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Synthetic",
+            LastName = "Customer",
+            Email = "synthetic@example.test",
+            PhoneNumber = "+10000000000",
+            CreatedAtUtc = at,
+        };
+        var request = new RmaRequest
+        {
+            Id = Guid.NewGuid(),
+            RmaNumber = "RMA-2026-70003",
+            CustomerId = customer.Id,
+            Status = RmaRequestStatus.Approved,
+            Kind = RmaRequestKind.PaidRepair,
+            CreatedAtUtc = at,
+            UpdatedAtUtc = at,
+        };
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+            setup.Customers.Add(customer);
+            setup.RmaRequests.Add(request);
+            await setup.SaveChangesAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            Assert.True(await ledger.TryAcceptAsync(
+                new ProcessedWebhookEvent
+                {
+                    EventId = "evt_provider_link",
+                    Type = "charge.refunded",
+                    ReceivedAtUtc = at,
+                },
+                ProviderEffect(Guid.NewGuid(), at, "re_first_link", 69m, "USD", "Refund for return.", "RMA-2026-70003"),
+                ct));
+        }
+
+        await using (var check = database.CreateContext())
+        {
+            var item = await check.ReviewItems.SingleAsync(ct);
+
+            Assert.Equal(request.Id, item.RmaRequestId);
+            Assert.Equal(customer.Id, item.CustomerId);
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_merge_updates_money_only_when_the_delivery_carries_both_halves()
+    {
+        await using var database = new LiveDatabase("rma_webhook_provider_money");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            async Task AcceptPair(string providerId, decimal? secondAmount, string? secondCurrency)
+            {
+                Assert.True(await ledger.TryAcceptAsync(
+                    new ProcessedWebhookEvent
+                    {
+                        EventId = $"evt_{providerId}_first",
+                        Type = "charge.refunded",
+                        ReceivedAtUtc = at,
+                    },
+                    ProviderEffect(Guid.NewGuid(), at, providerId, 69m, "USD", "First refund event."),
+                    ct));
+
+                Assert.True(await ledger.TryAcceptAsync(
+                    new ProcessedWebhookEvent
+                    {
+                        EventId = $"evt_{providerId}_second",
+                        Type = "charge.refunded",
+                        ReceivedAtUtc = at.AddSeconds(1),
+                    },
+                    ProviderEffect(
+                        Guid.NewGuid(),
+                        at.AddSeconds(1),
+                        providerId,
+                        secondAmount,
+                        secondCurrency,
+                        "Second refund event.",
+                        state: "succeeded"),
+                    ct));
+            }
+
+            await AcceptPair("re_money_update", 50m, "EUR");
+            await AcceptPair("re_money_missing_amount", null, "EUR");
+            await AcceptPair("re_money_blank_currency", 50m, "   ");
+            await AcceptPair("re_money_empty_currency", 50m, "");
+            await AcceptPair("re_money_null_currency", 50m, null);
+        }
+
+        await using (var check = database.CreateContext())
+        {
+            var updated = await check.ReviewItems.SingleAsync(item => item.ProviderId == "re_money_update", ct);
+            Assert.Equal(50m, updated.ProviderAmount);
+            Assert.Equal("EUR", updated.ProviderCurrencyCode);
+            Assert.Equal("succeeded", updated.ProviderState);
+
+            foreach (var providerId in new[]
+                     {
+                         "re_money_missing_amount",
+                         "re_money_blank_currency",
+                         "re_money_empty_currency",
+                         "re_money_null_currency",
+                     })
+            {
+                var kept = await check.ReviewItems.SingleAsync(item => item.ProviderId == providerId, ct);
+                Assert.Equal(69m, kept.ProviderAmount);
+                Assert.Equal("USD", kept.ProviderCurrencyCode);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_merge_updates_the_explanation_only_when_the_link_rule_allows_it()
+    {
+        await using var database = new LiveDatabase("rma_webhook_provider_explanation");
+        await database.InitializeAsync();
+
+        var ct = TestContext.Current.CancellationToken;
+        var at = DateTimeOffset.UtcNow;
+
+        var customer = new Customer
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Synthetic",
+            LastName = "Customer",
+            Email = "synthetic@example.test",
+            PhoneNumber = "+10000000000",
+            CreatedAtUtc = at,
+        };
+        var request = new RmaRequest
+        {
+            Id = Guid.NewGuid(),
+            RmaNumber = "RMA-2026-70004",
+            CustomerId = customer.Id,
+            Status = RmaRequestStatus.Approved,
+            Kind = RmaRequestKind.PaidRepair,
+            CreatedAtUtc = at,
+            UpdatedAtUtc = at,
+        };
+
+        await using (var setup = database.CreateContext())
+        {
+            await setup.Database.MigrateAsync(ct);
+            setup.Customers.Add(customer);
+            setup.RmaRequests.Add(request);
+            await setup.SaveChangesAsync(ct);
+        }
+
+        await using (var db = database.CreateContext())
+        {
+            var ledger = new EfWebhookEventLedger(db);
+
+            async Task AcceptPair(
+                string providerId,
+                string? firstRma,
+                string? secondRma,
+                string? firstExplanation,
+                string? secondExplanation)
+            {
+                Assert.True(await ledger.TryAcceptAsync(
+                    new ProcessedWebhookEvent
+                    {
+                        EventId = $"{providerId}_first",
+                        Type = "charge.dispute.created",
+                        ReceivedAtUtc = at,
+                    },
+                    ProviderEffect(
+                        Guid.NewGuid(),
+                        at,
+                        providerId,
+                        69m,
+                        "USD",
+                        firstExplanation,
+                        firstRma,
+                        "needs_response"),
+                    ct));
+
+                Assert.True(await ledger.TryAcceptAsync(
+                    new ProcessedWebhookEvent
+                    {
+                        EventId = $"{providerId}_second",
+                        Type = "charge.dispute.closed",
+                        ReceivedAtUtc = at.AddSeconds(1),
+                    },
+                    ProviderEffect(
+                        Guid.NewGuid(),
+                        at.AddSeconds(1),
+                        providerId,
+                        69m,
+                        "USD",
+                        secondExplanation,
+                        secondRma,
+                        "won"),
+                    ct));
+            }
+
+            await AcceptPair(
+                "dp_explanation_linked_update",
+                "RMA-2026-70004",
+                "RMA-2026-70004",
+                "First linked explanation.",
+                "Second linked explanation.");
+            await AcceptPair(
+                "dp_explanation_unlinked_update",
+                null,
+                null,
+                "First unlinked explanation.",
+                "Second unlinked explanation.");
+            await AcceptPair(
+                "dp_explanation_linked_keeps_null_number",
+                "RMA-2026-70004",
+                null,
+                "Keep linked explanation.",
+                "Must not replace linked explanation.");
+            await AcceptPair(
+                "dp_explanation_linked_keeps_empty_number",
+                "RMA-2026-70004",
+                "",
+                "Keep linked explanation.",
+                "Must not replace linked explanation.");
+            await AcceptPair(
+                "dp_explanation_unlinked_keeps_null",
+                null,
+                null,
+                "Original explanation.",
+                null);
+            await AcceptPair(
+                "dp_explanation_unlinked_keeps_empty",
+                null,
+                null,
+                "Original explanation.",
+                "");
+            await AcceptPair(
+                "dp_explanation_unlinked_keeps_whitespace",
+                null,
+                null,
+                "Original explanation.",
+                "   ");
+        }
+
+        await using (var check = database.CreateContext())
+        {
+            var linkedUpdate = await check.ReviewItems.SingleAsync(
+                item => item.ProviderId == "dp_explanation_linked_update", ct);
+            Assert.Equal("Second linked explanation.", linkedUpdate.Explanation);
+
+            var unlinkedUpdate = await check.ReviewItems.SingleAsync(
+                item => item.ProviderId == "dp_explanation_unlinked_update", ct);
+            Assert.Equal("Second unlinked explanation.", unlinkedUpdate.Explanation);
+
+            foreach (var providerId in new[]
+                     {
+                         "dp_explanation_linked_keeps_null_number",
+                         "dp_explanation_linked_keeps_empty_number",
+                     })
+            {
+                var linkedKept = await check.ReviewItems.SingleAsync(
+                    item => item.ProviderId == providerId, ct);
+                Assert.Equal("Keep linked explanation.", linkedKept.Explanation);
+            }
+
+            foreach (var providerId in new[]
+                     {
+                         "dp_explanation_unlinked_keeps_null",
+                         "dp_explanation_unlinked_keeps_empty",
+                         "dp_explanation_unlinked_keeps_whitespace",
+                     })
+            {
+                var unlinkedKept = await check.ReviewItems.SingleAsync(
+                    item => item.ProviderId == providerId, ct);
+                Assert.Equal("Original explanation.", unlinkedKept.Explanation);
+            }
         }
     }
 }

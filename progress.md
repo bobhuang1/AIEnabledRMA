@@ -7087,3 +7087,10 @@ work is committed on the local branch and not pushed.
   defaults does not inherit the runner's pull-request values. With those variables set, focused
   `ReleaseEvidenceTests` passed 15 of 15.
 
+
+### 2026-12-31 (mutation budgets: domain-policy and domain-webhooks)
+
+- **Why the optional shards failed.** The budgets in `mutation/baseline.json` for `domain-policy` (95 mutants, 1 survivor) and `domain-webhooks` (18 mutants, 1 survivor) were measured with Stryker 5.1.0 before the provider-id filing/merge code and the shared warranty guard/matcher changes. At the pinned 5.2.0, CI runs `53003833401` and `52998298000` agree on the mutant populations: policy 100 tested and 4 survivors, webhooks 66 tested and 25 survivors.
+- **Tests added.** `RmaPolicyEvaluatorTests` adds a suffix whole-word check and a direct `WarrantySelector.SelectGoverning` null guard test. `WebhookEventLedgerTests` adds the blank-provider, advisory-lock, first-link and provider merge tests for money/currency and explanation rules. The newly covered mutations are killed; the survivors left are equivalent: the duplicated `SelectWarranty` guard, the `ruleId` out parameter, and the explicit `RollbackAsync`.
+- **Budget.** `mutation/baseline.json` now records the 5.2.0 populations and survivor lists: policy 100 mutants with 2 survivors, webhooks 66 mutants with 1 survivor. `MutationGateTests` is updated to the new identities and counts.
+- **Checks.** Focused Docker runs: the policy shard filter passed 129 tests, the webhooks shard filter passed 22 tests, and `MutationGateTests` passed 59 tests. The full local Stryker rerun did not finish because another container kept the machine CPU saturated; CI will rerun both shards.

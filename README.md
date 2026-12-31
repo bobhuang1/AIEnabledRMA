@@ -638,29 +638,40 @@ none surviving and none that no test executed. Its eleven survivors were pinned 
 at a time — two argument guards, the deduplication filter, the unanswered line, both halves of the
 explanation sentence and the operator's warning — and only then measured.
 
-`domain-webhooks` is measured on 2026-12-04 with the same two runs: **18 mutants tested — 15 killed and
-one detected by timing out, 2 surviving at that measurement**. Its one real survivor, the
-`ArgumentNullException.ThrowIfNull(delivery)` guard, was pinned red first: applied alone it failed exactly
-the test added for it, 1 failed and 0 passed. Of the two that remained, the blank-number `return` in
-`LinkAsync` is now killed rather than budgeted: `A_blank_number_is_answered_without_a_lookup` watches the
-SQL and fails if a blank number reaches the database, and on the mutant it failed red first
-(`Assert.DoesNotContain() Failure: Filter matched in collection`, 1 failed and 0 passed). The other is
-the explicit `RollbackAsync`, which `await using` does on dispose anyway: the ledger's answer, the row it
-files and the rollback the server sees are the same with or without the call, so no test can observe it.
-The budget records one survivor instead of two, and a second would take it over budget.
+`domain-webhooks` is measured on 2026-12-31 from two CI runs at `1dd147d` — `53003833401` and
+`52998298000` — whose reports agree mutant for mutant: **66 mutants tested, 41 detected, 25
+surviving and none that no test executed**. The earlier 2026-12-04 budget of 18 mutants was
+measured with Stryker 5.1.0 and predates the provider-id filing and merge code, so the run found 25
+survivors. The blank-number `return` in `LinkAsync` is still killed by
+`A_blank_number_is_answered_without_a_lookup`, which watches the SQL and fails if a blank number
+reaches the database. Twenty-four survivors are now covered by tests in `WebhookEventLedgerTests`:
+the blank-provider branch returns before the advisory lock and the provider lookup, a provider item
+takes the lock before it looks for an existing item, the first provider item naming a return is
+linked to it, the merge copies money only when the delivery carries both amount and currency, and
+it copies an explanation only when the link rule allows it. The one survivor the budget allows is
+the explicit `RollbackAsync`, which `await using` does on dispose anyway: the ledger's answer, the
+row it files and the rollback the server sees are the same with or without the call, so no test can
+observe it. Its budget is therefore 66 mutants with one survivor allowed, and a second survivor
+takes it over budget.
 
 `domain-operations` is measured on 2026-12-05 from two dispatches at `f0fa18f` — `47487315990` and
 `47488874821` — whose reports agree mutant for mutant: 175 entries, **130 killed, none surviving and
 none that no test executed**, the other 45 ignored or unbuildable. Its budget is therefore 130 tested
 mutants with no allowance for a survivor, and a single survivor takes it over budget.
 
-`domain-policy` is measured on 2026-12-05 from two dispatches — `47484013637` at `f0fa18f` and
-`47487253007` at `d41d7d8` — whose reports agree mutant for mutant: 141 entries, **95 tested, 94
-killed, none that no test executed**, and **one survivor**: the `String` mutation of
-`ruleId = string.Empty` at `RmaPolicyEvaluator.cs:305:18`, on the false path of
+`domain-policy` is measured on 2026-12-31 from two CI runs at `1dd147d` — `53003833401` and
+`52998298000` — whose reports agree mutant for mutant: **100 mutants tested, 96 detected, 4
+surviving and none that no test executed**. The earlier 2026-12-05 budget of 95 mutants was
+measured with Stryker 5.1.0, so the run found four survivors. Two are now covered by new tests in
+`RmaPolicyEvaluatorTests`: a term that is only the end of a word does not match, and
+`WarrantySelector.SelectGoverning` rejects a null device. The two survivors the budget allows are
+equivalent. The first is the statement mutation of the guard at `RmaPolicyEvaluator.cs:222:9`:
+`SelectWarranty` passes `device` straight to `SelectGoverning`, which throws the same
+`ArgumentNullException` for `device` at its own guard. The second is the `String` mutation of
+`ruleId = string.Empty` at `RmaPolicyEvaluator.cs:300:18`, on the false path of
 `MatchesFraudIndicator`, where the `out` parameter's value is never read because no caller reads it
-there. Its budget is therefore 95 mutants with one survivor allowed, and a second survivor takes it
-over budget.
+there. Its budget is therefore 100 mutants with two survivors allowed, and a third survivor takes
+it over budget.
 
 `namepass` is measured on 2026-12-06 from two consecutive runs of its own: **45 mutants tested, 44 killed,
 one surviving and none that no test executed**, from two consecutive runs whose reports agree on all 45.

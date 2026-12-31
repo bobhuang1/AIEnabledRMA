@@ -1,5 +1,5 @@
 {
-  "measured": "2026-12-15",
+  "measured": "2026-12-31",
   "projects": {
     "privacy": {
       "measured": "2026-12-06",
@@ -54,9 +54,9 @@
       "reasons": {}
     },
     "domain-webhooks": {
-      "measured": "2026-12-04",
-      "stryker": "5.1.0",
-      "mutants": 18,
+      "measured": "2026-12-31",
+      "stryker": "5.2.0",
+      "mutants": 66,
       "survivors": 1,
       "noCoverage": 0,
       "survivingMutants": [
@@ -76,16 +76,18 @@
       "reasons": {}
     },
     "domain-policy": {
-      "measured": "2026-12-05",
-      "stryker": "5.1.0",
-      "mutants": 95,
-      "survivors": 1,
+      "measured": "2026-12-31",
+      "stryker": "5.2.0",
+      "mutants": 100,
+      "survivors": 2,
       "noCoverage": 0,
       "survivingMutants": [
-        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\""
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:222:9:Statement mutation:;",
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:300:18:String mutation:\"Stryker was here!\""
       ],
       "reasons": {
-        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\"": "`ruleId` is an `out` parameter and its only caller reads it inside the `if (MatchesFraudIndicator(...))` arm, so on the false path this assignment's value is discarded and no test can observe it."
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:222:9:Statement mutation:;": "`SelectWarranty` passes `device` straight to `WarrantySelector.SelectGoverning`, which throws the same `ArgumentNullException` for `device` at its own guard, so removing the outer guard changes nothing a caller can observe.",
+        "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:300:18:String mutation:\"Stryker was here!\"": "`ruleId` is an `out` parameter and its only caller reads it inside the `if (MatchesFraudIndicator(...))` arm, so on the false path this assignment's value is discarded and no test can observe it."
       }
     },
     "domain-scope": {

@@ -1228,30 +1228,31 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
-    /// The policy shard's budget is one survivor on purpose: the `ruleId = string.Empty` on the false
-    /// path of `MatchesFraudIndicator` writes an `out` parameter that no caller reads there.
+    /// The policy shard's budget is two survivors on purpose: the duplicated guard in `SelectWarranty`
+    /// and the `ruleId = string.Empty` on the false path of `MatchesFraudIndicator`.
     /// </summary>
     /// <remarks>
-    /// The mutant is `RmaPolicyEvaluator.cs:305:18`, the `String` mutation of `ruleId = string.Empty` to
-    /// `"Stryker was here!"`. Its 30-mutant reputation as a survivor came from a test that was failing
-    /// for a clock reason, not from a hole a test could close: with the mutant applied alone, the
-    /// shard's whole filter passes, 145 tests at both anchors. Pinned here so a second survivor is a
-    /// budget failure rather than a sentence someone has to remember, and so this one keeps its reason
-    /// beside it in the README.
+    /// `SelectWarranty` passes `device` straight to `SelectGoverning`, which throws the same
+    /// `ArgumentNullException` for `device` at its own guard, so removing the outer one is invisible.
+    /// The other mutant is `RmaPolicyEvaluator.cs:300:18`, the `String` mutation of
+    /// `ruleId = string.Empty` to `"Stryker was here!"`, whose `out` parameter no caller reads on the
+    /// false path. Pinned here so a third survivor is a budget failure rather than a sentence someone
+    /// has to remember, and so both keep their reasons beside them in the README.
     /// </remarks>
     [Fact]
-    public void The_policy_budget_records_the_one_equivalent_mutant_it_cannot_kill()
+    public void The_policy_budget_records_the_equivalent_mutants_it_cannot_kill()
     {
         var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
         var entry = baseline.GetProperty("projects").GetProperty("domain-policy");
 
-        Assert.Equal(95, entry.GetProperty("mutants").GetInt32());
-        Assert.Equal(1, entry.GetProperty("survivors").GetInt32());
+        Assert.Equal(100, entry.GetProperty("mutants").GetInt32());
+        Assert.Equal(2, entry.GetProperty("survivors").GetInt32());
         Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
 
         var readme = RepositoryText("README.md");
 
-        Assert.Contains("RmaPolicyEvaluator.cs:305:18", readme, StringComparison.Ordinal);
+        Assert.Contains("RmaPolicyEvaluator.cs:222:9", readme, StringComparison.Ordinal);
+        Assert.Contains("RmaPolicyEvaluator.cs:300:18", readme, StringComparison.Ordinal);
         Assert.Contains("no caller reads", readme, StringComparison.Ordinal);
     }
 
@@ -1290,7 +1291,11 @@ public sealed class MutationGateTests
             .ToList();
 
         Assert.Equal(
-            new[] { "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:305:18:String mutation:\"Stryker was here!\"" },
+            new[]
+            {
+                "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:222:9:Statement mutation:;",
+                "src/AIEnabledRma.Domain/Rules/RmaPolicyEvaluator.cs:300:18:String mutation:\"Stryker was here!\"",
+            },
             policy.ToArray());
 
         var webhooks = baseline.GetProperty("projects").GetProperty("domain-webhooks")
