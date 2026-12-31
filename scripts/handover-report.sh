@@ -184,7 +184,7 @@ if [ "$RECORD" = 1 ]; then
     if [ -s "$PROGRESS" ] && [ -n "$(tail -c 1 "$PROGRESS")" ]; then
         printf '\n' >>"$PROGRESS"
     fi
-    total_checks=$(handover_owner_check_titles | awk 'NF { count++ } END { print count + 0 }')
+    total_checks=$(handover_owner_check_count)
     printf '\n%s\n\n- All %d owner checks are closed in %s.\n- All %d local drills have a fresh recorded pass (date, limit %s days).\n- The report above lists the closing proof of each check.\n' \
         "$record_heading" "$total_checks" "$PROGRESS" "${#HANDOVER_DRILLS[@]}" "$MAX_AGE_DAYS" >>"$PROGRESS"
     printf '\nAppended the final handover record to %s:\n\n%s\n' "$PROGRESS" "$record_heading"

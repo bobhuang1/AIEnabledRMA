@@ -38,7 +38,7 @@ source_mount=$(hostpath "$REPO_ROOT")
 
 MSYS_NO_PATHCONV=1 docker run --rm \
     -v "$source_mount:/source:ro" \
-    -v rma-verify-all-nuget:/root/.nuget/packages \
+    -v rma-verify-linux-nuget:/root/.nuget/packages \
     "$SDK_IMAGE" bash -lc '
         set -euo pipefail
         git config --global --add safe.directory /source

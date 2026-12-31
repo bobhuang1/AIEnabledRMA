@@ -22,8 +22,8 @@ The handover status script lists each check as open or closed from the date and 
 ## Email draft
 
 Copy the text from the Subject line through the reply request and send it. The page holds no live
-state: `scripts/handover-status.sh --email` prints the same draft with only the checks still open.
-The full request covers the checks below.
+state: `scripts/handover-status.sh --email` lists only the checks still open and shares the closing
+wording below. The full request covers the checks below.
 
 Subject: AIEnabledRMA owner handover: checks need your input
 

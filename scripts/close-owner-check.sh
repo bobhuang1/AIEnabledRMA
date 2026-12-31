@@ -11,7 +11,7 @@
 #   scripts/close-owner-check.sh 5 --proof "..." --dry-run   # print the entry, change nothing
 #
 # Options:
-#   <n>                   check number from 1 to 6
+#   <n>                   check number from the Owner handover list
 #   --proof <text|->      what the closing proof printed; required. Use - to read it from stdin.
 #   --progress <file>     progress log to append, default progress.md
 #   --dry-run             print the entry, the check result and any order warning, leave
@@ -67,10 +67,17 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+total_checks=$(handover_owner_check_count)
 case "$CHECK" in
-    [1-6]) ;;
-    *) echo "close-owner-check: the check number must be from 1 to 6" >&2; usage 2 ;;
+    ''|0|*[!0-9]*)
+        echo "close-owner-check: the check number must be from 1 to $total_checks" >&2
+        usage 2
+        ;;
 esac
+if [ "$CHECK" -gt "$total_checks" ]; then
+    echo "close-owner-check: the check number must be from 1 to $total_checks" >&2
+    usage 2
+fi
 
 if [ "$PROOF" = "-" ]; then
     PROOF=$(cat)
@@ -86,7 +93,7 @@ case "$PROOF" in
         ;;
 esac
 
-if printf '%s' "$PROOF" | grep -Eiq '(^|[^a-z0-9])owner check [1-6] closed'; then
+if printf '%s' "$PROOF" | grep -Eiq '(^|[^a-z0-9])owner check [0-9]+ closed'; then
     echo "close-owner-check: --proof must not name an owner check as closed" >&2
     exit 2
 fi
@@ -125,7 +132,7 @@ is_listed_closed() {
 open_check_numbers() {
     local file=$1
     bash scripts/handover-status.sh --closed-only --progress "$file" \
-        | awk '/^  open   [1-6]\./ { number = $2; sub(/\./, "", number); printf "%s%s", sep, number; sep = ", " }'
+        | awk '/^  open   [0-9]+\./ { number = $2; sub(/\./, "", number); printf "%s%s", sep, number; sep = ", " }'
 }
 
 if is_listed_closed "$PROGRESS"; then
@@ -176,7 +183,6 @@ printf 'Added to %s:\n\n### %s (owner check %s closed)\n\n%s\n\nscripts/handover
     "$PROGRESS" "$DATE" "$CHECK" "$entry" "$CHECK"
 
 if [ -z "$open_list" ]; then
-    total_checks=$(handover_owner_check_titles | awk 'NF { count++ } END { print count + 0 }')
     printf 'All %d owner checks are closed.\n' "$total_checks"
 else
     printf 'Owner checks still open: %s.\n' "$open_list"

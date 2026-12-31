@@ -34,6 +34,10 @@ runner and without a token for its logs:
 Each run prints its wall time and the path of its log at the end. Set `VERIFY_ALL_LOG` to keep the
 log at a path of your choice; the default is a new dated file under `artifacts/` (ignored by git).
 
+`scripts/verify-linux-checkout.sh` checks a fresh Linux clone of HEAD in the SDK container: line
+endings and script modes, shell syntax, a command script, the locked restore and the build. It is
+optional and is not one of the gates in `scripts/verify-all.sh`.
+
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
 password for the run and hands it to compose, so the gate never logs in with the `admin`/`admin` the

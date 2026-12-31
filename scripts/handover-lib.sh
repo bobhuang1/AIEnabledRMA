@@ -18,13 +18,18 @@ HANDOVER_DRILLS=(
     scripts/corpus-sign.sh
 )
 
-# Print the six owner check titles from the Owner handover section of docs/operations.md, in order.
+# Print the owner check titles from the Owner handover section of docs/operations.md, in order.
 handover_owner_check_titles() {
     awk '
         /^## Owner handover/ { inside=1; next }
         inside && /^## / { exit }
-        inside && /^### [1-6]\. / { sub(/^### /, ""); print }
+        inside && /^### [0-9]+\. / { sub(/^### /, ""); print }
     ' "$REPO_ROOT/docs/operations.md"
+}
+
+# Print how many owner checks docs/operations.md lists.
+handover_owner_check_count() {
+    handover_owner_check_titles | awk 'NF { count++ } END { print count + 0 }'
 }
 
 # Convert a YYYY-MM-DD UTC date to seconds since the epoch. GNU date takes -d; BSD and macOS

@@ -156,6 +156,8 @@ while IFS= read -r title; do
     fi
 done < <(handover_owner_check_titles)
 
+total_checks=$(handover_owner_check_count)
+
 if [ "$NEXT" = 1 ]; then
     next_index=""
     for i in "${!check_numbers[@]}"; do
@@ -165,7 +167,7 @@ if [ "$NEXT" = 1 ]; then
         fi
     done
     if [ -z "$next_index" ]; then
-        printf 'All %d owner checks are closed.\n' "${#check_titles[@]}"
+        printf 'All %d owner checks are closed.\n' "$total_checks"
     else
         if [ "${check_values[$next_index]}" = SET ]; then
             label="values set"
@@ -191,7 +193,7 @@ if [ "$EMAIL" = 1 ]; then
     done
 
     if [ "${#open_lines[@]}" -eq 0 ]; then
-        printf 'All %d owner checks are closed. No reply is needed.\n' "${#check_titles[@]}"
+        printf 'All %d owner checks are closed. No reply is needed.\n' "$total_checks"
         exit 0
     fi
 

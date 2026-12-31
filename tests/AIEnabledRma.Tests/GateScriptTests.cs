@@ -126,7 +126,101 @@ public sealed class GateScriptTests
         Assert.Contains("docker info --format '{{.MemTotal}}'", script, StringComparison.Ordinal);
         Assert.Contains("RMA_SUITE_DB", script, StringComparison.Ordinal);
         Assert.Contains("Host=$RMA_SUITE_DB-$shard;", script, StringComparison.Ordinal);
-        Assert.Contains("SUITE_DBS+=(\"$database\")", script, StringComparison.Ordinal);
+        Assert.Contains("remove_shard_databases", script, StringComparison.Ordinal);
+        Assert.Contains("pg_isready -U rmauser -d rmadev", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_shard_default_follows_the_docker_host_and_refuses_a_bad_override()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-gate-shards-");
+
+        try
+        {
+            var repo = Path.Combine(directory.FullName, "repo");
+            var bin = Path.Combine(directory.FullName, "bin");
+            var scripts = Directory.CreateDirectory(Path.Combine(repo, "scripts")).FullName;
+            Directory.CreateDirectory(bin);
+
+            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "verify-all.sh"), Path.Combine(scripts, "verify-all.sh"));
+            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "check-line-endings.sh"), Path.Combine(scripts, "check-line-endings.sh"));
+
+            // A fake docker answers the host questions and fails a container run, so the gate
+            // stops after it prints the shard count and before it copies or tests anything.
+            var fakeDocker = Path.Combine(bin, "docker");
+            File.WriteAllText(
+                fakeDocker,
+                "#!/usr/bin/env bash\n"
+                + "if [ \"$1\" = \"info\" ]; then\n"
+                + "    case \"$3\" in\n"
+                + "        '{{.NCPU}}') printf '%s\\n' \"${FAKE_DOCKER_NCPU:-0}\" ;;\n"
+                + "        '{{.MemTotal}}') printf '%s\\n' \"${FAKE_DOCKER_MEMORY:-0}\" ;;\n"
+                + "    esac\n"
+                + "    exit 0\n"
+                + "fi\n"
+                + "if [ \"$1\" = \"run\" ]; then exit 1; fi\n"
+                + "exit 0\n");
+            TestRepo.MakeExecutable(fakeDocker);
+
+            RunGit(repo, "init", "-q");
+            RunGit(repo, "config", "core.autocrlf", "false");
+            RunGit(repo, "config", "user.email", "test@example.invalid");
+            RunGit(repo, "config", "user.name", "Gate Shards Test");
+            RunGit(repo, "add", "-A");
+            RunGit(repo, "update-index", "--chmod=+x", "scripts/verify-all.sh", "scripts/check-line-endings.sh");
+
+            var basePath = bin + ":" + Environment.GetEnvironmentVariable("PATH");
+
+            string RunGate(string logName, Dictionary<string, string> extra)
+            {
+                var log = Path.Combine(directory.FullName, logName);
+                var environment = new Dictionary<string, string>
+                {
+                    ["PATH"] = basePath,
+                    ["VERIFY_ALL_LOG"] = log,
+                };
+                foreach (var (name, value) in extra)
+                {
+                    environment[name] = value;
+                }
+
+                TestRepo.RunScript("scripts/verify-all.sh", ["suite"], environment, workingDirectory: repo);
+                return File.ReadAllText(log);
+            }
+
+            var four = RunGate("four.log", new Dictionary<string, string>
+            {
+                ["FAKE_DOCKER_NCPU"] = "4",
+                ["FAKE_DOCKER_MEMORY"] = "5159567360",
+            });
+            Assert.True(four.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), four);
+
+            var one = RunGate("one.log", new Dictionary<string, string>
+            {
+                ["FAKE_DOCKER_NCPU"] = "2",
+                ["FAKE_DOCKER_MEMORY"] = "5159567360",
+            });
+            Assert.True(one.Contains("suite: 1 test shard(s)", StringComparison.Ordinal), one);
+
+            var bad = RunGate("bad.log", new Dictionary<string, string>
+            {
+                ["RMA_GATE_SHARDS"] = "abc",
+                ["FAKE_DOCKER_NCPU"] = "4",
+                ["FAKE_DOCKER_MEMORY"] = "5159567360",
+            });
+            Assert.True(bad.Contains("RMA_GATE_SHARDS must be a positive integer", StringComparison.Ordinal), bad);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static void RunGit(string workingDirectory, params string[] arguments)
+    {
+        var (exit, output, error) = TestRepo.RunCommand("git", arguments, workingDirectory);
+
+        Assert.True(exit == 0, $"git {string.Join(' ', arguments)} failed: {output}\n{error}");
     }
 
     [Fact]
@@ -144,6 +238,7 @@ public sealed class GateScriptTests
         Assert.Contains("dotnet restore AIEnabledRma.slnx --locked-mode", script, StringComparison.Ordinal);
         Assert.Contains("dotnet build AIEnabledRma.slnx --no-restore -warnaserror", script, StringComparison.Ordinal);
         Assert.Contains("docker is required", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("rma-verify-all-nuget", script, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -52,7 +52,6 @@ GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a
 
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
-SUITE_DBS=()
 SUITE_DIR=""
 
 START_SECONDS=$SECONDS
@@ -70,15 +69,26 @@ hostpath() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
 }
 
+# Remove every shard database container, including one a killed run left behind, so a later run
+# with fewer shards does not keep old containers around.
+remove_shard_databases() {
+    command -v docker >/dev/null 2>&1 || return 0
+    local names
+    names=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${SUITE_DB}-[0-9]+$" || true)
+    if [ -n "$names" ]; then
+        # Word splitting is intended: each name is one container.
+        # shellcheck disable=SC2086
+        docker rm -f $names >/dev/null 2>&1 || true
+    fi
+}
+
 cleanup() {
     # The trap runs on every exit, including a failed gate. It must report the gate's status
     # rather than its own: a failed removal here once turned a passing suite into a failure.
     local status=$?
     trap - EXIT
 
-    if [ "${#SUITE_DBS[@]}" -gt 0 ]; then
-        docker rm -f "${SUITE_DBS[@]}" >/dev/null 2>&1 || true
-    fi
+    remove_shard_databases
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
     docker network rm "$SUITE_NETWORK" >/dev/null 2>&1 || true
 
@@ -139,19 +149,33 @@ suite() {
     printf 'suite: %s test shard(s)\n' "$shards"
 
     docker network create "$SUITE_NETWORK" >/dev/null 2>&1 || true
+    remove_shard_databases
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
 
     # One PostgreSQL server per shard, the way CI gives each shard its own service container, so
     # one shard's database load cannot slow or disturb another.
     for index in $(seq 1 "$shards"); do
         database="$SUITE_DB-$index"
-        docker rm -f "$database" >/dev/null 2>&1 || true
         docker run -d --name "$database" --network "$SUITE_NETWORK" \
             -e POSTGRES_USER=rmauser \
             -e POSTGRES_PASSWORD=rmapassword \
             -e POSTGRES_DB=rmadev \
             "$PG_IMAGE" >/dev/null
-        SUITE_DBS+=("$database")
+    done
+
+    # The build takes long enough that the servers are usually ready, but a cold host is not
+    # guaranteed: wait for every shard database to accept connections before the tests start.
+    for index in $(seq 1 "$shards"); do
+        database="$SUITE_DB-$index"
+        ready=0
+        for attempt in $(seq 1 60); do
+            if docker exec "$database" pg_isready -U rmauser -d rmadev >/dev/null 2>&1; then
+                ready=1
+                break
+            fi
+            sleep 1
+        done
+        [ "$ready" = 1 ] || fail "suite" "$database did not become ready for connections"
     done
 
     # A copy of the working tree, uncommitted changes included: this is the checkout being checked,

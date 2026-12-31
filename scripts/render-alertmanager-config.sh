@@ -29,7 +29,8 @@ TEMPLATE="$REPO_ROOT/deploy/prometheus/alertmanager.yml.tmpl"
 PLACEHOLDER='${RMA_ALERT_WEBHOOK_URL}'
 
 # One owner for the URL rules: alert_url_allowed and alert_url_host are the same checks
-# scripts/alert-webhook.sh and scripts/nightly-alert.sh use, so the three senders cannot drift.
+# scripts/alert-webhook.sh, scripts/nightly-alert.sh and this renderer use, so the senders cannot
+# drift.
 # shellcheck source=scripts/alert-payload-lib.sh
 . "$REPO_ROOT/scripts/alert-payload-lib.sh"
 
@@ -46,19 +47,15 @@ if [ -z "$url" ]; then
     fail "RMA_ALERT_WEBHOOK_URL is empty. An empty receiver drops every alert, so the file is not written."
 fi
 
-case "$url" in
-    https://*) ;;
-    *) fail "RMA_ALERT_WEBHOOK_URL must start with https://, and it is '$url'." ;;
-esac
-
 url_host=$(alert_url_host "$url")
 [ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host: '$url'."
 
 # The hosts in deploy/prod.env.example are published in this repository (RFC 2606), so an alert sent
-# to one of them reaches whoever registered the name, not the operator. alert_url_allowed owns that
-# list and also refuses a non-https URL, including a loopback http URL; the host value must be https.
+# to one of them reaches whoever registered the name, not the operator. alert_url_allowed owns the
+# scheme rule and that list; it refuses a non-https URL, an example host and a loopback http URL
+# unless the tests allow one.
 if ! alert_url_allowed "$url"; then
-    fail "RMA_ALERT_WEBHOOK_URL names a published example ('$url'). Use the receiver's real address."
+    fail "RMA_ALERT_WEBHOOK_URL must be an https URL for a real receiver; '$url' is refused as an example or non-https address."
 fi
 
 host=$url_host

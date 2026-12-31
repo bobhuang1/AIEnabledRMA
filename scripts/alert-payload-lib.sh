@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
-# Shared Alertmanager webhook helpers for `scripts/alert-webhook.sh` (host units) and
-# `scripts/nightly-alert.sh` (GitHub workflow alerts). One owner for the wire shape, the URL rules
-# and the fingerprint, so the two senders cannot drift apart.
+# Shared Alertmanager webhook helpers for `scripts/alert-webhook.sh` (host units),
+# `scripts/nightly-alert.sh` (GitHub workflow alerts) and `scripts/render-alertmanager-config.sh`
+# (the Alertmanager receiver address). One owner for the wire shape, the URL rules and the
+# fingerprint, so the senders cannot drift apart.
 #
 # Source this file; it defines functions only and runs no command.
 

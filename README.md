@@ -946,6 +946,11 @@ sourced `*-lib.sh` libraries is executable. `scripts/verify-all.sh suite` runs i
 container starts, and CI's `test-shard` job runs the same script; `LineEndingCheckTests` covers each
 refusal in a throwaway repository and requires the script in both gates.
 
+`scripts/verify-linux-checkout.sh` clones HEAD with Linux git defaults inside the SDK container and
+runs the line-ending and mode check, `bash -n` on every command script, one command script, the
+locked restore and the `-warnaserror` build. It is an optional check; `scripts/verify-all.sh` does
+not run it.
+
 CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
 its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the 2026-12-25
 suite log), not by its count of test methods, so the slowest classes are spread across shards.

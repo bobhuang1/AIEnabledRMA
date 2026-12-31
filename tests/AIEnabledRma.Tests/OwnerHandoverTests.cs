@@ -559,6 +559,8 @@ public sealed class OwnerHandoverTests
         // The scope list is not a claim that every check is still open.
         Assert.DoesNotContain("we need this from you", draft, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("The full request covers these checks:", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("prints the same draft", request, StringComparison.Ordinal);
+        Assert.Contains("shares the closing", request[..start], StringComparison.Ordinal);
 
         foreach (var title in new[]
                  {
@@ -1586,6 +1588,7 @@ public sealed class OwnerHandoverTests
             Assert.Contains("Appended the final handover record", recordOutput, StringComparison.Ordinal);
             var recordedText = File.ReadAllText(ready);
             Assert.Equal(1, TestRepo.CountOccurrences(recordedText, "### 2026-12-22 (owner handover complete)"));
+            Assert.Contains("- All 6 owner checks are closed in", recordedText, StringComparison.Ordinal);
 
             var (againExit, againOutput, againError) = TestRepo.RunScript(
                 "scripts/handover-report.sh",

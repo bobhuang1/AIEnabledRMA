@@ -154,6 +154,21 @@ public sealed class LineEndingCheckTests
             var (indexedExit, _, indexedError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
             Assert.Equal(1, indexedExit);
             Assert.Contains("pinned.txt is pinned to LF but git reads it as binary", indexedError, StringComparison.Ordinal);
+
+            // A binary index with a clean LF working copy (i/-text and w/lf) must report too: the
+            // suffix rule skips pinned files, so only the pinned rule can name it.
+            File.WriteAllText(Path.Combine(root, "pinned.txt"), "one\ntwo\n");
+            var (indexOnlyExit, _, indexOnlyError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.Equal(1, indexOnlyExit);
+            Assert.Contains("pinned.txt is pinned to LF but git reads it as binary", indexOnlyError, StringComparison.Ordinal);
+
+            // Staging the clean copy replaces the binary index entry and the file passes. The
+            // script mode is restored in the index because git add reads the throwaway checkout's
+            // file mode.
+            RunGit(root, "add", "-A");
+            RunGit(root, "update-index", "--chmod=+x", "scripts/check-line-endings.sh");
+            var (fixedExit, fixedOutput, fixedError) = TestRepo.RunScript("scripts/check-line-endings.sh", [], workingDirectory: root);
+            Assert.True(fixedExit == 0, $"{fixedOutput}\n{fixedError}");
         }
         finally
         {
