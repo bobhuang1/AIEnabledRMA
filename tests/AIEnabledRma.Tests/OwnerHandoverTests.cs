@@ -145,6 +145,64 @@ public sealed class OwnerHandoverTests
     }
 
     [Fact]
+    public void Owner_checks_must_be_numbered_without_gaps()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-owner-gap-");
+
+        try
+        {
+            var repo = Path.Combine(directory.FullName, "repo");
+            Directory.CreateDirectory(Path.Combine(repo, "docs"));
+            TestRepo.CopyDirectory(
+                TestRepo.RepositoryPath("scripts"),
+                Path.Combine(repo, "scripts"));
+
+            var docs = TestRepo.RepositoryText("docs", "operations.md")
+                .ReplaceLineEndings("\n");
+            const string heading = "### 2. Stripe test-mode run and webhook";
+            Assert.Contains(heading, docs, StringComparison.Ordinal);
+            File.WriteAllText(
+                Path.Combine(repo, "docs", "operations.md"),
+                docs.Replace(heading, "### 3. Stripe test-mode run and webhook", StringComparison.Ordinal));
+            File.Copy(TestRepo.RepositoryPath("progress.md"), Path.Combine(repo, "progress.md"));
+
+            const string message = "owner checks must be numbered 1 to N with no gaps: expected 2, found 3";
+
+            var (checklistExit, _, checklistError) = TestRepo.RunScript(
+                "scripts/owner-checklist.sh",
+                ["--state", "--fast"],
+                workingDirectory: repo);
+            Assert.Equal(2, checklistExit);
+            Assert.Contains(message, checklistError, StringComparison.Ordinal);
+
+            var (closeExit, _, closeError) = TestRepo.RunScript(
+                "scripts/close-owner-check.sh",
+                ["2", "--proof", "x", "--progress", "progress.md"],
+                workingDirectory: repo);
+            Assert.Equal(2, closeExit);
+            Assert.Contains(message, closeError, StringComparison.Ordinal);
+
+            var (statusExit, _, statusError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--closed-only", "--progress", "progress.md"],
+                workingDirectory: repo);
+            Assert.Equal(2, statusExit);
+            Assert.Contains(message, statusError, StringComparison.Ordinal);
+
+            var (reportExit, _, reportError) = TestRepo.RunScript(
+                "scripts/handover-report.sh",
+                ["--progress", "progress.md"],
+                workingDirectory: repo);
+            Assert.Equal(2, reportExit);
+            Assert.Contains(message, reportError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void The_checklist_reports_a_ready_trial_and_leaves_only_the_reviewer_missing_when_values_are_supplied()
     {
         var directory = Directory.CreateTempSubdirectory("rma-owner-checklist-");

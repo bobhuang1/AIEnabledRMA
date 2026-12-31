@@ -93,10 +93,11 @@ fi
 env_prefix="set -a; . \"$ENV_FILE\"; set +a; "
 
 titles=("")
+title_list=$(handover_owner_check_titles)
 while IFS= read -r title_line; do
     [ -n "$title_line" ] || continue
     titles+=("${title_line#*. }")
-done < <(handover_owner_check_titles)
+done <<< "$title_list"
 states=()
 missing=()
 commands=()

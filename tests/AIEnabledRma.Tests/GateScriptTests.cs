@@ -148,9 +148,10 @@ public sealed class GateScriptTests
             var scripts = Directory.CreateDirectory(Path.Combine(repo, "scripts")).FullName;
             Directory.CreateDirectory(bin);
 
-            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "verify-all.sh"), Path.Combine(scripts, "verify-all.sh"));
-            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "check-line-endings.sh"), Path.Combine(scripts, "check-line-endings.sh"));
-            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "validation-lib.sh"), Path.Combine(scripts, "validation-lib.sh"));
+            foreach (var name in new[] { "verify-all.sh", "check-line-endings.sh", "validation-lib.sh", "gate-lock-lib.sh" })
+            {
+                File.Copy(Path.Combine(RepositoryRoot(), "scripts", name), Path.Combine(scripts, name));
+            }
 
             // A fake docker answers the host questions and fails a container run, so the gate
             // stops after it prints the shard count and before it copies or tests anything.
@@ -165,6 +166,9 @@ public sealed class GateScriptTests
                 + "    esac\n"
                 + "    exit 0\n"
                 + "fi\n"
+                + "if [ \"$1\" = \"network\" ] && [ \"$2\" = \"rm\" ] && [ -n \"${CLEANUP_LOCK_REPORT:-}\" ]; then\n"
+                + "    if [ -f \"${RMA_VERIFY_ALL_LOCK:-/tmp/rma-verify-all.lock}/owner\" ]; then printf 'held\\n' > \"$CLEANUP_LOCK_REPORT\"; else printf 'free\\n' > \"$CLEANUP_LOCK_REPORT\"; fi\n"
+                + "fi\n"
                 + "if [ \"$1\" = \"run\" ]; then exit 1; fi\n"
                 + "exit 0\n");
             TestRepo.MakeExecutable(fakeDocker);
@@ -177,38 +181,62 @@ public sealed class GateScriptTests
             RunGit(repo, "update-index", "--chmod=+x", "scripts/verify-all.sh", "scripts/check-line-endings.sh");
 
             var basePath = bin + ":" + Environment.GetEnvironmentVariable("PATH");
+            var lockRoot = Path.Combine(directory.FullName, "lockroot");
+            var lockDirectory = Path.Combine(lockRoot, "rma-verify-all.lock");
+            Directory.CreateDirectory(lockRoot);
+            var lockPath = lockDirectory.Replace('\\', '/');
+            var lockOwner = Path.Combine(lockDirectory, "owner");
 
-            (int ExitCode, string Log) RunGate(string logName, Dictionary<string, string> extra)
+            Dictionary<string, string> GateEnvironment(string logName, string ncpu, Dictionary<string, string>? extra = null)
             {
-                var log = Path.Combine(directory.FullName, logName);
                 var environment = new Dictionary<string, string>
                 {
                     ["PATH"] = basePath,
-                    ["VERIFY_ALL_LOG"] = log,
+                    ["RMA_VERIFY_ALL_LOCK"] = lockPath,
+                    ["CLEANUP_LOCK_REPORT"] = Path.Combine(directory.FullName, "cleanup-lock.txt"),
+                    ["VERIFY_ALL_LOG"] = Path.Combine(directory.FullName, logName),
+                    ["FAKE_DOCKER_NCPU"] = ncpu,
+                    ["FAKE_DOCKER_MEMORY"] = "5159567360",
                 };
-                foreach (var (name, value) in extra)
+                if (extra is not null)
                 {
-                    environment[name] = value;
+                    foreach (var (name, value) in extra)
+                    {
+                        environment[name] = value;
+                    }
                 }
-
-                var (exitCode, _, _) = TestRepo.RunScript("scripts/verify-all.sh", ["suite"], environment, workingDirectory: repo);
-                return (exitCode, File.ReadAllText(log));
+                return environment;
             }
 
-            var (fourExit, four) = RunGate("four.log", new Dictionary<string, string>
+            (int ExitCode, string Log) RunGate(string logName, string ncpu = "4", Dictionary<string, string>? extra = null)
             {
-                ["FAKE_DOCKER_NCPU"] = "4",
-                ["FAKE_DOCKER_MEMORY"] = "5159567360",
-            });
+                var (exitCode, _, _) = TestRepo.RunScript(
+                    "scripts/verify-all.sh", ["suite"], GateEnvironment(logName, ncpu, extra), workingDirectory: repo);
+                return (exitCode, File.ReadAllText(Path.Combine(directory.FullName, logName)));
+            }
+
+            void StopHolder(System.Diagnostics.Process holder)
+            {
+                if (!holder.HasExited)
+                {
+                    holder.Kill(entireProcessTree: true);
+                }
+                holder.Dispose();
+                if (Directory.Exists(lockDirectory))
+                {
+                    Directory.Delete(lockDirectory, recursive: true);
+                }
+            }
+
+            var (fourExit, four) = RunGate("four.log");
             Assert.NotEqual(0, fourExit);
             Assert.True(four.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), four);
-            Assert.False(Directory.Exists(Path.Combine(repo, "artifacts", "verify-all.lock")));
+            Assert.False(Directory.Exists(lockDirectory));
+            var cleanupLockReport = Path.Combine(directory.FullName, "cleanup-lock.txt");
+            Assert.True(File.Exists(cleanupLockReport), "cleanup never removed the network");
+            Assert.Equal("held", File.ReadAllText(cleanupLockReport).Trim());
 
-            var (oneExit, one) = RunGate("one.log", new Dictionary<string, string>
-            {
-                ["FAKE_DOCKER_NCPU"] = "2",
-                ["FAKE_DOCKER_MEMORY"] = "5159567360",
-            });
+            var (oneExit, one) = RunGate("one.log", "2");
             Assert.NotEqual(0, oneExit);
             Assert.True(one.Contains("suite: 1 test shard(s)", StringComparison.Ordinal), one);
 
@@ -216,33 +244,26 @@ public sealed class GateScriptTests
             var badValues = new[] { "abc", "0", "00" };
             for (var index = 0; index < badValues.Length; index++)
             {
-                var (badExit, bad) = RunGate($"bad-{index}.log", new Dictionary<string, string>
-                {
-                    ["RMA_GATE_SHARDS"] = badValues[index],
-                    ["FAKE_DOCKER_NCPU"] = "4",
-                    ["FAKE_DOCKER_MEMORY"] = "5159567360",
-                });
+                var (badExit, bad) = RunGate(
+                    $"bad-{index}.log",
+                    extra: new Dictionary<string, string> { ["RMA_GATE_SHARDS"] = badValues[index] });
                 Assert.Equal(1, badExit);
                 Assert.True(bad.Contains("RMA_GATE_SHARDS must be a positive integer", StringComparison.Ordinal), bad);
                 Assert.DoesNotContain("test shard(s)", bad, StringComparison.Ordinal);
             }
 
             // A live lock refuses a second run before it touches any container or writes a log.
-            var lockDirectory = Path.Combine(repo, "artifacts", "verify-all.lock");
+            // The lock lives outside the checkout, because the container names are shared by every
+            // checkout on this machine.
             Directory.CreateDirectory(lockDirectory);
-            var lockOwner = Path.Combine(lockDirectory, "owner");
             var sleeper = StartLockHolder(lockOwner);
             try
             {
-                var lockedEnvironment = new Dictionary<string, string>
-                {
-                    ["PATH"] = basePath,
-                    ["VERIFY_ALL_LOG"] = Path.Combine(directory.FullName, "locked.log"),
-                    ["FAKE_DOCKER_NCPU"] = "4",
-                    ["FAKE_DOCKER_MEMORY"] = "5159567360",
-                };
                 var (lockedExit, _, lockedError) = TestRepo.RunScript(
-                    "scripts/verify-all.sh", ["suite"], lockedEnvironment, workingDirectory: repo);
+                    "scripts/verify-all.sh",
+                    ["suite"],
+                    GateEnvironment("locked.log", "4"),
+                    workingDirectory: repo);
                 Assert.Equal(1, lockedExit);
                 Assert.Contains("another verify-all run is active", lockedError, StringComparison.Ordinal);
                 Assert.False(File.Exists(Path.Combine(directory.FullName, "locked.log")));
@@ -250,25 +271,62 @@ public sealed class GateScriptTests
             }
             finally
             {
-                if (!sleeper.HasExited)
-                {
-                    sleeper.Kill(entireProcessTree: true);
-                }
-                sleeper.Dispose();
-                Directory.Delete(lockDirectory, recursive: true);
+                StopHolder(sleeper);
             }
 
             // A lock left by a dead process is taken over, and the run removes its own lock on exit.
             Directory.CreateDirectory(lockDirectory);
             File.WriteAllText(lockOwner, "999999\n");
-            var (staleExit, stale) = RunGate("stale.log", new Dictionary<string, string>
-            {
-                ["FAKE_DOCKER_NCPU"] = "4",
-                ["FAKE_DOCKER_MEMORY"] = "5159567360",
-            });
+            var (staleExit, stale) = RunGate("stale.log");
             Assert.NotEqual(0, staleExit);
             Assert.True(stale.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), stale);
             Assert.False(Directory.Exists(lockDirectory), "the run did not remove its lock on exit");
+
+            // A lock folder whose owner file never appeared or holds no PID is from a killed run;
+            // the next run clears it instead of reporting a live run forever.
+            foreach (var (name, ownerText) in new[] { ("empty", (string?)null), ("malformed", "not-a-pid\n") })
+            {
+                Directory.CreateDirectory(lockDirectory);
+                if (ownerText is not null)
+                {
+                    File.WriteAllText(lockOwner, ownerText);
+                }
+                var (recoverExit, recover) = RunGate($"{name}-lock.log");
+                Assert.NotEqual(0, recoverExit);
+                Assert.True(recover.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), recover);
+                Assert.False(Directory.Exists(lockDirectory), $"the run did not clear the {name} lock");
+            }
+
+            // A recycled PID has a different kernel start time, so its lock is stale too. Without
+            // /proc a PID cannot be tied to a start time, so a live PID stays a live lock.
+            Directory.CreateDirectory(lockDirectory);
+            var holder = StartLockHolder(lockOwner);
+            try
+            {
+                File.WriteAllText(Path.Combine(lockDirectory, "start"), "1\n");
+                if (Directory.Exists("/proc"))
+                {
+                    var (recycledExit, recycled) = RunGate("recycled.log");
+                    Assert.NotEqual(0, recycledExit);
+                    Assert.True(recycled.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), recycled);
+                    Assert.False(Directory.Exists(lockDirectory), "the run did not take over the recycled lock");
+                }
+                else
+                {
+                    var (heldExit, _, heldError) = TestRepo.RunScript(
+                        "scripts/verify-all.sh",
+                        ["suite"],
+                        GateEnvironment("recycled.log", "4"),
+                        workingDirectory: repo);
+                    Assert.Equal(1, heldExit);
+                    Assert.Contains("another verify-all run is active", heldError, StringComparison.Ordinal);
+                    Assert.True(File.Exists(lockOwner));
+                }
+            }
+            finally
+            {
+                StopHolder(holder);
+            }
         }
         finally
         {
@@ -291,7 +349,7 @@ public sealed class GateScriptTests
             RedirectStandardError = true,
         };
         start.ArgumentList.Add("-c");
-        start.ArgumentList.Add("printf '%s\\n' \"$$\" > \"$1\"; exec sleep 30");
+        start.ArgumentList.Add("printf '%s\\n' \"$$\" > \"$1\"; exec sleep 300");
         start.ArgumentList.Add("bash");
         start.ArgumentList.Add(ownerFile.Replace('\\', '/'));
         var process = System.Diagnostics.Process.Start(start)
@@ -302,6 +360,14 @@ public sealed class GateScriptTests
             Thread.Sleep(50);
         }
 
+        if (!File.Exists(ownerFile))
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            process.Dispose();
+        }
         Assert.True(File.Exists(ownerFile), "the lock holder did not write its PID");
         return process;
     }

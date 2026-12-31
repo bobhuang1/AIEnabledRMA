@@ -712,7 +712,8 @@ The old key stays valid for the objects that were written with it, so keep it un
 ## Owner handover
 
 Each owner check needs a value or an account that only the owner can supply. Each check stays open until
-its closing proof passes and `progress.md` records `Owner check <n> closed`. The table below lists
+its closing proof passes and `progress.md` records `Owner check <n> closed`. The check headings are
+numbered 1 to N with no gaps; the scripts refuse a gap. The table below lists
 what each check needs; `scripts/handover-status.sh` is the source of the current state.
 No real hostname, mailbox, reviewer name or credential is stored in this repository: the values in
 `deploy/prod.env.example` are published examples and the hosts refuse them by name. Replace each

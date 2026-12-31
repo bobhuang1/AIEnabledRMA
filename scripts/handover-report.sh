@@ -90,6 +90,7 @@ open_checks=0
 set_values=0
 hidden_closed=0
 undated_closed=0
+titles=$(handover_owner_check_titles)
 while IFS= read -r title; do
     title=${title%$'\r'}
     [ -n "$title" ] || continue
@@ -121,7 +122,7 @@ while IFS= read -r title; do
         fi
         check_sections+=("### $title - open" "" "- Values: $value" "")
     fi
-done < <(handover_owner_check_titles)
+done <<< "$titles"
 
 drill_rows=()
 recorded=0

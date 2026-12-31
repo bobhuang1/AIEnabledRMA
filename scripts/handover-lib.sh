@@ -18,18 +18,44 @@ HANDOVER_DRILLS=(
     scripts/corpus-sign.sh
 )
 
-# Print the owner check titles from the Owner handover section of docs/operations.md, in order.
-handover_owner_check_titles() {
-    awk '
+# Parse the Owner handover check headings once: mode "titles" prints the titles in order, mode
+# "count" prints how many there are. The headings must be numbered 1 to N with no gaps, because
+# the callers use the number and the position as the same thing; a gap fails with exit 2 instead
+# of running the wrong check.
+handover_owner_check_lines() {
+    local mode=$1
+    awk -v mode="$mode" '
         /^## Owner handover/ { inside=1; next }
         inside && /^## / { exit }
-        inside && /^### [0-9]+\. / { sub(/^### /, ""); print }
+        inside && /^### [0-9]+\. / {
+            number = $2
+            sub(/\.$/, "", number)
+            if (number != expected + 1) {
+                printf "handover-lib: owner checks must be numbered 1 to N with no gaps: expected %d, found %s\n", expected + 1, number > "/dev/stderr"
+                bad = 1
+                exit 2
+            }
+            expected++
+            if (mode == "titles") {
+                sub(/^### /, "")
+                print
+            }
+        }
+        END {
+            if (bad) exit 2
+            if (mode == "count") print expected + 0
+        }
     ' "$REPO_ROOT/docs/operations.md"
+}
+
+# Print the owner check titles from the Owner handover section of docs/operations.md, in order.
+handover_owner_check_titles() {
+    handover_owner_check_lines titles
 }
 
 # Print how many owner checks docs/operations.md lists.
 handover_owner_check_count() {
-    handover_owner_check_titles | awk 'NF { count++ } END { print count + 0 }'
+    handover_owner_check_lines count
 }
 
 # Convert a YYYY-MM-DD UTC date to seconds since the epoch. GNU date takes -d; BSD and macOS

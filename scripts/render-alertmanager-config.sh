@@ -7,10 +7,11 @@
 # substitution happens here rather than in the file: a committed URL would send one deployment's
 # alerts to another's endpoint, and a URL pasted by hand is the copy nobody checks.
 #
-# The two refusals are the point of the script. An empty value renders a configuration Alertmanager
+# The refusals are the point of the script. An empty value renders a configuration Alertmanager
 # accepts and every alert is then dropped, which reads exactly like a deployment with nothing to
-# report; and the example host is published in this repository, so a deployment that kept it would
-# post its alerts to an address anyone can register. Both stop here instead.
+# report; an example or placeholder host is published in this repository, so a deployment that kept
+# it would post its alerts to an address anyone can register; and a non-https URL sends the
+# receiver's credential in clear text. alert_url_refusal_reason owns every reason.
 #
 # Usage:
 #   RMA_ALERT_WEBHOOK_URL=https://alerts.internal.example/rma scripts/render-alertmanager-config.sh [path]
@@ -48,15 +49,17 @@ if [ -z "$url" ]; then
 fi
 
 url_host=$(alert_url_host "$url")
-[ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host; use the receiver's real https address."
 
 # The hosts in deploy/prod.env.example are published in this repository (RFC 2606), so an alert sent
 # to one of them reaches whoever registered the name, not the operator. alert_url_refusal_reason
-# owns the scheme, example, placeholder and rehearsal rules. Print only the host: the URL can carry
-# a receiver's token in its path.
+# owns the scheme, host, example, placeholder and rehearsal rules. Print only the host: the URL can
+# carry a receiver's token in its path.
 refusal=$(alert_url_refusal_reason "$url")
 if [ -n "$refusal" ]; then
-    fail "RMA_ALERT_WEBHOOK_URL must be an https URL for a real receiver; '$url_host' is refused as $refusal."
+    if [ -n "$url_host" ]; then
+        fail "RMA_ALERT_WEBHOOK_URL must be an https URL for a real receiver; '$url_host' is refused as $refusal."
+    fi
+    fail "RMA_ALERT_WEBHOOK_URL is refused as $refusal; use the receiver's real https address."
 fi
 
 host=$url_host

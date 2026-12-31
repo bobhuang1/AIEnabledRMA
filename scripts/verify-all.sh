@@ -37,6 +37,8 @@
 #              container. Each shard gets its own PostgreSQL server container, as each CI shard
 #              gets its own service container, and each test class owns its own databases, so the
 #              shards share no state; a failed shard fails the gate.
+#   RMA_VERIFY_ALL_LOCK  lock folder; default /tmp/rma-verify-all.lock. The default is
+#              host-wide, not per checkout, because the container names are host-wide too.
 #   GITLEAKS_IMAGE  the secret scanner, pinned by digest; keep it in step with .github/workflows/secrets.yml
 #
 # Requirements: docker; auth and images need what their own scripts need.
@@ -47,6 +49,8 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 # shellcheck source=scripts/validation-lib.sh
 . "$REPO_ROOT/scripts/validation-lib.sh"
+# shellcheck source=scripts/gate-lock-lib.sh
+. "$REPO_ROOT/scripts/gate-lock-lib.sh"
 
 SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
@@ -55,42 +59,16 @@ GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
 SUITE_DIR=""
-LOCK_DIR="$REPO_ROOT/artifacts/verify-all.lock"
+# The container and network names are shared by every checkout on this machine, so the lock is
+# host-wide too, not per checkout, and does not follow TMPDIR. RMA_VERIFY_ALL_LOCK lets a test
+# point it at a throwaway folder.
+LOCK_DIR=${RMA_VERIFY_ALL_LOCK:-/tmp/rma-verify-all.lock}
 
 START_SECONDS=$SECONDS
 
-# One gate run per checkout: each run creates the fixed container and network names, so a second
-# run would remove the first run's database containers. A lock directory is atomic; a lock left
-# by a killed process is taken over when its PID is gone.
-acquire_lock() {
-    mkdir -p "$(dirname "$LOCK_DIR")" 2>/dev/null || true
-    local attempt owner
-    for attempt in 1 2 3; do
-        if mkdir "$LOCK_DIR" 2>/dev/null; then
-            printf '%s\n' "$$" > "$LOCK_DIR/owner"
-            return 0
-        fi
-        owner=""
-        if [ -f "$LOCK_DIR/owner" ]; then
-            owner=$(cat "$LOCK_DIR/owner" 2>/dev/null || true)
-        fi
-        case "$owner" in
-            ''|*[!0-9]*)
-                sleep 1
-                continue
-                ;;
-        esac
-        if kill -0 "$owner" 2>/dev/null; then
-            printf 'FAIL  another verify-all run is active (process %s, lock %s).\n' "$owner" "$LOCK_DIR" >&2
-            exit 1
-        fi
-        rm -rf "$LOCK_DIR" 2>/dev/null || true
-    done
-    printf 'FAIL  another verify-all run holds the lock: %s\n' "$LOCK_DIR" >&2
-    exit 1
-}
-
-acquire_lock
+# One gate run per machine: each run creates the fixed container and network names, so a second
+# run would remove the first run's database containers. scripts/gate-lock-lib.sh owns the lock.
+gate_acquire_lock "$LOCK_DIR"
 
 LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-$(date -u +%Y%m%dT%H%M%SZ)-$$.log}
 mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null || true
@@ -125,9 +103,6 @@ cleanup() {
     local status=$?
     trap - EXIT
 
-    if [ -f "$LOCK_DIR/owner" ] && [ "$(cat "$LOCK_DIR/owner" 2>/dev/null || true)" = "$$" ]; then
-        rm -rf "$LOCK_DIR" 2>/dev/null || true
-    fi
     remove_shard_databases
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
     docker network rm "$SUITE_NETWORK" >/dev/null 2>&1 || true
@@ -142,6 +117,10 @@ cleanup() {
             rm -rf "$SUITE_DIR" >/dev/null 2>&1 || true
         fi
     fi
+
+    # The lock stays held until every container, the network and the copied tree are gone: a
+    # second run that took it earlier could lose its own containers to this cleanup.
+    gate_release_lock "$LOCK_DIR"
 
     printf '\nwall time: %s s; log: %s\n' "$((SECONDS - START_SECONDS))" "$LOG_PATH"
     exec 1>&- 2>&-

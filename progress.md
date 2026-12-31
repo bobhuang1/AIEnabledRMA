@@ -7023,3 +7023,32 @@ work is committed on the local branch and not pushed.
   `./scripts/verify-all.sh suite secrets` exited 0 in 823 s (log
   `artifacts/verify-all-20261231T062010Z-934.log`): 4 shards passed 216, 551, 361 and 351 tests,
   the secret scan found no leaks, the lock was removed and no shard container was left.
+
+
+### 2026-12-31 (review cycles: host lock library, gap guard, refusal reasons, cleanup order)
+
+- **Host-wide gate lock.** The lock now lives in `scripts/gate-lock-lib.sh` and defaults to
+  `/tmp/rma-verify-all.lock`, outside every checkout and independent of `TMPDIR`; `RMA_VERIFY_ALL_LOCK`
+  moves it for tests and every run on the machine must use the same value. The lock clears an empty
+  or non-numeric owner folder, takes over a dead PID or a recycled PID whose `/proc` start time
+  differs, and stays held in `scripts/verify-all.sh` cleanup until the shard containers, network and
+  copied tree are gone. `GateScriptTests` covers live, dead, empty, malformed, recycled and
+  cleanup-held cases.
+- **Contiguous owner checks.** `scripts/handover-lib.sh` parses the Owner handover headings once and
+  refuses a numbering gap with exit 2; `owner-checklist.sh`, `close-owner-check.sh`,
+  `handover-status.sh` and `handover-report.sh` all stop on a gap. `OwnerHandoverTests` adds a gap
+  case and the added-check case.
+- **Renderer refusals.** `scripts/render-alertmanager-config.sh` takes every refusal and the no-host
+  message from `alert_url_refusal_reason`, prints only the host and one reason, and its header lists
+  the reasons. `AlertRoutingTests` covers non-https, example, placeholder, rehearsal and no-host
+  URLs plus a good one.
+- **Docs and small fixes.** `README.md` and `docs/mcp.md` document the shard default, the lock and
+  `RMA_VERIFY_ALL_LOCK`; `docs/operations.md` states the contiguous numbering rule. README wraps at
+  the page width, and the pinned-file rule in `scripts/check-line-endings.sh` is one flattened
+  branch.
+- **Checks and review cycles.** Focused Docker runs passed 79 of 79 tests. The final
+  `./scripts/verify-all.sh suite secrets` exited 0 in 1084 s (log
+  `artifacts/verify-all-20261231T072342Z-399.log`): 4 shards passed 216, 552, 361 and 351 tests, the
+  secret scan found no leaks, the lock was removed and no shard container was left. Review cycles 1
+  to 3 found and fixed the lock location, empty lock recovery, `/proc` fallback coverage, cleanup
+  release order and repeated test setup; cycle 4 found no code defect.

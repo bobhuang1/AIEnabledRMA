@@ -953,12 +953,15 @@ not run it.
 
 `scripts/verify-all.sh suite` runs the suite as four test shards when Docker reports at least
 4 CPUs and 4 GiB of memory, and as one shard otherwise. Set `RMA_GATE_SHARDS` to any positive
-integer to override that; `1` runs serially. A run holds `artifacts/verify-all.lock` while it
-runs, so a second run on the same checkout stops before it touches the first run's containers.
+integer to override that; `1` runs serially. A run holds the host-wide lock
+`/tmp/rma-verify-all.lock` while it runs (set `RMA_VERIFY_ALL_LOCK` to move it; every run on
+the machine must use the same value), so a second run stops before it touches the first
+run's containers.
 
 CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
-its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the suite log named
-in the file header), not by its count of test methods, so the slowest classes are spread across shards.
+its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the suite log
+named in the file header), not by its count of test methods, so the slowest classes are spread
+across shards.
 `scripts/measure-test-classes.sh <suite-log>` regenerates the file from any suite log; it reads
 `[N ms]`, `[N s]` and `[N m M s]` durations and refuses a format it does not know. A class with no
 weight row is weighted by its test count, and `TestShardTests` requires a row for every test class

@@ -156,6 +156,8 @@ public sealed class AlertRoutingTests
                          ("http://hooks.internal.corp/T000/secret-token", "not an https URL", "hooks.internal.corp"),
                          ("https://alerts.example.com/rma", "an example host", "alerts.example.com"),
                          ("https://replace-me.com/hook", "a placeholder host", "replace-me.com"),
+                         ("https://alerts.rehearsal.invalid/rma", "a rehearsal host", "alerts.rehearsal.invalid"),
+                         ("https:///path", "a URL with no host", string.Empty),
                      })
             {
                 var (exit, _, error) = TestRepo.RunScript(
@@ -165,7 +167,10 @@ public sealed class AlertRoutingTests
 
                 Assert.Equal(1, exit);
                 Assert.Contains(reason, error, StringComparison.Ordinal);
-                Assert.Contains(host, error, StringComparison.Ordinal);
+                if (host.Length > 0)
+                {
+                    Assert.Contains(host, error, StringComparison.Ordinal);
+                }
                 Assert.DoesNotContain(url, error, StringComparison.Ordinal);
                 Assert.DoesNotContain("secret-token", error, StringComparison.Ordinal);
                 Assert.False(File.Exists(output));

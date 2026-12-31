@@ -135,6 +135,8 @@ check_closed=()
 check_values=()
 open_checks=0
 set_values=0
+total_checks=$(handover_owner_check_count)
+titles=$(handover_owner_check_titles)
 while IFS= read -r title; do
     title=${title%$'\r'}
     [ -n "$title" ] || continue
@@ -154,9 +156,7 @@ while IFS= read -r title; do
             set_values=$((set_values + 1))
         fi
     fi
-done < <(handover_owner_check_titles)
-
-total_checks=$(handover_owner_check_count)
+done <<< "$titles"
 
 if [ "$NEXT" = 1 ]; then
     next_index=""
