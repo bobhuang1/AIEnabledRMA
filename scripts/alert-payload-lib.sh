@@ -17,28 +17,39 @@ alert_url_host() {
     printf '%s' "$host"
 }
 
+# Print why alert_url_allowed refuses the URL, or nothing when it allows it. One owner for the
+# reason, so a caller's message cannot name a rule the URL did not break.
+alert_url_refusal_reason() {
+    local url=$1 host lower
+    case "$url" in
+        https://*) ;;
+        http://127.0.0.1:*|http://localhost:*)
+            [ "${RMA_ALERT_ALLOW_LOOPBACK_HTTP:-0}" = "1" ] || { printf 'not an https URL'; return; }
+            ;;
+        *) printf 'not an https URL'; return ;;
+    esac
+    host=$(alert_url_host "$url")
+    [ -n "$host" ] || { printf 'a URL with no host'; return; }
+    lower=${host,,}
+    case "$lower" in
+        *replace-me*|*replace-with-*|*placeholder*)
+            printf 'a placeholder host'
+            ;;
+        example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|example|*.example)
+            printf 'an example host'
+            ;;
+        *rehearsal.invalid)
+            printf 'a rehearsal host'
+            ;;
+    esac
+}
+
 # True when the URL is an https URL (or a loopback http URL when the tests set
 # RMA_ALERT_ALLOW_LOOPBACK_HTTP=1) and does not name a published example host, a placeholder or a
 # rehearsal host. A host-side value must be https: the loopback form exists only so the script
 # tests can post to their local receiver.
 alert_url_allowed() {
-    local url=$1 host lower
-    case "$url" in
-        https://*) ;;
-        http://127.0.0.1:*|http://localhost:*)
-            [ "${RMA_ALERT_ALLOW_LOOPBACK_HTTP:-0}" = "1" ] || return 1
-            ;;
-        *) return 1 ;;
-    esac
-    host=$(alert_url_host "$url")
-    [ -n "$host" ] || return 1
-    lower=${host,,}
-    case "$lower" in
-        example.com|*.example.com|example.org|*.example.org|example.net|*.example.net|example.test|*.example.test|example.invalid|*.example.invalid|example|*.example|*rehearsal.invalid|*replace-me*|*replace-with-*|*placeholder*)
-            return 1
-            ;;
-    esac
-    return 0
+    [ -z "$(alert_url_refusal_reason "$1")" ]
 }
 
 alert_json_escape() {

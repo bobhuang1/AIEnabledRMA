@@ -38,6 +38,10 @@ log at a path of your choice; the default is a new dated file under `artifacts/`
 endings and script modes, shell syntax, a command script, the locked restore and the build. It is
 optional and is not one of the gates in `scripts/verify-all.sh`.
 
+`scripts/verify-all.sh suite` runs as four test shards when Docker reports at least 4 CPUs and
+4 GiB of memory, and as one shard otherwise; set `RMA_GATE_SHARDS` to a positive integer to
+force another count.
+
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
 password for the run and hands it to compose, so the gate never logs in with the `admin`/`admin` the

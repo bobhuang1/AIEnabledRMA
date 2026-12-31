@@ -90,6 +90,11 @@ public sealed class GateScriptTests
         var runbook = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "mcp.md"));
 
         Assert.Contains("./scripts/verify-all.sh", runbook, StringComparison.Ordinal);
+
+        // The suite's default shard count and its override are documented where an operator looks.
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
+        Assert.Contains("RMA_GATE_SHARDS", runbook, StringComparison.Ordinal);
+        Assert.Contains("RMA_GATE_SHARDS", readme, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -127,7 +132,8 @@ public sealed class GateScriptTests
         Assert.Contains("RMA_SUITE_DB", script, StringComparison.Ordinal);
         Assert.Contains("Host=$RMA_SUITE_DB-$shard;", script, StringComparison.Ordinal);
         Assert.Contains("remove_shard_databases", script, StringComparison.Ordinal);
-        Assert.Contains("pg_isready -U rmauser -d rmadev", script, StringComparison.Ordinal);
+        Assert.Contains("pg_isready -h 127.0.0.1 -U rmauser -d rmadev", script, StringComparison.Ordinal);
+        Assert.Contains("database_ready", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -144,6 +150,7 @@ public sealed class GateScriptTests
 
             File.Copy(Path.Combine(RepositoryRoot(), "scripts", "verify-all.sh"), Path.Combine(scripts, "verify-all.sh"));
             File.Copy(Path.Combine(RepositoryRoot(), "scripts", "check-line-endings.sh"), Path.Combine(scripts, "check-line-endings.sh"));
+            File.Copy(Path.Combine(RepositoryRoot(), "scripts", "validation-lib.sh"), Path.Combine(scripts, "validation-lib.sh"));
 
             // A fake docker answers the host questions and fails a container run, so the gate
             // stops after it prints the shard count and before it copies or tests anything.
@@ -171,7 +178,7 @@ public sealed class GateScriptTests
 
             var basePath = bin + ":" + Environment.GetEnvironmentVariable("PATH");
 
-            string RunGate(string logName, Dictionary<string, string> extra)
+            (int ExitCode, string Log) RunGate(string logName, Dictionary<string, string> extra)
             {
                 var log = Path.Combine(directory.FullName, logName);
                 var environment = new Dictionary<string, string>
@@ -184,31 +191,84 @@ public sealed class GateScriptTests
                     environment[name] = value;
                 }
 
-                TestRepo.RunScript("scripts/verify-all.sh", ["suite"], environment, workingDirectory: repo);
-                return File.ReadAllText(log);
+                var (exitCode, _, _) = TestRepo.RunScript("scripts/verify-all.sh", ["suite"], environment, workingDirectory: repo);
+                return (exitCode, File.ReadAllText(log));
             }
 
-            var four = RunGate("four.log", new Dictionary<string, string>
+            var (fourExit, four) = RunGate("four.log", new Dictionary<string, string>
             {
                 ["FAKE_DOCKER_NCPU"] = "4",
                 ["FAKE_DOCKER_MEMORY"] = "5159567360",
             });
+            Assert.NotEqual(0, fourExit);
             Assert.True(four.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), four);
+            Assert.False(Directory.Exists(Path.Combine(repo, "artifacts", "verify-all.lock")));
 
-            var one = RunGate("one.log", new Dictionary<string, string>
+            var (oneExit, one) = RunGate("one.log", new Dictionary<string, string>
             {
                 ["FAKE_DOCKER_NCPU"] = "2",
                 ["FAKE_DOCKER_MEMORY"] = "5159567360",
             });
+            Assert.NotEqual(0, oneExit);
             Assert.True(one.Contains("suite: 1 test shard(s)", StringComparison.Ordinal), one);
 
-            var bad = RunGate("bad.log", new Dictionary<string, string>
+            // Leading zeros are not positive integers: they reach seq and produce no shard.
+            var badValues = new[] { "abc", "0", "00" };
+            for (var index = 0; index < badValues.Length; index++)
             {
-                ["RMA_GATE_SHARDS"] = "abc",
+                var (badExit, bad) = RunGate($"bad-{index}.log", new Dictionary<string, string>
+                {
+                    ["RMA_GATE_SHARDS"] = badValues[index],
+                    ["FAKE_DOCKER_NCPU"] = "4",
+                    ["FAKE_DOCKER_MEMORY"] = "5159567360",
+                });
+                Assert.Equal(1, badExit);
+                Assert.True(bad.Contains("RMA_GATE_SHARDS must be a positive integer", StringComparison.Ordinal), bad);
+                Assert.DoesNotContain("test shard(s)", bad, StringComparison.Ordinal);
+            }
+
+            // A live lock refuses a second run before it touches any container or writes a log.
+            var lockDirectory = Path.Combine(repo, "artifacts", "verify-all.lock");
+            Directory.CreateDirectory(lockDirectory);
+            var lockOwner = Path.Combine(lockDirectory, "owner");
+            var sleeper = StartLockHolder(lockOwner);
+            try
+            {
+                var lockedEnvironment = new Dictionary<string, string>
+                {
+                    ["PATH"] = basePath,
+                    ["VERIFY_ALL_LOG"] = Path.Combine(directory.FullName, "locked.log"),
+                    ["FAKE_DOCKER_NCPU"] = "4",
+                    ["FAKE_DOCKER_MEMORY"] = "5159567360",
+                };
+                var (lockedExit, _, lockedError) = TestRepo.RunScript(
+                    "scripts/verify-all.sh", ["suite"], lockedEnvironment, workingDirectory: repo);
+                Assert.Equal(1, lockedExit);
+                Assert.Contains("another verify-all run is active", lockedError, StringComparison.Ordinal);
+                Assert.False(File.Exists(Path.Combine(directory.FullName, "locked.log")));
+                Assert.True(File.Exists(lockOwner), "the refused run removed another run's lock");
+            }
+            finally
+            {
+                if (!sleeper.HasExited)
+                {
+                    sleeper.Kill(entireProcessTree: true);
+                }
+                sleeper.Dispose();
+                Directory.Delete(lockDirectory, recursive: true);
+            }
+
+            // A lock left by a dead process is taken over, and the run removes its own lock on exit.
+            Directory.CreateDirectory(lockDirectory);
+            File.WriteAllText(lockOwner, "999999\n");
+            var (staleExit, stale) = RunGate("stale.log", new Dictionary<string, string>
+            {
                 ["FAKE_DOCKER_NCPU"] = "4",
                 ["FAKE_DOCKER_MEMORY"] = "5159567360",
             });
-            Assert.True(bad.Contains("RMA_GATE_SHARDS must be a positive integer", StringComparison.Ordinal), bad);
+            Assert.NotEqual(0, staleExit);
+            Assert.True(stale.Contains("suite: 4 test shard(s)", StringComparison.Ordinal), stale);
+            Assert.False(Directory.Exists(lockDirectory), "the run did not remove its lock on exit");
         }
         finally
         {
@@ -223,6 +283,29 @@ public sealed class GateScriptTests
         Assert.True(exit == 0, $"git {string.Join(' ', arguments)} failed: {output}\n{error}");
     }
 
+    private static System.Diagnostics.Process StartLockHolder(string ownerFile)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("bash")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("printf '%s\\n' \"$$\" > \"$1\"; exec sleep 30");
+        start.ArgumentList.Add("bash");
+        start.ArgumentList.Add(ownerFile.Replace('\\', '/'));
+        var process = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException("bash could not be started.");
+
+        for (var attempt = 0; attempt < 100 && !File.Exists(ownerFile); attempt++)
+        {
+            Thread.Sleep(50);
+        }
+
+        Assert.True(File.Exists(ownerFile), "the lock holder did not write its PID");
+        return process;
+    }
+
     [Fact]
     public void The_linux_checkout_gate_clones_the_commit_and_checks_it_in_a_container()
     {
@@ -232,6 +315,8 @@ public sealed class GateScriptTests
         // from the index, no untracked file. The script checks the rules, the executable bit and
         // the build; the full suite stays in verify-all.sh suite.
         Assert.Contains("git clone", script, StringComparison.Ordinal);
+        Assert.Contains("git status --porcelain", script, StringComparison.Ordinal);
+        Assert.Contains("reads HEAD only", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/check-line-endings.sh", script, StringComparison.Ordinal);
         Assert.Contains("bash -n", script, StringComparison.Ordinal);
         Assert.Contains("./scripts/handover-status.sh --closed-only", script, StringComparison.Ordinal);

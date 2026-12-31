@@ -951,9 +951,14 @@ runs the line-ending and mode check, `bash -n` on every command script, one comm
 locked restore and the `-warnaserror` build. It is an optional check; `scripts/verify-all.sh` does
 not run it.
 
+`scripts/verify-all.sh suite` runs the suite as four test shards when Docker reports at least
+4 CPUs and 4 GiB of memory, and as one shard otherwise. Set `RMA_GATE_SHARDS` to any positive
+integer to override that; `1` runs serially. A run holds `artifacts/verify-all.lock` while it
+runs, so a second run on the same checkout stops before it touches the first run's containers.
+
 CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
-its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the 2026-12-25
-suite log), not by its count of test methods, so the slowest classes are spread across shards.
+its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the suite log named
+in the file header), not by its count of test methods, so the slowest classes are spread across shards.
 `scripts/measure-test-classes.sh <suite-log>` regenerates the file from any suite log; it reads
 `[N ms]`, `[N s]` and `[N m M s]` durations and refuses a format it does not know. A class with no
 weight row is weighted by its test count, and `TestShardTests` requires a row for every test class
@@ -1539,7 +1544,7 @@ one listener and keeps the instruments.
 required value is missing.
 
 The operations runbook is [`docs/operations.md`](docs/operations.md): deploy, rollback, restore,
-certificate renewal and key rotation, with the command and the check for each. The six checks that
+certificate renewal and key rotation, with the command and the check for each. The checks that
 wait on owner accounts or values are listed in [Owner handover](docs/operations.md#owner-handover),
 with a copyable [owner request](docs/owner-request.md) and a [launch checklist](docs/operations.md#launch-checklist)
 that links every proof to its command.

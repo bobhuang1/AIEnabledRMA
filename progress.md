@@ -6991,3 +6991,35 @@ work is committed on the local branch and not pushed.
   one `PiiRedactorTests` regex timeout while another gate used the host CPU; the rerun passed.
 - **Still blocked.** A pull request from `follow-ups-9` to `main` still needs GitHub credentials;
   this machine has no `gh` CLI and no GitHub login. Six owner checks stay open; no email was sent.
+
+
+### 2026-12-31 (review follow-ups: integer guards, one owner count, renderer reasons, gate lock)
+
+- **Positive integers only.** `scripts/validation-lib.sh` has `is_positive_integer`.
+  `scripts/verify-all.sh` and `scripts/close-owner-check.sh` use it, so `0`, `00` and `07` are
+  refused as usage errors. `GateScriptTests` and `OwnerHandoverTests` cover the leading-zero cases.
+- **One owner for the owner checklist.** `scripts/owner-checklist.sh` now takes the check titles,
+  the count and the `--only` range from `scripts/handover-lib.sh`. A check added to
+  `docs/operations.md` without a checklist routine stays OPEN with a message. `OwnerHandoverTests`
+  adds check 7 in a temporary copy and checks that the checklist and `scripts/handover-status.sh`
+  list it.
+- **Count-free docs.** `docs/operations.md` and `README.md` no longer say "six" for the owner
+  checks. The README weights note names the suite log in the file header instead of a date.
+  `TestShardTests` checks that the committed TSV header equals the generator header exactly.
+- **Renderer refusals.** `scripts/alert-payload-lib.sh` adds `alert_url_refusal_reason` with one
+  reason per case: not an https URL, a URL with no host, an example host, a placeholder host or a
+  rehearsal host. `scripts/render-alertmanager-config.sh` prints only the host, never the full URL.
+  `AlertRoutingTests` runs the renderer on each bad URL and on a good one. `scripts/verify-alerts.sh`
+  exited 0.
+- **Gate readiness and lock.** `scripts/verify-all.sh` probes `pg_isready` over loopback TCP and
+  checks all shards in each round. A run holds `artifacts/verify-all.lock`; a live lock stops a
+  second run before it touches any container, and a dead lock is taken over. `GateScriptTests`
+  covers the lock, the stale lock and the exit codes. `scripts/verify-linux-checkout.sh` warns when
+  the working tree has uncommitted changes because it reads HEAD only.
+- **Small cleanup.** `scripts/check-line-endings.sh` has one flattened pinned-file rule.
+  `README.md` and `docs/mcp.md` document the 4-shard default and `RMA_GATE_SHARDS`; `GateScriptTests`
+  checks both files name the variable.
+- **Checks.** Focused Docker run: 78 of 78 tests passed in 174 s (the changed test classes).
+  `./scripts/verify-all.sh suite secrets` exited 0 in 823 s (log
+  `artifacts/verify-all-20261231T062010Z-934.log`): 4 shards passed 216, 551, 361 and 351 tests,
+  the secret scan found no leaks, the lock was removed and no shard container was left.

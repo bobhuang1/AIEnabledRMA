@@ -711,7 +711,7 @@ The old key stays valid for the objects that were written with it, so keep it un
 
 ## Owner handover
 
-Six checks need a value or an account that only the owner can supply. Each check stays open until
+Each owner check needs a value or an account that only the owner can supply. Each check stays open until
 its closing proof passes and `progress.md` records `Owner check <n> closed`. The table below lists
 what each check needs; `scripts/handover-status.sh` is the source of the current state.
 No real hostname, mailbox, reviewer name or credential is stored in this repository: the values in
@@ -720,7 +720,7 @@ example with the owner's real value, keep `prod.env` and `/etc/aienabledrma/aler
 make them private to their owner and group (`chmod 600 prod.env`), and run the commands from
 `/srv/aienabledrma` on the Linux host.
 
-Use `scripts/owner-checklist.sh prod.env` for the status of all six checks in one run. It prints
+Use `scripts/owner-checklist.sh prod.env` for the status of every check in one run. It prints
 every missing value for each check and one copyable command per check. Add `--only <n>` to work on
 one check: it prints that check and, for check 2, the note that check 1 comes first. When that
 check has its values set, it prints a ready `progress.md` entry to paste after the closing proof
@@ -1130,7 +1130,7 @@ Run each proof on the Linux host (or the monitoring host where noted) before lau
 
 | Step | Proof command | Must show |
 |---|---|---|
-| Owner values | `scripts/owner-checklist.sh prod.env` | all six checks show their values set; each proof below still runs |
+| Owner values | `scripts/owner-checklist.sh prod.env` | every check shows its values set; each proof below still runs |
 | Handover status | `scripts/handover-status.sh --strict` | exit 0: every check is closed and every local drill has a fresh recorded pass |
 | Trial preflight | `scripts/trial-preflight.sh prod.env` | `The trial env is ready` |
 | Compose resolve | `scripts/verify-compose.sh` | the pack resolves with no error |

@@ -3,6 +3,14 @@
 # Shared shell validation helpers for the owner-facing scripts. Source this file; it defines
 # functions only.
 
+# True when the value is a positive base-10 integer with no leading zero and no sign.
+is_positive_integer() {
+    case "${1:-}" in
+        ''|0*|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
 # A placeholder value is never a real setting.
 has_placeholder() {
     local lower=${1,,}

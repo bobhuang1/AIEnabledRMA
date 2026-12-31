@@ -93,23 +93,11 @@ while IFS=$'\t' read -r meta path; do
     esac
 
     if [ "$pinned" = 1 ]; then
-        if [ "$index" = "i/-text" ]; then
-            # The index or the working copy can read as binary; a pinned file has no binary form,
-            # so either one is a finding.
+        if [ "$index" = "i/-text" ] || [ "$work" = "w/-text" ]; then
+            # A pinned file has no binary form, so a binary index or working copy is a finding.
             report "$path is pinned to LF but git reads it as binary"
-        else
-            case "$work" in
-                w/lf) ;;
-                w/crlf|w/mixed)
-                    report "$path is pinned to LF but its working tree copy is ${work#w/}"
-                    ;;
-                w/-text)
-                    report "$path is pinned to LF but git reads it as binary"
-                    ;;
-                *)
-                    report "$path is pinned to LF but its working tree copy is ${work#w/}"
-                    ;;
-            esac
+        elif [ "$work" != "w/lf" ]; then
+            report "$path is pinned to LF but its working tree copy is ${work#w/}"
         fi
     fi
 done <<< "$eol_list"

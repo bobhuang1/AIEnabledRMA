@@ -36,6 +36,10 @@ hostpath() {
 
 source_mount=$(hostpath "$REPO_ROOT")
 
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "verify-linux-checkout: warning: the working tree has uncommitted changes; this check reads HEAD only." >&2
+fi
+
 MSYS_NO_PATHCONV=1 docker run --rm \
     -v "$source_mount:/source:ro" \
     -v rma-verify-linux-nuget:/root/.nuget/packages \

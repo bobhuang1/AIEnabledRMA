@@ -48,14 +48,15 @@ if [ -z "$url" ]; then
 fi
 
 url_host=$(alert_url_host "$url")
-[ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host: '$url'."
+[ -n "$url_host" ] || fail "RMA_ALERT_WEBHOOK_URL has no host; use the receiver's real https address."
 
 # The hosts in deploy/prod.env.example are published in this repository (RFC 2606), so an alert sent
-# to one of them reaches whoever registered the name, not the operator. alert_url_allowed owns the
-# scheme rule and that list; it refuses a non-https URL, an example host and a loopback http URL
-# unless the tests allow one.
-if ! alert_url_allowed "$url"; then
-    fail "RMA_ALERT_WEBHOOK_URL must be an https URL for a real receiver; '$url' is refused as an example or non-https address."
+# to one of them reaches whoever registered the name, not the operator. alert_url_refusal_reason
+# owns the scheme, example, placeholder and rehearsal rules. Print only the host: the URL can carry
+# a receiver's token in its path.
+refusal=$(alert_url_refusal_reason "$url")
+if [ -n "$refusal" ]; then
+    fail "RMA_ALERT_WEBHOOK_URL must be an https URL for a real receiver; '$url_host' is refused as $refusal."
 fi
 
 host=$url_host

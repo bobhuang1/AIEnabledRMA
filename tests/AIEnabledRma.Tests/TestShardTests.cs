@@ -205,9 +205,26 @@ public sealed class TestShardTests
             Assert.Equal(2, badExit);
             Assert.Contains("cannot read duration", badError, StringComparison.Ordinal);
 
-            // The committed file names the generator that produced it.
-            var committed = File.ReadAllText(Path.Combine(RepositoryRoot(), "scripts", "test-shard-weights.tsv"));
-            Assert.Contains("scripts/measure-test-classes.sh", committed, StringComparison.Ordinal);
+            // The committed header is exactly what the generator writes, including the source log
+            // name, so the note in the file cannot drift from the code that produced it.
+            var committedPath = Path.Combine(RepositoryRoot(), "scripts", "test-shard-weights.tsv");
+            var committedHeader = File.ReadAllLines(committedPath)
+                .TakeWhile(line => line.StartsWith('#'))
+                .ToArray();
+            Assert.NotEmpty(committedHeader);
+            var sourceLine = Assert.Single(
+                committedHeader, line => line.StartsWith("# Source: ", StringComparison.Ordinal));
+            var sourceName = sourceLine["# Source: ".Length..].Split(' ')[0];
+            Assert.EndsWith(".log", sourceName, StringComparison.Ordinal);
+            var headerDirectory = Directory.CreateDirectory(Path.Combine(directory.FullName, "header")).FullName;
+            var headerLog = Path.Combine(headerDirectory, sourceName);
+            File.WriteAllText(headerLog, "  Passed AIEnabledRma.Tests.TinyTests.A [1 ms]\n");
+            var (headerExit, headerOutput, headerError) = Run("bash", "scripts/measure-test-classes.sh", Slash(headerLog));
+            Assert.True(headerExit == 0, headerError);
+            var generatedHeader = headerOutput.Split('\n')
+                .TakeWhile(line => line.StartsWith('#'))
+                .ToArray();
+            Assert.Equal(committedHeader, generatedHeader);
         }
         finally
         {

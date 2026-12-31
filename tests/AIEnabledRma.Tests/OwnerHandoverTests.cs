@@ -92,6 +92,59 @@ public sealed class OwnerHandoverTests
     }
 
     [Fact]
+    public void A_check_added_to_the_runbook_is_listed_by_the_checklist_and_status()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-owner-extra-check-");
+
+        try
+        {
+            var repo = Path.Combine(directory.FullName, "repo");
+            Directory.CreateDirectory(Path.Combine(repo, "docs"));
+            TestRepo.CopyDirectory(
+                TestRepo.RepositoryPath("scripts"),
+                Path.Combine(repo, "scripts"));
+
+            var docs = TestRepo.RepositoryText("docs", "operations.md")
+                .ReplaceLineEndings("\n");
+            var start = docs.IndexOf("## Owner handover", StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            var nextSection = docs.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+            Assert.True(nextSection > start);
+            File.WriteAllText(
+                Path.Combine(repo, "docs", "operations.md"),
+                docs[..nextSection]
+                + "\n\n### 7. Extra owner check\n\nAn owner value.\n"
+                + docs[nextSection..]);
+            File.Copy(TestRepo.RepositoryPath("progress.md"), Path.Combine(repo, "progress.md"));
+
+            var (exit, output, error) = TestRepo.RunScript(
+                "scripts/owner-checklist.sh",
+                ["--state", "--fast"],
+                workingDirectory: repo);
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, error);
+            Assert.Equal(
+                // Check 4 runs no corpus review with --fast, so it reads as SET here.
+                ["1 OPEN", "2 OPEN", "3 OPEN", "4 SET", "5 OPEN", "6 OPEN", "7 OPEN"],
+                output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => line.TrimEnd('\r'))
+                    .ToArray());
+
+            var (statusExit, statusOutput, statusError) = TestRepo.RunScript(
+                "scripts/handover-status.sh",
+                ["--closed-only", "--progress", "progress.md"],
+                workingDirectory: repo);
+            Assert.Equal(0, statusExit);
+            Assert.Equal(string.Empty, statusError);
+            Assert.Contains("open   7. Extra owner check", statusOutput, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void The_checklist_reports_a_ready_trial_and_leaves_only_the_reviewer_missing_when_values_are_supplied()
     {
         var directory = Directory.CreateTempSubdirectory("rma-owner-checklist-");
@@ -989,6 +1042,20 @@ public sealed class OwnerHandoverTests
                 ["9", "--proof", "x", "--progress", progress.Replace('\\', '/')]);
             Assert.Equal(2, badExit);
             Assert.Contains("from 1 to 6", badError, StringComparison.Ordinal);
+
+            // A leading zero is refused as a usage error, not accepted as check 0.
+            foreach (var number in new[] { "0", "00" })
+            {
+                var (numberExit, _, numberError) = TestRepo.RunScript(
+                    "scripts/close-owner-check.sh",
+                    [number, "--proof", "x", "--progress", progress.Replace('\\', '/')]);
+                Assert.Equal(2, numberExit);
+                Assert.Contains("from 1 to 6", numberError, StringComparison.Ordinal);
+                Assert.DoesNotContain(
+                    "handover-status.sh does not list",
+                    numberError,
+                    StringComparison.Ordinal);
+            }
 
             var (placeholderExit, _, placeholderError) = TestRepo.RunScript(
                 "scripts/close-owner-check.sh",

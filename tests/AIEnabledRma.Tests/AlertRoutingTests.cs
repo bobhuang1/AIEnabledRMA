@@ -137,6 +137,56 @@ public sealed class AlertRoutingTests
         Assert.DoesNotContain("example.com", renderer, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A refusal prints the host and one reason, never the URL: a receiver URL can hold a token in
+    /// its path, and a message that names the wrong rule sends the operator to the wrong fix.
+    /// </summary>
+    [Fact]
+    public void The_renderer_prints_the_host_and_one_refusal_reason_but_not_the_url()
+    {
+        var directory = Directory.CreateTempSubdirectory("rma-render-refusals-");
+
+        try
+        {
+            var output = Path.Combine(directory.FullName, "alertmanager.yml");
+            var slashOutput = output.Replace('\\', '/');
+
+            foreach (var (url, reason, host) in new[]
+                     {
+                         ("http://hooks.internal.corp/T000/secret-token", "not an https URL", "hooks.internal.corp"),
+                         ("https://alerts.example.com/rma", "an example host", "alerts.example.com"),
+                         ("https://replace-me.com/hook", "a placeholder host", "replace-me.com"),
+                     })
+            {
+                var (exit, _, error) = TestRepo.RunScript(
+                    RendererPath,
+                    [slashOutput],
+                    new Dictionary<string, string> { ["RMA_ALERT_WEBHOOK_URL"] = url });
+
+                Assert.Equal(1, exit);
+                Assert.Contains(reason, error, StringComparison.Ordinal);
+                Assert.Contains(host, error, StringComparison.Ordinal);
+                Assert.DoesNotContain(url, error, StringComparison.Ordinal);
+                Assert.DoesNotContain("secret-token", error, StringComparison.Ordinal);
+                Assert.False(File.Exists(output));
+            }
+
+            var (okExit, okOutput, okError) = TestRepo.RunScript(
+                RendererPath,
+                [slashOutput],
+                new Dictionary<string, string>
+                {
+                    ["RMA_ALERT_WEBHOOK_URL"] = "https://alerts.rma-internal.net/rma",
+                });
+            Assert.True(okExit == 0, $"{okOutput}\n{okError}");
+            Assert.True(File.Exists(output));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static string Normalize(string text) => Regex.Replace(text, @"\s+", " ").Trim();
 
     private static string RepositoryFile(string relativePath) =>

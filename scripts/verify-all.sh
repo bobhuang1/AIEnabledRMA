@@ -45,6 +45,8 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+# shellcheck source=scripts/validation-lib.sh
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
@@ -53,8 +55,43 @@ GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a
 SUITE_NETWORK=rma-verify-all
 SUITE_DB=rma-verify-all-pg
 SUITE_DIR=""
+LOCK_DIR="$REPO_ROOT/artifacts/verify-all.lock"
 
 START_SECONDS=$SECONDS
+
+# One gate run per checkout: each run creates the fixed container and network names, so a second
+# run would remove the first run's database containers. A lock directory is atomic; a lock left
+# by a killed process is taken over when its PID is gone.
+acquire_lock() {
+    mkdir -p "$(dirname "$LOCK_DIR")" 2>/dev/null || true
+    local attempt owner
+    for attempt in 1 2 3; do
+        if mkdir "$LOCK_DIR" 2>/dev/null; then
+            printf '%s\n' "$$" > "$LOCK_DIR/owner"
+            return 0
+        fi
+        owner=""
+        if [ -f "$LOCK_DIR/owner" ]; then
+            owner=$(cat "$LOCK_DIR/owner" 2>/dev/null || true)
+        fi
+        case "$owner" in
+            ''|*[!0-9]*)
+                sleep 1
+                continue
+                ;;
+        esac
+        if kill -0 "$owner" 2>/dev/null; then
+            printf 'FAIL  another verify-all run is active (process %s, lock %s).\n' "$owner" "$LOCK_DIR" >&2
+            exit 1
+        fi
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+    done
+    printf 'FAIL  another verify-all run holds the lock: %s\n' "$LOCK_DIR" >&2
+    exit 1
+}
+
+acquire_lock
+
 LOG_PATH=${VERIFY_ALL_LOG:-$REPO_ROOT/artifacts/verify-all-$(date -u +%Y%m%dT%H%M%SZ)-$$.log}
 mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null || true
 exec > >(tee "$LOG_PATH") 2>&1
@@ -88,6 +125,9 @@ cleanup() {
     local status=$?
     trap - EXIT
 
+    if [ -f "$LOCK_DIR/owner" ] && [ "$(cat "$LOCK_DIR/owner" 2>/dev/null || true)" = "$$" ]; then
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+    fi
     remove_shard_databases
     docker rm -f "$SUITE_DB" >/dev/null 2>&1 || true
     docker network rm "$SUITE_NETWORK" >/dev/null 2>&1 || true
@@ -143,9 +183,9 @@ suite() {
             shards=1
         fi
     fi
-    case "$shards" in
-        ''|0|*[!0-9]*) fail "suite" "RMA_GATE_SHARDS must be a positive integer; got '$shards'" ;;
-    esac
+    if ! is_positive_integer "$shards"; then
+        fail "suite" "RMA_GATE_SHARDS must be a positive integer; got '$shards'"
+    fi
     printf 'suite: %s test shard(s)\n' "$shards"
 
     docker network create "$SUITE_NETWORK" >/dev/null 2>&1 || true
@@ -164,18 +204,34 @@ suite() {
     done
 
     # The build takes long enough that the servers are usually ready, but a cold host is not
-    # guaranteed: wait for every shard database to accept connections before the tests start.
+    # guaranteed: wait for every shard database to accept connections before the tests start. The
+    # probe uses loopback TCP, the transport RMA_TEST_CONNECTION uses; the Unix socket can answer
+    # while the image's temporary server is still creating the database. All shards are checked
+    # in each round, so one dead shard does not delay the wait for the others.
+    declare -a database_ready=()
     for index in $(seq 1 "$shards"); do
-        database="$SUITE_DB-$index"
-        ready=0
-        for attempt in $(seq 1 60); do
-            if docker exec "$database" pg_isready -U rmauser -d rmadev >/dev/null 2>&1; then
-                ready=1
-                break
+        database_ready[$index]=0
+    done
+    for attempt in $(seq 1 60); do
+        pending=0
+        for index in $(seq 1 "$shards"); do
+            if [ "${database_ready[$index]}" = 1 ]; then
+                continue
             fi
-            sleep 1
+            database="$SUITE_DB-$index"
+            if docker exec "$database" pg_isready -h 127.0.0.1 -U rmauser -d rmadev >/dev/null 2>&1; then
+                database_ready[$index]=1
+            else
+                pending=1
+            fi
         done
-        [ "$ready" = 1 ] || fail "suite" "$database did not become ready for connections"
+        if [ "$pending" = 0 ]; then
+            break
+        fi
+        sleep 1
+    done
+    for index in $(seq 1 "$shards"); do
+        [ "${database_ready[$index]}" = 1 ] || fail "suite" "$SUITE_DB-$index did not become ready for connections"
     done
 
     # A copy of the working tree, uncommitted changes included: this is the checkout being checked,

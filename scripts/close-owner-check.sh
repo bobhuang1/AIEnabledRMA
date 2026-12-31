@@ -36,6 +36,8 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 # shellcheck source=scripts/handover-lib.sh
 . "$REPO_ROOT/scripts/handover-lib.sh"
+# shellcheck source=scripts/validation-lib.sh
+. "$REPO_ROOT/scripts/validation-lib.sh"
 
 CHECK=""
 PROOF=""
@@ -68,13 +70,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 total_checks=$(handover_owner_check_count)
-case "$CHECK" in
-    ''|0|*[!0-9]*)
-        echo "close-owner-check: the check number must be from 1 to $total_checks" >&2
-        usage 2
-        ;;
-esac
-if [ "$CHECK" -gt "$total_checks" ]; then
+if ! is_positive_integer "$CHECK" || [ "$CHECK" -gt "$total_checks" ]; then
     echo "close-owner-check: the check number must be from 1 to $total_checks" >&2
     usage 2
 fi

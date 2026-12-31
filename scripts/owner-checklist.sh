@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Report the six owner-blocked checks in one place: every missing value for each check, and one
+# Report the owner-blocked checks in one place: every missing value for each check, and one
 # command per check. It reads the same env file as trial-preflight and never sends a request or
 # prints a secret value. A set of values is not a passed proof: run the command and the launch
 # checklist. Check 5 asks DbAdmin validate-dataverse for the real Dataverse setting rules.
@@ -13,7 +13,7 @@
 #   scripts/owner-checklist.sh --state prod.env
 #
 # Options:
-#   --only <n>     report check n only (1 to 6). Check 2 uses the hostname and TLS from check 1.
+#   --only <n>     report check n only (from the Owner handover list). Check 2 uses the hostname and TLS from check 1.
 #                  When check n has its values set, it prints the closing proof command, what
 #                  to look for, and a ready progress.md entry, and names
 #                  scripts/close-owner-check.sh to append and verify it. Check 4 lists the
@@ -34,13 +34,22 @@
 # Docker Compose but no .NET SDK on the host. Check 5 runs DbAdmin validate-dataverse in the built
 # migrate image with --no-build, so run scripts/prod-release.sh first.
 #
-# Exit: 0 when all six checks (or the check given to --only) have their required values, or when
+# Exit: 0 when every check (or the check given to --only) has its required values, or when
 # --state prints the states; 1 when a value is still open.
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+# shellcheck source=scripts/validation-lib.sh
 . "$REPO_ROOT/scripts/validation-lib.sh"
+# shellcheck source=scripts/handover-lib.sh
+. "$REPO_ROOT/scripts/handover-lib.sh"
+
+total_checks=$(handover_owner_check_count)
+if [ "$total_checks" -le 0 ]; then
+    echo "owner-checklist: docs/operations.md lists no owner checks" >&2
+    exit 2
+fi
 
 ENV_FILE=prod.env
 ALERT_ENV=/etc/aienabledrma/alert.env
@@ -60,10 +69,10 @@ while [ "$#" -gt 0 ]; do
         --only)
             [ "$#" -ge 2 ] || usage 2
             ONLY=$2
-            case "$ONLY" in
-                [1-6]) ;;
-                *) echo "owner-checklist: --only needs a check number from 1 to 6" >&2; usage 2 ;;
-            esac
+            if ! is_positive_integer "$ONLY" || [ "$ONLY" -gt "$total_checks" ]; then
+                echo "owner-checklist: --only needs a check number from 1 to $total_checks" >&2
+                usage 2
+            fi
             shift 2
             ;;
         --state) STATE_ONLY=1; shift ;;
@@ -83,20 +92,23 @@ fi
 
 env_prefix="set -a; . \"$ENV_FILE\"; set +a; "
 
-titles=(
-    ""
-    "Trial hostname, mailbox, DNS and TLS"
-    "Stripe test-mode run and webhook"
-    "Hosted-provider eval run"
-    "Signed corpus review"
-    "Dataverse CRM import"
-    "Registry push and second-host key rotation"
-)
-states=("" "" "" "" "" "" "")
-missing=("" "" "" "" "" "" "")
-commands=("" "" "" "" "" "" "")
-proofs=("" "" "" "" "" "" "")
-look_for=("" "" "" "" "" "" "")
+titles=("")
+while IFS= read -r title_line; do
+    [ -n "$title_line" ] || continue
+    titles+=("${title_line#*. }")
+done < <(handover_owner_check_titles)
+states=()
+missing=()
+commands=()
+proofs=()
+look_for=()
+for number in $(seq 1 "$total_checks"); do
+    states[$number]=""
+    missing[$number]=""
+    commands[$number]=""
+    proofs[$number]=""
+    look_for[$number]=""
+done
 docs_team_files=""
 
 append_missing() {
@@ -296,13 +308,21 @@ run_check_6() {
 }
 
 checks=()
-for number in 1 2 3 4 5 6; do
+for number in $(seq 1 "$total_checks"); do
     if [ -z "$ONLY" ] || [ "$ONLY" = "$number" ]; then
         checks+=("$number")
     fi
 done
 for number in "${checks[@]}"; do
-    "run_check_$number"
+    if declare -F "run_check_$number" >/dev/null 2>&1; then
+        "run_check_$number"
+    else
+        # A check added to docs/operations.md without a checklist routine stays OPEN with a
+        # message that says so; it is never reported as ready by accident.
+        states[$number]=OPEN
+        missing[$number]="scripts/owner-checklist.sh has no routine for check $number; add it for the check docs/operations.md lists"
+        commands[$number]="docs/operations.md Owner handover check $number"
+    fi
 done
 
 if [ "$STATE_ONLY" = 1 ]; then
@@ -314,7 +334,7 @@ fi
 
 print_check() {
     local number=$1
-    printf '\n[%s/6] %s\n' "$number" "${titles[$number]}"
+    printf '\n[%s/%s] %s\n' "$number" "$total_checks" "${titles[$number]}"
     printf '  state: %s\n' "${states[$number]}"
     if [ "${states[$number]}" != SET ]; then
         printf '  missing:\n'
@@ -362,8 +382,8 @@ if [ -n "$ONLY" ]; then
     exit 1
 fi
 
-printf '\n%d of 6 owner checks have their values set; %d still open. A set value is not a passed proof: run each command and the launch checklist in docs/operations.md "Owner handover".\n' \
-    "$((6 - open_checks))" "$open_checks"
+printf '\n%d of %d owner checks have their values set; %d still open. A set value is not a passed proof: run each command and the launch checklist in docs/operations.md "Owner handover".\n' \
+    "$((total_checks - open_checks))" "$total_checks" "$open_checks"
 printf 'Use --only <n> for a ready progress.md entry after check n passes its closing proof.\n'
 
 [ "$open_checks" -eq 0 ]
