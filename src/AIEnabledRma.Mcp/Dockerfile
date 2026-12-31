@@ -7,7 +7,7 @@
 # image carries the corpus" a true statement about bytes and a false one about behaviour.
 # Base images are pinned by digest: a tag names whatever was published most recently, and an
 # image that changes without a commit is not reproducible. Refresh deliberately.
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:bef136a371963aaa46ec97882845ef6f54dec15728bb4b128b1c2a400ffbc9b4 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 WORKDIR /src
 
 # The manifests and their lock files, restored in locked mode: an uncommitted dependency change
