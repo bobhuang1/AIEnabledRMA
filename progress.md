@@ -7052,3 +7052,12 @@ work is committed on the local branch and not pushed.
   secret scan found no leaks, the lock was removed and no shard container was left. Review cycles 1
   to 3 found and fixed the lock location, empty lock recovery, `/proc` fallback coverage, cleanup
   release order and repeated test setup; cycle 4 found no code defect.
+
+
+### 2026-12-31 (review cycle 6: renderer test assertion)
+
+- `tests/AIEnabledRma.Tests/AlertRoutingTests.cs` checks that the renderer names
+  `alert_url_refusal_reason` and not the removed `alert_url_allowed` mention, and the comment in
+  `scripts/render-alertmanager-config.sh` names the same helper.
+- Focused Docker run: 29 of 29 tests passed (`AlertRoutingTests`, `GateScriptTests`);
+  `scripts/verify-alerts.sh` exited 0.

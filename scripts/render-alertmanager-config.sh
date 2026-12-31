@@ -29,7 +29,7 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TEMPLATE="$REPO_ROOT/deploy/prometheus/alertmanager.yml.tmpl"
 PLACEHOLDER='${RMA_ALERT_WEBHOOK_URL}'
 
-# One owner for the URL rules: alert_url_allowed and alert_url_host are the same checks
+# One owner for the URL rules: alert_url_refusal_reason and alert_url_host are the same checks
 # scripts/alert-webhook.sh, scripts/nightly-alert.sh and this renderer use, so the senders cannot
 # drift.
 # shellcheck source=scripts/alert-payload-lib.sh

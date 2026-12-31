@@ -127,7 +127,8 @@ public sealed class AlertRoutingTests
 
         Assert.Contains("RMA_ALERT_WEBHOOK_URL", renderer, StringComparison.Ordinal);
         Assert.Contains("alert-payload-lib.sh", renderer, StringComparison.Ordinal);
-        Assert.Contains("alert_url_allowed", renderer, StringComparison.Ordinal);
+        Assert.Contains("alert_url_refusal_reason", renderer, StringComparison.Ordinal);
+        Assert.DoesNotContain("alert_url_allowed", renderer, StringComparison.Ordinal);
         Assert.Contains("exit 1", renderer, StringComparison.Ordinal);
 
         // The example-host list has one owner, the shared alert library, and the renderer uses it
