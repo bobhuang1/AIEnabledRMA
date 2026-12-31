@@ -3,7 +3,7 @@
 # Base images are pinned by digest (refresh them deliberately, not by accident) and the restore is
 # locked to the committed packages.lock.json files. The runtime runs as the image's non-root user
 # and is meant to run with a read-only root filesystem (docker-compose.prod.yml).
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:bef136a371963aaa46ec97882845ef6f54dec15728bb4b128b1c2a400ffbc9b4 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 WORKDIR /src
 
 COPY global.json Directory.Build.props Directory.Packages.props ./
