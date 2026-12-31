@@ -7061,3 +7061,22 @@ work is committed on the local branch and not pushed.
   `scripts/render-alertmanager-config.sh` names the same helper.
 - Focused Docker run: 29 of 29 tests passed (`AlertRoutingTests`, `GateScriptTests`);
   `scripts/verify-alerts.sh` exited 0.
+
+
+### 2026-12-31 (follow-ups: lock-scoped names, no-/proc test, gate cleanup docs)
+
+- **Lock-scoped container names.** A run with a non-default `RMA_VERIFY_ALL_LOCK` now adds a short
+  hash suffix from the lock path to its container and network names (`gate_lock_name_suffix` in
+  `scripts/gate-lock-lib.sh`). The default lock keeps `rma-verify-all` and `rma-verify-all-pg`.
+  Two runs with different lock values can no longer remove each other's containers.
+- **No-`/proc` fallback test.** `RMA_GATE_PROC_ROOT` changes the proc lookup folder for tests.
+  `GateScriptTests` now exercises the fallback on every host: a live PID with a different start
+  marker still holds the lock when the proc lookup is absent. `TestRepo` clears the variable.
+- **Test cleanup.** The fake Docker setup and lock fixture in `GateScriptTests` moved into
+  `GateFixture`, `WriteFakeDocker` and `InitGateRepo`. The test also records fake Docker calls and
+  checks that the scoped network, shard container name and network removal match.
+- **Docs.** `README.md`, `docs/mcp.md` and `docs/operations.md` describe scoped names, how to check
+  a reported lock owner, clean up leftover shard containers and networks, and why the lock stays
+  held until cleanup finishes.
+- **Checks.** Focused Docker run passed 29 of 29 tests (`GateScriptTests`, `LineEndingCheckTests`);
+  `scripts/check-line-endings.sh` passed after staging.

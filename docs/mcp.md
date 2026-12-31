@@ -40,8 +40,14 @@ optional and is not one of the gates in `scripts/verify-all.sh`.
 
 `scripts/verify-all.sh suite` runs as four test shards when Docker reports at least 4 CPUs and
 4 GiB of memory, and as one shard otherwise; set `RMA_GATE_SHARDS` to a positive integer to
-force another count. A run holds the host-wide lock `/tmp/rma-verify-all.lock` (set
-`RMA_VERIFY_ALL_LOCK` to move it; every run on the machine must use the same value).
+force another count. A run holds the host-wide lock `/tmp/rma-verify-all.lock` while it runs;
+set `RMA_VERIFY_ALL_LOCK` to use another lock folder, and the run gets its own container and
+network names with a hash suffix from that path. If a run is killed, the next run clears a
+stale lock when its owner PID is gone. Check a reported live process with `ps -fp <pid>` and
+remove the lock folder by hand only when no gate run is active. Remove leftover shard
+containers named `rma-verify-all-pg-*` with `docker rm -f`, and remove a leftover network with
+`docker network rm rma-verify-all` (add the suffix from the run output when
+`RMA_VERIFY_ALL_LOCK` was set).
 
 The suite step needs docker and no host SDK: it copies the working tree into the pinned SDK image and
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin

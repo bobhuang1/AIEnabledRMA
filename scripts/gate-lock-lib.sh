@@ -10,12 +10,28 @@
 
 # Print the kernel start time of a process, or nothing when /proc is not available. A recycled
 # PID has a different start time, so a stale lock cannot be kept alive by an unrelated process.
+# RMA_GATE_PROC_ROOT changes the proc lookup folder for tests, so the fallback without /proc can
+# be exercised on a Linux host; leave it unset in normal use.
 gate_process_start_marker() {
-    local pid=$1 stat
-    [ -r "/proc/$pid/stat" ] || return 0
-    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || return 0
+    local pid=$1 stat proc_root=${RMA_GATE_PROC_ROOT:-/proc}
+    [ -r "$proc_root/$pid/stat" ] || return 0
+    stat=$(cat "$proc_root/$pid/stat" 2>/dev/null) || return 0
     stat=${stat##*) }
     printf '%s' "$stat" | awk '{ print $20 }'
+}
+
+# Print a short, docker-name-safe token for a lock path. A run with a non-default lock path adds
+# this token to its container and network names, so two runs with different lock paths cannot
+# remove each other's containers.
+gate_lock_name_suffix() {
+    local text=$1
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s' "$text" | sha256sum | awk '{ print substr($1, 1, 12) }'
+    elif command -v shasum >/dev/null 2>&1; then
+        printf '%s' "$text" | shasum -a 256 | awk '{ print substr($1, 1, 12) }'
+    else
+        printf '%s' "$text" | cksum | awk '{ print $1 }'
+    fi
 }
 
 # Take the lock directory or exit 1 with a message.

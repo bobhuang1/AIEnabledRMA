@@ -38,7 +38,9 @@
 #              gets its own service container, and each test class owns its own databases, so the
 #              shards share no state; a failed shard fails the gate.
 #   RMA_VERIFY_ALL_LOCK  lock folder; default /tmp/rma-verify-all.lock. The default is
-#              host-wide, not per checkout, because the container names are host-wide too.
+#              host-wide, not per checkout, because the container names are host-wide too. A
+#              different value adds a hash suffix to the container and network names, so runs
+#              with different lock folders do not share or remove each other's containers.
 #   GITLEAKS_IMAGE  the secret scanner, pinned by digest; keep it in step with .github/workflows/secrets.yml
 #
 # Requirements: docker; auth and images need what their own scripts need.
@@ -56,13 +58,19 @@ SDK_IMAGE=${SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
 PG_IMAGE=${PG_IMAGE:-pgvector/pgvector:pg16}
 GITLEAKS_IMAGE=${GITLEAKS_IMAGE:-zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854}
 
-SUITE_NETWORK=rma-verify-all
-SUITE_DB=rma-verify-all-pg
 SUITE_DIR=""
 # The container and network names are shared by every checkout on this machine, so the lock is
 # host-wide too, not per checkout, and does not follow TMPDIR. RMA_VERIFY_ALL_LOCK lets a test
-# point it at a throwaway folder.
-LOCK_DIR=${RMA_VERIFY_ALL_LOCK:-/tmp/rma-verify-all.lock}
+# point it at a throwaway folder; a different lock folder also gets its own container and network
+# names, so two runs with different lock values cannot remove each other's containers.
+DEFAULT_LOCK_DIR=/tmp/rma-verify-all.lock
+LOCK_DIR=${RMA_VERIFY_ALL_LOCK:-$DEFAULT_LOCK_DIR}
+lock_scope=""
+if [ "$LOCK_DIR" != "$DEFAULT_LOCK_DIR" ]; then
+    lock_scope="-$(gate_lock_name_suffix "$LOCK_DIR")"
+fi
+SUITE_NETWORK="rma-verify-all$lock_scope"
+SUITE_DB="rma-verify-all-pg$lock_scope"
 
 START_SECONDS=$SECONDS
 

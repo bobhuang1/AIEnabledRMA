@@ -954,9 +954,17 @@ not run it.
 `scripts/verify-all.sh suite` runs the suite as four test shards when Docker reports at least
 4 CPUs and 4 GiB of memory, and as one shard otherwise. Set `RMA_GATE_SHARDS` to any positive
 integer to override that; `1` runs serially. A run holds the host-wide lock
-`/tmp/rma-verify-all.lock` while it runs (set `RMA_VERIFY_ALL_LOCK` to move it; every run on
-the machine must use the same value), so a second run stops before it touches the first
-run's containers.
+`/tmp/rma-verify-all.lock` while it runs, so a second run stops before it touches the first
+run's containers. Set `RMA_VERIFY_ALL_LOCK` to use another lock folder: that run gets its own
+container and network names with a hash suffix from the lock path.
+
+If a gate run is killed, the next run clears a stale lock when its PID is gone. If the lock
+reports a live process that is not a gate run, check it with `ps -fp <pid>`; remove
+`/tmp/rma-verify-all.lock` by hand only when no gate run is active. Leftover shard containers
+are named `rma-verify-all-pg-*`. List them with `docker ps -a --format '{{.Names}}'`,
+remove them with `docker rm -f`, and remove a leftover network with
+`docker network rm rma-verify-all`. Add the hash suffix from the run output when
+`RMA_VERIFY_ALL_LOCK` was set.
 
 CI runs the suite as four shards. `scripts/test-shard.sh` assigns each test class to one shard by
 its measured cost in `scripts/test-shard-weights.tsv` (per-class times summed from the suite log

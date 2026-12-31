@@ -701,6 +701,24 @@ The old key stays valid for the objects that were written with it, so keep it un
 `BACKUP_KEEP_DAYS` days have passed. Prove the whole path with
 `scripts/with-age.sh scripts/restore-drill.sh` after the change.
 
+## Local gate lock and cleanup
+
+`scripts/verify-all.sh` holds a host-wide lock folder, `/tmp/rma-verify-all.lock` by default, so
+one gate run per machine uses the shared container and network names. A run with another
+`RMA_VERIFY_ALL_LOCK` value gets its own container and network names with a short hash suffix
+from that path, so two runs with different lock values do not remove each other's containers.
+
+Keep the lock held through cleanup until the shard containers, the network and the copied tree
+are gone. Do not move the lock release earlier: a second run that took the lock early could
+lose its own containers to that cleanup. If a run is killed, the next run clears the lock when
+its owner PID is gone or has been reused. If the lock reports a live process, check it with
+`ps -fp <pid>`; remove the lock folder by hand only when no gate run is active. List leftover
+shard containers with `docker ps -a --format '{{.Names}}' | grep '^rma-verify-all-pg'`, remove
+them with `docker rm -f`, and remove a leftover network with `docker network rm rma-verify-all`
+(add the hash suffix from the run output when `RMA_VERIFY_ALL_LOCK` was set). If cleanup fails to
+delete the copied tree, the gate deletes its contents from inside the SDK container before it
+releases the lock.
+
 ## What this runbook does not cover
 
 - Writing a schema migration, and the review rule for a corpus article: see `AGENTS.md` and
