@@ -7128,6 +7128,13 @@ work is committed on the local branch and not pushed.
   log `artifacts/verify-all-20270101T052241Z-1737.log`), shards 216, 574, 361 and 351 tests
   (1,502 total, none skipped), EF model check and dependency audit clean, and the secret scan
   found no leaks in 548 commits.
+- **Later gate attempt.** After the review commit, `./scripts/verify-all.sh suite secrets` exited 1
+  in 4,559 s (log `artifacts/verify-all-20270101T161714Z-35138.log`): shards 2-4 passed with 575,
+  361 and 351 tests, while shard 1 had 212 passed and 4 `BrowserChatTests` timeouts waiting for
+  `/health/ready` under host load. The follow-up `auth` run exited 1 in 329 s because the recreated
+  Keycloak container stayed unhealthy during slow startup (log
+  `artifacts/verify-all-20270101T173433Z-82421.log`), so `images` and `restore` did not run. The
+  earlier full pass above is the last complete pass.
 
 ### 2026-12-31 (merged main tip gate: suite and secrets)
 
