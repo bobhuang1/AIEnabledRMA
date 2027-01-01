@@ -7087,10 +7087,44 @@ work is committed on the local branch and not pushed.
   defaults does not inherit the runner's pull-request values. With those variables set, focused
   `ReleaseEvidenceTests` passed 15 of 15.
 
-
 ### 2026-12-31 (mutation budgets: domain-policy and domain-webhooks)
 
-- **Why the optional shards failed.** The budgets in `mutation/baseline.json` for `domain-policy` (95 mutants, 1 survivor) and `domain-webhooks` (18 mutants, 1 survivor) were measured with Stryker 5.1.0 before the provider-id filing/merge code and the shared warranty guard/matcher changes. At the pinned 5.2.0, CI runs `53003833401` and `52998298000` agree on the mutant populations: policy 100 tested and 4 survivors, webhooks 66 tested and 25 survivors.
-- **Tests added.** `RmaPolicyEvaluatorTests` adds a suffix whole-word check and a direct `WarrantySelector.SelectGoverning` null guard test. `WebhookEventLedgerTests` adds the blank-provider, advisory-lock, first-link and provider merge tests for money/currency and explanation rules. The newly covered mutations are killed; the survivors left are equivalent: the duplicated `SelectWarranty` guard, the `ruleId` out parameter, and the explicit `RollbackAsync`.
-- **Budget.** `mutation/baseline.json` now records the 5.2.0 populations and survivor lists: policy 100 mutants with 2 survivors, webhooks 66 mutants with 1 survivor. `MutationGateTests` is updated to the new identities and counts.
-- **Checks.** Focused Docker runs: the policy shard filter passed 129 tests, the webhooks shard filter passed 22 tests, and `MutationGateTests` passed 59 tests. The full local Stryker rerun did not finish because another container kept the machine CPU saturated; CI will rerun both shards.
+- **Why the optional shards failed.** The budgets in `mutation/baseline.json` for `domain-policy`
+  (95 mutants, 1 survivor) and `domain-webhooks` (18 mutants, 1 survivor) were measured with
+  Stryker 5.1.0 before the provider-id filing/merge code and the shared warranty guard/matcher
+  changes. At the pinned 5.2.0, CI run `53003833401` (at `1dd147d`) and run `52998298000` (at
+  `23f11ab`) agree mutant for mutant: policy 100 tested with 4 survivors, webhooks 66 tested with
+  25 survivors.
+- **Tests added.** `RmaPolicyEvaluatorTests` adds a suffix whole-word check and a direct
+  `WarrantySelector.SelectGoverning` null guard test. `WebhookEventLedgerTests` adds the
+  blank-provider, advisory-lock, first-link and provider merge tests for money/currency and
+  explanation rules. It also adds a cancelled duplicate delivery test: it cancels the token after
+  the duplicate insert returns zero rows and requires the cancellation rather than a handled
+  answer. That test kills the explicit `RollbackAsync`; the other new tests kill the former policy
+  and webhook survivors. The tests share the migrated database template, seed and review item
+  helpers, and a theory covers each merge field. The review pass removed six redundant per-test
+  migrations, because the shared template is already migrated, and moved the database setup
+  behind one helper.
+- **Budget.** `mutation/baseline.json` records the two local Stryker rounds that agree mutant for
+  mutant: policy 100 mutants with 2 equivalent survivors; webhooks 66 mutants with no survivors.
+  `MutationGateTests` uses one helper for both budgets, checking the counts, `noCoverage`, the
+  README Stryker version and budget wording, and the project-specific phrases. The README run
+  references at `1dd147d` are replaced with the local run date; `scripts/mutation-summary.sh`
+  prints the baseline counts, survivor keys and a README sentence template from two agreeing
+  reports. It
+  reads both reports once through `mutation-report.pl summary` and notes that its timeout count
+  comes from the first report.
+- **Checks.** Two local Stryker rounds of `domain-policy` and `domain-webhooks` produced agreeing
+  reports (logs `artifacts/mutation-run1.log` and `artifacts/mutation-run2.log`; reports in
+  `artifacts/mutation-run1` and `artifacts/mutation-run2`): webhooks 66 tested, 66 detected,
+  none surviving; policy 100 tested, 98 detected, 2 surviving (`RmaPolicyEvaluator.cs:222:9` and
+  `RmaPolicyEvaluator.cs:300:18`), none unexecuted. After the webhook test cleanup, two more local
+  rounds (`artifacts/mutation-rerun1` and `artifacts/mutation-rerun2`; logs
+  `artifacts/mutation-rerun1.log` and `artifacts/mutation-rerun2.log`) agree with each other and
+  with the earlier rounds on all 66 and 100 mutants. Focused Docker run: `MutationGateTests` and
+  `WebhookEventLedgerTests` 87 passed against a throwaway PostgreSQL container.
+  `scripts/check-line-endings.sh` passed, with `scripts/mutation-summary.sh` staged as mode
+  `100755`; the full local gate `./scripts/verify-all.sh suite secrets` passed (exit 0 in 1238 s,
+  log `artifacts/verify-all-20270101T052241Z-1737.log`), shards 216, 574, 361 and 351 tests
+  (1,502 total, none skipped), EF model check and dependency audit clean, and the secret scan
+  found no leaks in 548 commits.

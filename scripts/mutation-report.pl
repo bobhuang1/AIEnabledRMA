@@ -13,6 +13,7 @@
 #   mutation-report.pl survivors <tree> <project>             # the surviving mutants, one key per line
 #   mutation-report.pl killers <tree> <project>               # one line per kill: the mutant, then the tests that killed it
 #   mutation-report.pl compare <first> <second> <project>      # two runs' reports, compared mutant by mutant
+#   mutation-report.pl summary <first> <second> <project>      # compare, then the first report's counts and survivors
 #   mutation-report.pl budget-survivors <baseline.json> <project>
 #   mutation-report.pl field <baseline.json> <name>           # a top-level field, or nothing
 #
@@ -104,6 +105,7 @@ sub usage {
         . "  mutation-report.pl survivors <tree> <project>\n"
         . "  mutation-report.pl killers <tree> <project>\n"
         . "  mutation-report.pl compare <first> <second> <project>\n"
+        . "  mutation-report.pl summary <first> <second> <project>\n"
         . "  mutation-report.pl budget-survivors <baseline.json> <project>\n"
         . "  mutation-report.pl field <baseline.json> <name>\n"
         . "  mutation-report.pl entry <baseline.json> <project>\n";
@@ -143,6 +145,34 @@ sub decode_file {
     return JSON::PP->new->decode($text);
 }
 
+sub count_values {
+    my ($project, $report) = @_;
+
+    my $files = $report->{files} // {};
+
+    keys %$files
+        or die "the reports for $project covered no files, so nothing was mutated\n";
+
+    my %count = (detected => 0, survived => 0, never => 0, excluded => 0, timedout => 0);
+
+    for my $file (values %$files) {
+        for my $mutant (@{ $file->{mutants} // [] }) {
+            my $status = $mutant->{status} // '';
+            my $kind   = $KIND{$status}
+                // die "the report for $project holds a mutant with status '$status', which "
+                . "mutation-report.pl has not classified: decide what it means and add it to "
+                . "%KIND before a budget is counted from a run that carries it\n";
+
+            $count{$kind}++;
+            $count{timedout}++ if $status eq 'Timeout';
+        }
+    }
+
+    my $mutants = $count{detected} + $count{survived} + $count{never};
+
+    return (\%count, $mutants);
+}
+
 sub count {
     my ($tree, @projects) = @_;
 
@@ -151,38 +181,15 @@ sub count {
     my $total = 0;
 
     for my $project (@projects) {
-        my @reports = reports("$tree/mutation-reports/$project");
-
-        @reports
-            or die "no JSON report for $project under mutation-reports/$project\n";
-
-        my $report = decode_file($reports[-1]);
-        my $files  = $report->{files} // {};
-
-        keys %$files
-            or die "the reports for $project covered no files, so nothing was mutated\n";
-
-        my %count = (detected => 0, survived => 0, never => 0, excluded => 0, timedout => 0);
-
-        for my $file (values %$files) {
-            for my $mutant (@{ $file->{mutants} // [] }) {
-                my $status = $mutant->{status} // '';
-                my $kind   = $KIND{$status}
-                    // die "the report for $project holds a mutant with status '$status', which "
-                    . "mutation-report.pl has not classified: decide what it means and add it to "
-                    . "%KIND before a budget is counted from a run that carries it\n";
-
-                $count{$kind}++;
-                $count{timedout}++ if $status eq 'Timeout';
-            }
-        }
-
-        my $mutants = $count{detected} + $count{survived} + $count{never};
+        my ($count, $mutants) = count_values(
+            $project,
+            decode_file(latest_report($tree, $project, 'mutation-reports')),
+        );
         $total += $mutants;
 
         printf "%s|%d|%d|%d|%d|%d|%d\n",
             $project,
-            $count{survived}, $count{detected}, $count{timedout}, $count{never}, $mutants, $count{excluded};
+            $count->{survived}, $count->{detected}, $count->{timedout}, $count->{never}, $mutants, $count->{excluded};
     }
 
     printf "TOTAL|0|0|0|0|%d|0\n", $total;
@@ -228,12 +235,7 @@ sub survivors {
 
     defined $project or usage();
 
-    my @reports = reports("$tree/mutation-reports/$project");
-
-    @reports
-        or die "no JSON report for $project under mutation-reports/$project\n";
-
-    print "$_\n" for keys_of(decode_file($reports[-1]), 'Survived');
+    print "$_\n" for keys_of(decode_file(latest_report($tree, $project, 'mutation-reports')), 'Survived');
 }
 
 # One line per kill: the mutant's key, then the names of the tests that killed it. The names are read
@@ -243,12 +245,7 @@ sub killers {
 
     defined $project or usage();
 
-    my @reports = reports("$tree/mutation-reports/$project");
-
-    @reports
-        or die "no JSON report for $project under mutation-reports/$project\n";
-
-    my $report = decode_file($reports[-1]);
+    my $report = decode_file(latest_report($tree, $project, 'mutation-reports'));
 
     my %name;
 
@@ -296,21 +293,28 @@ sub class_map {
     return %map;
 }
 
-sub compare {
-    my ($first, $second, $project) = @_;
+sub latest_report {
+    my ($tree, $project, $layout) = @_;
 
-    defined $project or usage();
+    my $path = $layout ? "$tree/$layout/$project" : "$tree/$project";
+    my @reports = reports($path);
 
-    my @a = reports("$first/$project");
-    my @b = reports("$second/$project");
+    @reports
+        or die "no JSON report for $project under "
+        . ($layout ? "$layout/$project" : $path) . "\n";
 
-    @a or die "no JSON report for $project under $first/$project\n";
-    @b or die "no JSON report for $project under $second/$project\n";
+    return $reports[-1];
+}
 
-    my %left  = class_map(decode_file($a[-1]));
-    my %right = class_map(decode_file($b[-1]));
+# Compares two already decoded reports and returns whether they agree, plus the lines compare
+# prints. Separate from reading the files so summary decodes each report once for both the
+# comparison and the counts the summary script needs.
+sub compare_reports {
+    my ($first, $second, $left, $right) = @_;
 
-    for my $side ([ $first, \%left ], [ $second, \%right ]) {
+    my @lines;
+
+    for my $side ([ $first, $left ], [ $second, $right ]) {
         my ($name, $map) = @$side;
         my %n = (detected => 0, survived => 0, never => 0, timedout => 0);
 
@@ -319,7 +323,7 @@ sub compare {
             $n{timedout}++ if $entry->[1] eq 'Timeout';
         }
 
-        printf "%s: %d mutants, %d detected (%d timed out), %d surviving, %d never executed\n",
+        push @lines, sprintf "%s: %d mutants, %d detected (%d timed out), %d surviving, %d never executed",
             $name, $n{detected} + $n{survived} + $n{never},
             $n{detected}, $n{timedout}, $n{survived}, $n{never};
     }
@@ -327,30 +331,74 @@ sub compare {
     my %seen;
     my @differences;
 
-    for my $key (sort keys %left, keys %right) {
+    for my $key (sort keys %$left, keys %$right) {
         next if $seen{$key}++;
 
-        if (!exists $left{$key}) {
-            push @differences, sprintf 'only in %s: %s (%s)', $second, $key, $right{$key}[1];
+        if (!exists $left->{$key}) {
+            push @differences, sprintf 'only in %s: %s (%s)', $second, $key, $right->{$key}[1];
         }
-        elsif (!exists $right{$key}) {
-            push @differences, sprintf 'only in %s: %s (%s)', $first, $key, $left{$key}[1];
+        elsif (!exists $right->{$key}) {
+            push @differences, sprintf 'only in %s: %s (%s)', $first, $key, $left->{$key}[1];
         }
-        elsif ($left{$key}[0] ne $right{$key}[0]) {
+        elsif ($left->{$key}[0] ne $right->{$key}[0]) {
             push @differences, sprintf 'disagrees: %s (%s=%s, %s=%s)',
-                $key, $first, $left{$key}[1], $second, $right{$key}[1];
+                $key, $first, $left->{$key}[1], $second, $right->{$key}[1];
         }
     }
 
-    print "$_\n" for @differences;
+    push @lines, @differences;
 
     if (@differences) {
-        printf "\n%d difference(s): %s and %s are not one measurement\n",
+        push @lines, '',
+            sprintf '%d difference(s): %s and %s are not one measurement',
             scalar(@differences), $first, $second;
+        return (0, \@lines);
+    }
+
+    push @lines, '',
+        sprintf 'agree: %s and %s say the same about all %d mutants', $first, $second, scalar(keys %$left);
+    return (1, \@lines);
+}
+
+sub compare {
+    my ($first, $second, $project) = @_;
+
+    defined $project or usage();
+
+    my %left  = class_map(decode_file(latest_report($first, $project)));
+    my %right = class_map(decode_file(latest_report($second, $project)));
+
+    my ($ok, $lines) = compare_reports($first, $second, \%left, \%right);
+
+    print "$_\n" for @$lines;
+    exit 1 unless $ok;
+}
+
+# Both reports are decoded once. On disagreement the compare lines are printed so the caller can
+# show them; on agreement the first report's count row (survived, detected, timedout, never,
+# mutants) and survivor keys are printed for scripts/mutation-summary.sh.
+sub summary {
+    my ($first, $second, $project) = @_;
+
+    defined $project or usage();
+
+    my $first_report  = decode_file(latest_report($first, $project));
+    my $second_report = decode_file(latest_report($second, $project));
+    my %left  = class_map($first_report);
+    my %right = class_map($second_report);
+
+    my ($ok, $lines) = compare_reports($first, $second, \%left, \%right);
+
+    if (!$ok) {
+        print "$_\n" for @$lines;
         exit 1;
     }
 
-    printf "\nagree: %s and %s say the same about all %d mutants\n", $first, $second, scalar(keys %left);
+    my ($count, $mutants) = count_values($project, $first_report);
+
+    printf "count|%d|%d|%d|%d|%d\n",
+        $count->{survived}, $count->{detected}, $count->{timedout}, $count->{never}, $mutants;
+    printf "survivor|%s\n", $_ for keys_of($first_report, 'Survived');
 }
 
 sub budget_survivors {
@@ -401,6 +449,9 @@ elsif (defined $mode && $mode eq 'killers') {
 }
 elsif (defined $mode && $mode eq 'compare') {
     compare(@ARGV);
+}
+elsif (defined $mode && $mode eq 'summary') {
+    summary(@ARGV);
 }
 elsif (defined $mode && $mode eq 'budget-survivors') {
     budget_survivors(@ARGV);

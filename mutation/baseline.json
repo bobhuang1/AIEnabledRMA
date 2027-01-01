@@ -57,14 +57,10 @@
       "measured": "2026-12-31",
       "stryker": "5.2.0",
       "mutants": 66,
-      "survivors": 1,
+      "survivors": 0,
       "noCoverage": 0,
-      "survivingMutants": [
-        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;"
-      ],
-      "reasons": {
-        "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;": "`transaction` is `await using`, so disposing it at the end of the scope rolls it back when it was never committed; the false path returns without a commit, and the server sees the same rollback with or without the explicit call."
-      }
+      "survivingMutants": [],
+      "reasons": {}
     },
     "domain-operations": {
       "measured": "2026-12-05",

@@ -397,6 +397,113 @@ public sealed class MutationGateTests
     }
 
     [Fact]
+    public void The_summary_prints_counts_and_readme_wording_from_two_agreeing_reports()
+    {
+        var first = LineTree("first", "Killed", "Survived", "Timeout");
+        var second = LineTree("second", "Timeout", "Survived", "Killed");
+
+        try
+        {
+            var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
+
+            Assert.True(exit == 0, $"{output}{error}");
+            Assert.Contains("mutants=3", output, StringComparison.Ordinal);
+            Assert.Contains("detected=2", output, StringComparison.Ordinal);
+            Assert.Contains("survivors=1", output, StringComparison.Ordinal);
+            Assert.Contains("noCoverage=0", output, StringComparison.Ordinal);
+            Assert.Contains("measured=2026-12-31", output, StringComparison.Ordinal);
+            Assert.Contains(
+                "**3 mutants tested, 2 detected (1 of them by timing out), 1 surviving and none that no test executed**",
+                output,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_summary_refuses_missing_arguments_with_its_usage()
+    {
+        var (exit, output, error) = RunSummary();
+
+        Assert.Equal(2, exit);
+        Assert.Equal(string.Empty, output);
+        Assert.Contains("Exit status:", error, StringComparison.Ordinal);
+        Assert.Contains("2  the arguments are wrong", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_summary_refuses_reports_that_disagree()
+    {
+        var first = LineTree("first", "Killed", "Survived");
+        var second = LineTree("second", "Killed", "Killed");
+
+        try
+        {
+            var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
+
+            Assert.Equal(1, exit);
+            Assert.Equal(string.Empty, output);
+            Assert.Contains("disagrees:", error, StringComparison.Ordinal);
+            Assert.Contains("not one measurement", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_summary_refuses_a_missing_report()
+    {
+        var first = LineTree("first", "Killed");
+        var missing = Path.Combine(Path.GetTempPath(), $"mutation-missing-{Guid.NewGuid():N}");
+
+        try
+        {
+            var (exit, output, error) = RunSummary(first, missing, "privacy", "2026-12-31");
+
+            Assert.Equal(1, exit);
+            Assert.Equal(string.Empty, output);
+            Assert.Contains("no JSON report for privacy under", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_summary_mode_refuses_a_missing_report()
+    {
+        var first = LineTree("first", "Killed");
+        var missing = Path.Combine(Path.GetTempPath(), $"mutation-missing-{Guid.NewGuid():N}");
+
+        try
+        {
+            var (exit, output, error) = Run(
+                "perl",
+                "scripts/mutation-report.pl",
+                "summary",
+                first,
+                missing,
+                "privacy");
+
+            Assert.NotEqual(0, exit);
+            Assert.Equal(string.Empty, output);
+            Assert.Contains("no JSON report for privacy under", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_mutant_one_report_holds_and_the_other_does_not_is_not_an_agreement()
     {
         var first = LineTree("first", "Killed", "Killed");
@@ -1242,18 +1349,14 @@ public sealed class MutationGateTests
     [Fact]
     public void The_policy_budget_records_the_equivalent_mutants_it_cannot_kill()
     {
-        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
-        var entry = baseline.GetProperty("projects").GetProperty("domain-policy");
-
-        Assert.Equal(100, entry.GetProperty("mutants").GetInt32());
-        Assert.Equal(2, entry.GetProperty("survivors").GetInt32());
-        Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
-
-        var readme = RepositoryText("README.md");
-
-        Assert.Contains("RmaPolicyEvaluator.cs:222:9", readme, StringComparison.Ordinal);
-        Assert.Contains("RmaPolicyEvaluator.cs:300:18", readme, StringComparison.Ordinal);
-        Assert.Contains("no caller reads", readme, StringComparison.Ordinal);
+        AssertMeasuredBudget(
+            "domain-policy",
+            mutants: 100,
+            survivors: 2,
+            "RmaPolicyEvaluator.cs:222:9",
+            "RmaPolicyEvaluator.cs:300:18",
+            "no caller reads",
+            "Its budget is therefore 100 mutants with two survivors allowed");
     }
 
     /// <summary>
@@ -1303,9 +1406,7 @@ public sealed class MutationGateTests
             .Select(mutant => mutant.GetString()!)
             .ToList();
 
-        Assert.Equal(
-            new[] { "src/AIEnabledRma.Data/EfWebhookEventLedger.cs:50:17:Statement mutation:;" },
-            webhooks.ToArray());
+        Assert.Empty(webhooks);
 
         Assert.Empty(baseline.GetProperty("projects").GetProperty("domain-operations")
             .GetProperty("survivingMutants").EnumerateArray());
@@ -1469,33 +1570,20 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
-    /// The webhooks shard's budget is one survivor, and it is the one no test can observe: the
-    /// blank-number `return` was pinned by watching the SQL and is killed, while the explicit
-    /// `RollbackAsync` leaves the same answer, row and rollback behind.
+    /// The webhooks shard keeps no survivors: the blank-number guard, the provider lock, the
+    /// first-link branch, the merge fields and the explicit <c>RollbackAsync</c> are all killed by
+    /// tests in <c>WebhookEventLedgerTests</c>.
     /// </summary>
-    /// <remarks>
-    /// Pinned here so a second survivor is a budget failure rather than a sentence someone has to
-    /// remember, and so the survivor keeps its reason beside it in the README.
-    /// </remarks>
     [Fact]
-    public void The_webhooks_budget_records_the_one_equivalent_mutant_it_cannot_kill()
+    public void The_webhooks_budget_records_the_measured_mutants_and_no_survivors()
     {
-        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
-        var entry = baseline.GetProperty("projects").GetProperty("domain-webhooks");
-
-        Assert.Equal(1, entry.GetProperty("survivors").GetInt32());
-        Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
-
-        var readme = RepositoryText("README.md");
-
-        Assert.Contains(
-            "`RollbackAsync`, which `await using` does on dispose anyway",
-            readme,
-            StringComparison.Ordinal);
-
-        // The blank-number one is killed by a test that watches the SQL, and the README has to say so
-        // rather than keep listing it as an allowance.
-        Assert.Contains("A_blank_number_is_answered_without_a_lookup", readme, StringComparison.Ordinal);
+        AssertMeasuredBudget(
+            "domain-webhooks",
+            mutants: 66,
+            survivors: 0,
+            "A_blank_number_is_answered_without_a_lookup",
+            "A_cancelled_duplicate_delivery_does_not_report_the_event_as_handled",
+            "Its budget is therefore 66 mutants with no survivors allowed");
     }
 
     /// <summary>
@@ -1739,6 +1827,50 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// Checks one shard's measured counts and its README paragraph together, so a budget update
+    /// cannot move the JSON without moving the sentence that describes it.
+    /// </summary>
+    private static void AssertMeasuredBudget(
+        string project,
+        int mutants,
+        int survivors,
+        params string[] readmePhrases)
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+        var entry = baseline.GetProperty("projects").GetProperty(project);
+
+        Assert.Equal(mutants, entry.GetProperty("mutants").GetInt32());
+        Assert.Equal(survivors, entry.GetProperty("survivors").GetInt32());
+        Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
+
+        var stryker = entry.GetProperty("stryker").GetString();
+        var readme = RepositoryText("README.md").ReplaceLineEndings("\n");
+        var heading = $"`{project}` is measured";
+        var start = readme.IndexOf(heading, StringComparison.Ordinal);
+
+        Assert.True(start >= 0, $"README has no measurement paragraph for {project}");
+
+        var end = readme.IndexOf("\n\n", start, StringComparison.Ordinal);
+        var paragraph = Regex.Replace(readme[start..(end < 0 ? readme.Length : end)], @"\s+", " ");
+
+        Assert.Contains(
+            $"{mutants} mutants tested, {mutants - survivors} detected",
+            paragraph,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            survivors == 0 ? "none surviving" : $"{survivors} surviving",
+            paragraph,
+            StringComparison.Ordinal);
+        Assert.Contains("none that no test executed", paragraph, StringComparison.Ordinal);
+        Assert.Contains($"at the pinned Stryker {stryker}", paragraph, StringComparison.Ordinal);
+
+        foreach (var phrase in readmePhrases)
+        {
+            Assert.Contains(phrase, paragraph, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// Reports under a tree of their own, one per project, as a run's copies are laid out.
     /// </summary>
     private static string TreeWith(params (string Project, string Report)[] reports)
@@ -1797,6 +1929,9 @@ public sealed class MutationGateTests
 
         return tree;
     }
+
+    private static (int ExitCode, string Output, string Error) RunSummary(params string[] arguments) =>
+        Run("bash", ["scripts/mutation-summary.sh", .. arguments]);
 
     private static (int ExitCode, string Output, string Error) Run(string file, params string[] arguments)
     {

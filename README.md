@@ -594,6 +594,11 @@ scripts/mutation-report.pl compare <first> <second> <project>` reads two directo
 was detected on one run and survived or went unexecuted on the other; rows Stryker created and never
 ran are counted apart rather than compared, because they are not part of the population a budget
 describes. It exits non-zero on any difference, which is the point a budget may be written from.
+`scripts/mutation-summary.sh <first> <second> <project>` runs that comparison and prints the
+baseline counts, the surviving mutant keys and a README sentence template for the project, so a budget is
+copied from the two reports instead of added up by hand. It reads both reports once through
+`perl scripts/mutation-report.pl summary <first> <second> <project>`, and its timeout count comes
+from the first report because agreement compares detection class, not timeout status.
 
 The budgets are per project because the measurements arrive separately, so one pair of numbers could not
 say which project produced it, and a budget borrowed from the other project would be a measurement of
@@ -638,37 +643,39 @@ none surviving and none that no test executed. Its eleven survivors were pinned 
 at a time — two argument guards, the deduplication filter, the unanswered line, both halves of the
 explanation sentence and the operator's warning — and only then measured.
 
-`domain-webhooks` is measured on 2026-12-31 from two CI runs at `1dd147d` — `53003833401` and
-`52998298000` — whose reports agree mutant for mutant: **66 mutants tested, 41 detected, 25
+`domain-webhooks` is measured on 2026-12-31 from two consecutive runs of its own at the pinned
+Stryker 5.2.0 whose reports agree mutant for mutant: **66 mutants tested, 66 detected, none
 surviving and none that no test executed**. The earlier 2026-12-04 budget of 18 mutants was
-measured with Stryker 5.1.0 and predates the provider-id filing and merge code, so the run found 25
-survivors. The blank-number `return` in `LinkAsync` is still killed by
+measured with Stryker 5.1.0 and predates the provider-id filing and merge code; the first run at
+5.2.0 found 25 survivors. The blank-number `return` in `LinkAsync` is killed by
 `A_blank_number_is_answered_without_a_lookup`, which watches the SQL and fails if a blank number
-reaches the database. Twenty-four survivors are now covered by tests in `WebhookEventLedgerTests`:
-the blank-provider branch returns before the advisory lock and the provider lookup, a provider item
-takes the lock before it looks for an existing item, the first provider item naming a return is
-linked to it, the merge copies money only when the delivery carries both amount and currency, and
-it copies an explanation only when the link rule allows it. The one survivor the budget allows is
-the explicit `RollbackAsync`, which `await using` does on dispose anyway: the ledger's answer, the
-row it files and the rollback the server sees are the same with or without the call, so no test can
-observe it. Its budget is therefore 66 mutants with one survivor allowed, and a second survivor
-takes it over budget.
+reaches the database. Of the 25 survivors from that run, 24 are killed by tests in
+`WebhookEventLedgerTests`: the blank-provider branch returns before the advisory lock and the
+provider lookup, a provider item takes the lock before it looks for an existing item, the first
+provider item naming a return is linked to it, the merge copies money only when the delivery
+carries both amount and currency, and it copies an explanation only when the link rule allows it.
+The last survivor, the explicit `RollbackAsync`, is killed by
+`A_cancelled_duplicate_delivery_does_not_report_the_event_as_handled`: it cancels the token after
+the duplicate insert returns zero rows and requires the cancellation rather than a handled
+answer. Its budget is therefore 66 mutants with no survivors allowed, and the first survivor takes
+it over budget.
 
 `domain-operations` is measured on 2026-12-05 from two dispatches at `f0fa18f` — `47487315990` and
 `47488874821` — whose reports agree mutant for mutant: 175 entries, **130 killed, none surviving and
 none that no test executed**, the other 45 ignored or unbuildable. Its budget is therefore 130 tested
 mutants with no allowance for a survivor, and a single survivor takes it over budget.
 
-`domain-policy` is measured on 2026-12-31 from two CI runs at `1dd147d` — `53003833401` and
-`52998298000` — whose reports agree mutant for mutant: **100 mutants tested, 96 detected, 4
+`domain-policy` is measured on 2026-12-31 from two consecutive runs of its own at the pinned
+Stryker 5.2.0 whose reports agree mutant for mutant: **100 mutants tested, 98 detected, 2
 surviving and none that no test executed**. The earlier 2026-12-05 budget of 95 mutants was
-measured with Stryker 5.1.0, so the run found four survivors. Two are now covered by new tests in
-`RmaPolicyEvaluatorTests`: a term that is only the end of a word does not match, and
-`WarrantySelector.SelectGoverning` rejects a null device. The two survivors the budget allows are
-equivalent. The first is the statement mutation of the guard at `RmaPolicyEvaluator.cs:222:9`:
-`SelectWarranty` passes `device` straight to `SelectGoverning`, which throws the same
-`ArgumentNullException` for `device` at its own guard. The second is the `String` mutation of
-`ruleId = string.Empty` at `RmaPolicyEvaluator.cs:300:18`, on the false path of
+measured with Stryker 5.1.0; the first run at 5.2.0 found four survivors. Two are killed by tests
+added for them in `RmaPolicyEvaluatorTests`: a term that is only the end of a word does not match
+(`A_term_that_is_only_the_end_of_a_word_does_not_match`), and `WarrantySelector.SelectGoverning`
+rejects a null device (`SelectGoverning_rejects_a_null_device`). The two survivors the budget
+allows are equivalent. The first is the statement mutation of the guard at
+`RmaPolicyEvaluator.cs:222:9`: `SelectWarranty` passes `device` straight to `SelectGoverning`, which
+throws the same `ArgumentNullException` for `device` at its own guard. The second is the `String`
+mutation of `ruleId = string.Empty` at `RmaPolicyEvaluator.cs:300:18`, on the false path of
 `MatchesFraudIndicator`, where the `out` parameter's value is never read because no caller reads it
 there. Its budget is therefore 100 mutants with two survivors allowed, and a third survivor takes
 it over budget.
