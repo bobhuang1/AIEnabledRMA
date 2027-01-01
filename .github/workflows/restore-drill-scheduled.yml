@@ -7,10 +7,11 @@ name: restore-drill-scheduled
 
 on:
   schedule:
-    # 02:17 UTC. Not on the hour: GitHub's scheduler queues the top of the hour first, and a drill that
-    # starts late is the same drill. An hour before the mutation run (03:17), which holds a runner for
-    # up to two hours, so the two nightly jobs never start in the same minute (plan E8).
-    - cron: "17 2 * * *"
+    # Sundays at 02:17 UTC. Not on the hour: GitHub's scheduler queues the top of the hour first, and a
+    # drill that starts late is the same drill. An hour before the mutation run (Monday and Thursday
+    # 03:17), which holds a runner for up to two hours, so the two jobs never start in the same minute
+    # (plan E8). Weekly rather than nightly: the drill also runs on every push in ci.yml.
+    - cron: "17 2 * * 0"
   # A person can ask for it without waiting for the night.
   workflow_dispatch:
 

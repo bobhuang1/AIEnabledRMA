@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Mutation testing over the code where a wrong branch is a wrong decision: the policy evaluator, the
-# operator and payment operations, and the redactor. Run nightly by .github/workflows/mutation.yml.
+# operator and payment operations, and the redactor. Run every Monday and Thursday by .github/workflows/mutation.yml.
 #
 # Every batch in this repository has been mutation-checked by hand — break the code, watch the test
 # go red, put it back — and that is exactly the step that disappears when a change is rushed. This

@@ -6,28 +6,34 @@ name: mutation
 # exactly the step that disappears under time pressure, so the count of survivors is committed in
 # mutation/baseline.json and scripts/mutation.sh fails the run when it rises.
 #
-# A pull request runs it too, but only for the shards its change reaches - a file a shard's `mutate`
-# globs name, a test file the filter it runs names (weakening a killing test creates a survivor as
-# surely as editing the code does), the gate itself (scripts/mutation.sh and mutation/baseline.json,
-# which every shard runs), or that shard's own config: a survivor regression then fails review instead
-# of waiting for the nightly, and a review that cannot reach a shard does not spend hours pretending to
-# check it. Which shards those are is read from the configs by scripts/mutation-touched.sh, so the
-# matrix below stays the only list of shards.
+# A pull request runs it too, but only when the pull request carries the `mutation` label, and then
+# only for the shards its change reaches - a file a shard's `mutate` globs name, a test file the
+# filter it runs names (weakening a killing test creates a survivor as surely as editing the code
+# does), the gate itself (scripts/mutation.sh and mutation/baseline.json, which every shard runs), or
+# that shard's own config: a survivor regression then fails review instead of waiting for the next
+# scheduled run, and a review that cannot reach a shard does not spend hours pretending to check it.
+# The label keeps the hours of runner time off an ordinary pull request: add `mutation` to ask for
+# them, and every other pull request starts the workflow with each shard skipped, so the check list
+# still shows a decision rather than a check that never arrived. Which shards those are is read from
+# the configs by scripts/mutation-touched.sh, so the matrix below stays the only list of shards.
 on:
   schedule:
-    # 03:17 UTC. Off the hour on purpose: GitHub's scheduled runs are busiest at :00, and a delayed
-    # job is indistinguishable from a broken one when somebody is waiting for it.
-    - cron: "17 3 * * *"
+    # Mondays and Thursdays at 03:17 UTC. Off the hour on purpose: GitHub's scheduled runs are busiest
+    # at :00, and a delayed job is indistinguishable from a broken one when somebody is waiting for it.
+    # Twice a week rather than nightly: each run is hours of hosted-runner time.
+    - cron: "17 3 * * 1,4"
   workflow_dispatch:
     # Every shard has a budget, and a run that takes one is hours long, so it has to be startable on
     # demand, for one project, without the comparison the nightly makes: that is how a shard is
-    # re-measured after its code or its tests change. Two such runs are what a budget is written from,
+    # re-measured after its code or its tests change. Name ONE project in `projects` for a
+    # measurement; leave it empty only for a full run, which is every shard and hours of runner time.
+    # Two such runs are what a budget is written from,
     # and whether they agree is decided by `perl scripts/mutation-report.pl compare <first> <second>
     # <project>`, which compares the class of each mutant - detected, surviving, never executed - so a
     # mutant killed on one run and timed out on the next is not a disagreement.
     inputs:
       projects:
-        description: "Projects to run, space separated; leave empty to run every shard in the matrix"
+        description: "Projects to run, space separated. Name ONE project for a measurement: every shard is hours of runner time. Leave empty to run every shard"
         type: string
         default: ""
       measure:
@@ -40,6 +46,10 @@ on:
   # still reported green - the silent skip the matrix exists to prevent. The change is diffed per
   # shard, against that shard's own config, in the `Decide` step below.
   pull_request:
+    # `labeled` and `unlabeled` are here so adding the `mutation` label to an open pull request starts
+    # the workflow, and removing it starts a run that skips every shard rather than leaving the last
+    # labelled run as the check list.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -55,6 +65,13 @@ jobs:
     # step condition below, and all three readers share one membership test, so the name cannot claim
     # a shard the run skipped.
     name: "${{ (!github.event.inputs.projects || contains(format(' {0} ', github.event.inputs.projects), format(' {0} ', matrix.project))) && format('mutation {0}', matrix.project) || format('mutation {0} - not named by this dispatch', matrix.project) }}"
+
+    # A pull request starts the shards only when it carries the `mutation` label; the scheduled run and
+    # every dispatch still run. The condition names no `matrix`: GitHub evaluates a job-level `if`
+    # before the matrix expands, so one that named a shard would make the whole workflow invalid. A
+    # pull request without the label shows every shard as skipped, not as absent, so the check list
+    # still says the question was asked and answered with "not requested".
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'mutation') }}
 
     # Two hours was the limit while the assumption was that a longer run had hung. The measurement of
     # 2026-12-02 retired that assumption: a run of 301 domain mutants is hours of work and not a

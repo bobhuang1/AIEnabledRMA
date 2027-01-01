@@ -32,7 +32,12 @@ public sealed class NightlyAlertWorkflowTests
         var alert = RepositoryText(".github", "workflows", "nightly-alert.yml");
 
         Assert.Contains("workflow_run:", alert, StringComparison.Ordinal);
-        Assert.Contains("types: [completed]", alert, StringComparison.Ordinal);
+
+        // Position, not only presence: indented one level deeper, the key sits inside the list of
+        // names, the file is no longer YAML, and GitHub drops the whole workflow without an alert.
+        Assert.Matches(
+            @"(?m)^  workflow_run:\n    workflows:\n(?:      - \S+\n)+    types: \[completed\]\n(?:  #[^\n]*\n)*  workflow_dispatch:\n",
+            alert.ReplaceLineEndings("\n"));
         Assert.Contains("github.event.workflow_run.conclusion == 'failure'", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'timed_out'", alert, StringComparison.Ordinal);
         Assert.Contains("github.event.workflow_run.conclusion == 'cancelled'", alert, StringComparison.Ordinal);
@@ -56,11 +61,12 @@ public sealed class NightlyAlertWorkflowTests
         Assert.Contains("actions: read", alert, StringComparison.Ordinal);
         Assert.Contains("issues: write", alert, StringComparison.Ordinal);
 
-        // The daily watchdog is the half that notices a schedule that stopped running: workflow_run
-        // never fires when no run starts at all.
-        Assert.Contains("schedule:", alert, StringComparison.Ordinal);
-        Assert.Contains("cron:", alert, StringComparison.Ordinal);
+        // The watchdog is the half that notices a schedule that stopped running: workflow_run never
+        // fires when no run starts at all. It has no cron of its own any more - the daily run was one
+        // more run a day for a question a person can ask by hand - so workflow_dispatch starts it.
+        Assert.DoesNotContain("schedule:", alert, StringComparison.Ordinal);
         Assert.Contains("workflow_dispatch:", alert, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ github.event_name == 'workflow_dispatch' }}", alert, StringComparison.Ordinal);
         Assert.Contains("bash ./scripts/nightly-alert.sh run", alert, StringComparison.Ordinal);
         Assert.Contains("bash ./scripts/nightly-alert.sh watchdog", alert, StringComparison.Ordinal);
 
@@ -78,26 +84,18 @@ public sealed class NightlyAlertWorkflowTests
             RepositoryText("scripts", "nightly-alert.sh"),
             StringComparison.Ordinal);
 
-        // The watchdog watches itself: its own daily schedule is one of the checked entries, and a
-        // failed watchdog run opens an issue from the job's failure step rather than from
-        // workflow_run, which cannot watch this workflow without a possible loop.
-        Assert.Contains(
-            "\"nightly-alert.yml:26\"",
-            RepositoryText("scripts", "nightly-alert.sh"),
-            StringComparison.Ordinal);
+        // The watchdog has no schedule of its own any more, so it does not check itself: a failed
+        // watchdog run opens an issue from the job's failure step rather than from workflow_run,
+        // which cannot watch this workflow without a possible loop.
+        Assert.DoesNotContain("nightly-alert.yml:26", RepositoryText("scripts", "nightly-alert.sh"), StringComparison.Ordinal);
         Assert.Contains("WORKFLOW_NAME: nightly-alert", alert, StringComparison.Ordinal);
         Assert.Contains("if: failure()", alert, StringComparison.Ordinal);
         Assert.Contains("bash ./scripts/nightly-alert.sh run failure", alert, StringComparison.Ordinal);
 
-        // The watchdog step passes the event so the script skips its own stale check on a
-        // scheduled run, where this job's clear step owns the recovery.
-        var watchdogStep = WorkflowStep(alert, "Alert when a scheduled workflow has no recent successful run");
-        Assert.Contains("EVENT_NAME: ${{ github.event_name }}", watchdogStep, StringComparison.Ordinal);
-
-        // Only a scheduled run clears the issues, with the run fields the closing comment names: a
-        // manual run can succeed while the scheduled runs still fail and must not close the alert.
+        // The watchdog runs only by hand, so a successful dispatch clears the failure issue, with
+        // the run fields the closing comment names.
         var clearStep = WorkflowStep(alert, "Clear the watchdog failure issue after a successful run");
-        Assert.Contains("if: ${{ success() && github.event_name == 'schedule' }}", clearStep, StringComparison.Ordinal);
+        Assert.Contains("if: ${{ success() }}", clearStep, StringComparison.Ordinal);
         Assert.Contains("WORKFLOW_FILE: nightly-alert.yml", clearStep, StringComparison.Ordinal);
         Assert.Contains("RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", clearStep, StringComparison.Ordinal);
         Assert.Contains("RUN_ID: ${{ github.run_id }}", clearStep, StringComparison.Ordinal);
@@ -344,10 +342,11 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            const string stale = "2026-12-14T03:30:00Z";
+            // Six days old: older than the 120-hour limit the twice-weekly mutation gate gets.
+            const string stale = "2026-12-10T03:30:00Z";
             var env = WatchdogEnvironment(directory.FullName, now);
 
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
@@ -360,7 +359,7 @@ public sealed class NightlyAlertWorkflowTests
             var issue = Assert.Single(github.Issues);
             Assert.Equal("Scheduled run missing: mutation.yml", issue.Title);
             Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
-            Assert.Contains("Limit: every 26 hour(s)", issue.Body, StringComparison.Ordinal);
+            Assert.Contains("Limit: every 120 hour(s)", issue.Body, StringComparison.Ordinal);
             Assert.Contains("https://github.com/owner/repo/actions/runs/old", issue.Body, StringComparison.Ordinal);
 
             github.Runs["mutation.yml"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/new")];
@@ -378,96 +377,7 @@ public sealed class NightlyAlertWorkflowTests
     }
 
     [Fact]
-    public async Task The_watchdog_alerts_on_its_own_stale_scheduled_run_and_clears_it_when_fresh()
-    {
-        await using var github = new FakeGitHub();
-        var directory = Directory.CreateTempSubdirectory("rma-nightly-self-");
-
-        try
-        {
-            // 2026-12-16T07:17:00Z.
-            const long now = 1797405420;
-            const string fresh = "2026-12-16T03:30:00Z";
-            const string stale = "2026-12-14T03:30:00Z";
-            var env = WatchdogEnvironment(directory.FullName, now);
-
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
-            {
-                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
-            }
-
-            env["EVENT_NAME"] = "workflow_dispatch";
-            github.Runs["nightly-alert.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/self-old")];
-
-            var first = await RunScriptAsync(github, ["watchdog"], env);
-
-            Assert.Equal(0, first.ExitCode);
-            var issue = Assert.Single(github.Issues);
-            Assert.Equal("Scheduled run missing: nightly-alert.yml", issue.Title);
-            Assert.Contains("no recent successful run", issue.Body, StringComparison.Ordinal);
-            Assert.Contains("https://github.com/owner/repo/actions/runs/self-old", issue.Body, StringComparison.Ordinal);
-            Assert.Equal("open", issue.State);
-
-            github.Runs["nightly-alert.yml"] = [new FakeRun(fresh, "https://github.com/owner/repo/actions/runs/self-new")];
-
-            var second = await RunScriptAsync(github, ["watchdog"], env);
-
-            Assert.Equal(0, second.ExitCode);
-            Assert.Equal("closed", issue.State);
-            Assert.Contains("cleared", issue.Comments.Single(), StringComparison.Ordinal);
-            Assert.Contains("ok    nightly-alert.yml:", second.Output, StringComparison.Ordinal);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task A_scheduled_watchdog_run_skips_its_own_stale_check_so_recovery_does_not_churn()
-    {
-        await using var github = new FakeGitHub();
-        var directory = Directory.CreateTempSubdirectory("rma-nightly-self-schedule-");
-
-        try
-        {
-            // 2026-12-16T07:17:00Z.
-            const long now = 1797405420;
-            const string fresh = "2026-12-16T03:30:00Z";
-            const string stale = "2026-12-14T03:30:00Z";
-            var env = WatchdogEnvironment(directory.FullName, now);
-
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
-            {
-                github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
-            }
-
-            // The current scheduled run has not finished, so the self history still looks stale.
-            // The self check must not open an issue that the clear step closes in the same run.
-            github.Runs["nightly-alert.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/self-old")];
-            env["EVENT_NAME"] = "schedule";
-
-            var result = await RunScriptAsync(github, ["watchdog"], env);
-
-            Assert.Equal(0, result.ExitCode);
-            Assert.Empty(github.Issues);
-
-            // The other workflows are still checked on a scheduled run.
-            github.Runs["mutation.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/old")];
-            var staleOther = await RunScriptAsync(github, ["watchdog"], env);
-
-            Assert.Equal(0, staleOther.ExitCode);
-            var issue = Assert.Single(github.Issues);
-            Assert.Equal("Scheduled run missing: mutation.yml", issue.Title);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task The_watchdog_success_clears_both_its_failed_run_and_missing_run_issues()
+    public async Task The_watchdog_success_clears_the_failed_run_issue()
     {
         await using var github = new FakeGitHub();
         var directory = Directory.CreateTempSubdirectory("rma-nightly-self-clear-");
@@ -477,15 +387,14 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            const string stale = "2026-12-14T03:30:00Z";
             var env = WatchdogEnvironment(directory.FullName, now);
 
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
 
-            // Day one failed: the failure step opens the failed-run issue.
+            // One dispatch failed: the failure step opens the failed-run issue.
             var failed = await RunScriptAsync(
                 github,
                 ["run", "failure"],
@@ -498,13 +407,8 @@ public sealed class NightlyAlertWorkflowTests
                 });
             Assert.Equal(0, failed.ExitCode);
 
-            // Day two runs before a success is recorded, so the watchdog opens its own missing-run issue.
-            github.Runs["nightly-alert.yml"] = [new FakeRun(stale, "https://github.com/owner/repo/actions/runs/self-old")];
-            var staleRun = await RunScriptAsync(github, ["watchdog"], env);
-            Assert.Equal(0, staleRun.ExitCode);
-            Assert.Equal(2, github.Issues.Count);
-
-            // Day two succeeds: one clear step closes both titles instead of leaving one open for a day.
+            // A later dispatch succeeds: the clear step closes the failure issue, and the closing
+            // comment names the recovery run.
             var cleared = await RunScriptAsync(
                 github,
                 ["run", "success"],
@@ -519,17 +423,14 @@ public sealed class NightlyAlertWorkflowTests
 
             Assert.Equal(0, cleared.ExitCode);
             Assert.Contains("Scheduled run failed: nightly-alert", cleared.Output, StringComparison.Ordinal);
-            Assert.Contains("Scheduled run missing: nightly-alert.yml", cleared.Output, StringComparison.Ordinal);
-            Assert.All(github.Issues, issue => Assert.Equal("closed", issue.State));
-
-            // The closing comment names the recovery run, so it is not "Run: unknown" (the old
-            // workflow passed WORKFLOW_FILE without the run fields).
-            var missing = github.Issues.Single(issue => issue.Title == "Scheduled run missing: nightly-alert.yml");
+            var issue = Assert.Single(github.Issues);
+            Assert.Equal("Scheduled run failed: nightly-alert", issue.Title);
+            Assert.Equal("closed", issue.State);
             Assert.Contains(
                 "https://github.com/owner/repo/actions/runs/good-day",
-                Assert.Single(missing.Comments),
+                Assert.Single(issue.Comments),
                 StringComparison.Ordinal);
-            Assert.Contains("- Run: https://github.com/owner/repo/actions/runs/good-day", Assert.Single(missing.Comments), StringComparison.Ordinal);
+            Assert.Contains("- Run: https://github.com/owner/repo/actions/runs/good-day", Assert.Single(issue.Comments), StringComparison.Ordinal);
         }
         finally
         {
@@ -548,7 +449,7 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
@@ -644,7 +545,7 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
@@ -698,7 +599,7 @@ public sealed class NightlyAlertWorkflowTests
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
             const string stale = "2026-12-14T03:30:00Z";
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }
@@ -739,7 +640,7 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            foreach (var name in ScheduledWorkflows.Concat(["nightly-alert"]))
+            foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
             }

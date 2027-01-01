@@ -2,9 +2,9 @@
 #
 # Report a failed scheduled workflow as an issue, close that issue when the workflow recovers, and
 # check that every scheduled workflow has a recent successful run. `.github/workflows/nightly-alert.yml`
-# runs the first two modes after a scheduled run and the watchdog on a daily schedule. The watchdog
-# checks its own scheduled workflow too, and the workflow reports its own failed watchdog run with
-# `run failure` instead of watching itself through workflow_run, which would loop on every failure.
+# runs the first two modes after a scheduled run and the watchdog on demand (workflow_dispatch).
+# The workflow reports its own failed watchdog run with `run failure` instead of watching itself
+# through workflow_run, which would loop on every failure.
 #
 # Usage:
 #   scripts/nightly-alert.sh run failure|timed_out|cancelled|success
@@ -347,24 +347,28 @@ run_mode() {
 
 watchdog_mode() {
     local now=${NOW_EPOCH:-$(date -u +%s)}
-    local event_name=${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}
     local failures=0
     # The GitHub API addresses a workflow by its file name, so the suffix is part of the name.
+    # A weekly run gets 168 hours plus 24 hours of slack, which gives the 192-hour limit. The mutation
+    # gate runs twice a week (Monday and Thursday 03:17 UTC): its longest gap is 96 hours, plus the
+    # same 24 hours of slack, which gives the 120-hour limit.
     local checks=(
-        "restore-drill-scheduled.yml:26"
-        # Weekly on Wednesday 05:17 UTC: 168 hours plus 24 hours of slack gives the 192-hour limit.
+        # Weekly on Sunday 02:17 UTC.
+        "restore-drill-scheduled.yml:192"
+        # Weekly on Wednesday 05:17 UTC.
         "local-rehearsals-scheduled.yml:192"
-        "mutation.yml:26"
-        "mutation-trials-scheduled.yml:26"
-        "hybrid-scale-scheduled.yml:26"
+        # Monday and Thursday 03:17 UTC.
+        "mutation.yml:120"
+        # Weekly on Friday 03:47 UTC.
+        "mutation-trials-scheduled.yml:192"
+        # Weekly on Saturday 04:47 UTC.
+        "hybrid-scale-scheduled.yml:192"
+        # Weekly on Monday 06:17 UTC.
         "browser-test-scheduled.yml:192"
+        # Weekly on Monday 02:47 UTC.
         "dependency-audit-scheduled.yml:192"
         # Weekly on Monday 04:23 UTC: 168 hours plus 24 hours of slack gives the 192-hour limit.
         "codeql.yml:192"
-        # The watchdog's own daily run at 07:17 UTC: 24 hours plus 2 hours of slack gives the
-        # 26-hour limit. A failed run is reported by the failure step in nightly-alert.yml; a run
-        # that never started is reported here the next time the watchdog runs.
-        "nightly-alert.yml:26"
     )
 
     local entry name max_hours max_seconds title runs latest epoch url created age detail body
@@ -373,14 +377,6 @@ watchdog_mode() {
         max_hours=${entry##*:}
         max_seconds=$((max_hours * 3600))
         title="Scheduled run missing: ${name}"
-
-        # On a scheduled run of this workflow, the clear step in the job closes both titles with
-        # this run right after the check, so the self check would only open the missing-run issue
-        # and then close it in the same run. A manual run still checks the schedule itself,
-        # because no clear step runs there.
-        if [ "$name" = "nightly-alert.yml" ] && [ "$event_name" = "schedule" ]; then
-            continue
-        fi
 
         if ! runs=$(api_get "${API}/actions/workflows/${name}/runs?event=schedule&per_page=30"); then
             echo "FAIL  could not read scheduled runs for ${name}" >&2
