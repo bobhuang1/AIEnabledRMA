@@ -14,10 +14,11 @@ name: hybrid-scale-scheduled
 
 on:
   schedule:
-    # 04:47 UTC. Off the hour like the other nightly jobs: GitHub's scheduler is busiest at :00, and a
-    # run that starts late is the same run. An hour after the mutation trials (03:47), which shared
-    # this minute with it (plan E8).
-    - cron: "47 4 * * *"
+    # Saturdays at 04:47 UTC. Off the hour like the other scheduled jobs: GitHub's scheduler is busiest
+    # at :00, and a run that starts late is the same run. An hour after the mutation trials (Friday
+    # 03:47), which shared this minute with it (plan E8). Weekly rather than nightly: a day of
+    # articles does not change the retrieval result, and this is minutes of hosted-runner time.
+    - cron: "47 4 * * 6"
   workflow_dispatch:
 
 permissions:

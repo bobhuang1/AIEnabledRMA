@@ -11,7 +11,7 @@
 # the function-word list's literals are static-initializer mutants, initialised once by the runner's
 # in-process execution, so the shard reports all 59 as surviving however good the tests are. Those two
 # rows are killed here or they are not killed anywhere.
-# .github/workflows/mutation-trials-scheduled.yml runs this nightly.
+# .github/workflows/mutation-trials-scheduled.yml runs this weekly (Friday 03:47 UTC).
 #
 # Usage:
 #   scripts/mutation-trials.sh          # every list, one mutant at a time, through docker

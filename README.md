@@ -520,7 +520,7 @@ are forward-only and `reset --force` drops the database rather than restoring it
 be restored into a scratch database is the failure with no other way back. It costs minutes rather
 than seconds (it publishes `DbAdmin` and moves a dump through two containers), so it runs near the end;
 `KEEP=1` leaves the container and the dump behind for inspection. It also runs from
-`.github/workflows/restore-drill-scheduled.yml` every night at 02:17 UTC and on demand, because a
+`.github/workflows/restore-drill-scheduled.yml` every Sunday at 02:17 UTC and on demand, because a
 backup path breaks from outside the repository — a republished base image, a dump format change — on a
 day nobody edits anything; the run's summary carries the verdict, so a red night does not need a
 reviewer to say what failed. The production pack's
@@ -740,7 +740,7 @@ to the file's in all 10 of its sessions, from two hosts. The host was told the r
 so the defect was the result attribution, not the activation. Both configs pin `concurrency: 1`, and a
 suite fact keeps a measured project on the runner its budget was taken from.
 
-`.github/workflows/mutation.yml` runs it nightly at 03:17 UTC and on demand. It is deliberately not
+`.github/workflows/mutation.yml` runs it every Monday and Thursday at 03:17 UTC and on demand. It is deliberately not
 part of per-push CI: it mutates hundreds of code paths, and the answer changes over days, not minutes.
 
 It runs **one job per shard**, each with all six hours GitHub allows and its own artifact. The shards
@@ -750,14 +750,16 @@ inside the last one. A cancelled Stryker writes no JSON and the report lives in 
 deletes, so that night would leave nothing to compare and no shard would have had the ceiling it could
 have used alone. Split, the wall clock is the slowest shard, a shard that hangs costs its own report
 rather than the other five, and one shard going red no longer cancels its siblings. A dispatch names
-the shards it wants, so a measurement is still one shard at a time; the nightly names none and gets all
+the shards it wants, so a measurement is still one shard at a time; the scheduled run names none and gets all
 eight. Each job is named for the shard it runs - `mutation domain-policy`, not `mutation` - and a
 job the dispatch did not name says so in its name and runs a step named after the `Mutation-test` one
 it skipped. A skipped step does not appear in a run's check list at all, so without that a dispatch
 of one project listed six green jobs and read as a night that gated six.
 
-A pull request runs the shards its change can reach. Every pull request starts the same matrix, and each
-job asks its own question: does the diff against the base commit match a glob in
+A pull request runs the shards its change can reach, but only when it carries the `mutation` label:
+every other pull request starts the workflow with each shard skipped, so an ordinary review spends no
+runner time on mutation testing while the check list still shows the decision. A labelled pull request
+starts the same matrix, and each job asks its own question: does the diff against the base commit match a glob in
 `mutation/stryker-<shard>.json`, or live in a test file that config's `test-case-filter` runs?
 `scripts/mutation-touched.sh` answers it per shard by reading that file — the globs, and each filter
 entry as the test class it names, matched against a test file's name and the types it declares — not
@@ -779,15 +781,15 @@ red. The shards a change does reach run the gate, comparing survivors with the b
 and a shard it cannot reach says so in a step of its own and measures nothing: eight green jobs on a
 review that changed a paragraph would read as eight shards gated. A pull request also gets a
 concurrency group of its own, keyed on the pull request rather than on the run: a review cannot be
-cancelled by — or wait hours behind — the nightly measurement of the same shard, and a second push
+cancelled by — or wait hours behind — the scheduled measurement of the same shard, and a second push
 cancels its own predecessor on the same shard instead of queueing behind it. That last part was learned
 the hard way on 2026-12-13: two pushes to one pull request put `domain-operations` in one group, the
 older held it for 50 minutes, and the newer job waited as "queued" with no runner until the older
-finished, so the flag now cancels on a pull request and stays false for the nightly and for dispatches.
+finished, so the flag now cancels on a pull request and stays false for the scheduled run and for dispatches.
 
 The lists in `mutation/trials/` are the evidence behind every "pinned" claim above, and nothing ran them
 once they were written. `.github/workflows/mutation-trials-scheduled.yml` runs
-`scripts/mutation-trials.sh` nightly at 03:47 UTC and on demand: every list in the directory, one mutant
+`scripts/mutation-trials.sh` every Friday at 03:47 UTC and on demand: every list in the directory, one mutant
 at a time, each against the file, project and control its own header names. A row that survives — or a
 control class that stops passing — fails the run, and each row is bounded: ten minutes, `TRIAL_TIMEOUT`, so
 a test host that never answers reports `TIMEOUT` and fails its row instead of holding the job until its
@@ -1045,14 +1047,13 @@ repository token:
   one issue for that workflow. A later success closes the issue. It watches `mutation`,
   `mutation-trials-scheduled`, `browser-test-scheduled`, `dependency-audit-scheduled`,
   `hybrid-scale-scheduled`, `restore-drill-scheduled`, `local-rehearsals-scheduled` and `codeql`.
-- A daily 07:17 UTC watchdog checks that each scheduled workflow on the watch list, `nightly-alert.yml`
-  included, has a recent successful scheduled run. It also checks the TLS certificates of
+- An on-demand watchdog (`workflow_dispatch`) checks that each scheduled workflow on the watch list
+  has a recent successful scheduled run. It also checks the TLS certificates of
   `RMA_WEB_HOST` and `RMA_MCP_HOST` when those repository variables are set, and the local drill
   pass record in `progress.md`.
-- The watchdog watches itself. `nightly-alert.yml` is on its own check list, and a failed watchdog
-  run reports itself from a step in the same workflow. It does not use `workflow_run` for itself,
-  because that would start another run after each failure and could loop. A successful watchdog run
-  clears both its failed-run issue and its own missing-run issue.
+- The watchdog reports its own failures. A failed watchdog run reports itself from a step in the
+  same workflow, because `workflow_run` for itself would start another run after each failure and
+  could loop. A successful dispatch clears that issue.
 - **Optional webhook.** Set the repository secret `RMA_ALERT_WEBHOOK_URL` to the same Alertmanager
   webhook receiver the host alerts use. Opening a new issue then also posts one Alertmanager-shaped
   payload (alertname `RmaNightlyAlert`, status `firing`), and closing an open issue posts a

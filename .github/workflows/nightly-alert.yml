@@ -5,11 +5,10 @@ name: nightly-alert
 # own token and needs no external service:
 #   - after a scheduled run, it opens or updates one issue per failed, timed-out or cancelled
 #     workflow, and closes that issue when the workflow succeeds again;
-#   - on its own daily schedule, it checks that every scheduled workflow has a recent successful
+#   - when dispatched by hand, it checks that every scheduled workflow has a recent successful
 #     scheduled run and opens an issue when one is missing or stale, and checks the TLS
 #     certificates of RMA_WEB_HOST and RMA_MCP_HOST when those repository variables are set.
-#   - the watchdog watches itself: nightly-alert.yml is one of the schedules it checks, and the
-#     watchdog job reports its own failed run as an issue from a step in this workflow. It does not
+#   - the watchdog reports its own failed run as an issue from a step in this workflow. It does not
 #     list itself under workflow_run, because watching itself would start another run on every
 #     failure and could loop.
 # The logic lives in scripts/nightly-alert.sh so the tests can run it against a local GitHub stub.
@@ -25,9 +24,9 @@ on:
       - local-rehearsals-scheduled
       - codeql
     types: [completed]
-  schedule:
-    # 07:17 UTC, after the nightly jobs and the Monday audit have had time to finish.
-    - cron: "17 7 * * *"
+  # No schedule of its own any more: the daily 07:17 UTC watchdog was one more run a day for a
+  # question a person can ask with `workflow_dispatch`. A failed scheduled run still alerts here,
+  # because `workflow_run` starts this workflow when one finishes.
   workflow_dispatch:
 
 permissions:
@@ -57,8 +56,10 @@ jobs:
         run: bash ./scripts/nightly-alert.sh run "${{ github.event.workflow_run.conclusion }}"
 
   watchdog:
-    # A schedule that stopped running produces no completed run, so workflow_run never sees it.
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # On demand only: dispatch this workflow to check for a scheduled workflow whose newest successful
+    # scheduled run is older than its limit. A schedule that stopped running produces no completed run,
+    # so workflow_run never sees it; without the cron, this job is started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -70,16 +71,13 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           RMA_WEB_HOST: ${{ vars.RMA_WEB_HOST }}
           RMA_MCP_HOST: ${{ vars.RMA_MCP_HOST }}
-          # The watchdog skips its own stale check on a scheduled run, because this job's clear
-          # step owns that recovery; a manual run still checks the schedule itself.
-          EVENT_NAME: ${{ github.event_name }}
           RMA_ALERT_WEBHOOK_URL: ${{ secrets.RMA_ALERT_WEBHOOK_URL }}
         run: bash ./scripts/nightly-alert.sh watchdog
 
-      # Only a scheduled run clears the issues: a manual run can succeed while the scheduled runs
-      # are still failing, and must not close the alert an operator still needs.
+      # The watchdog runs only when dispatched by hand, so a successful dispatch is the recovery
+      # signal and closes the failure issue an earlier dispatch opened.
       - name: Clear the watchdog failure issue after a successful run
-        if: ${{ success() && github.event_name == 'schedule' }}
+        if: ${{ success() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

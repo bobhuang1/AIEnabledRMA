@@ -243,10 +243,10 @@ you have one of those; what must stay is that every alert reaches a person.
 
 Scheduled GitHub workflows use the same goal without an Alertmanager:
 `.github/workflows/nightly-alert.yml` and `scripts/nightly-alert.sh` open or comment on one issue
-per failed, timed-out or cancelled scheduled workflow, close it on recovery, and run a daily 07:17 UTC watchdog for missing
-or stale successful runs, including the weekly CodeQL scan. The watchdog also checks `nightly-alert.yml` itself. A failed
-watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes both that issue and
-its own missing-run issue; it does not use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token, plus an optional `RMA_ALERT_WEBHOOK_URL` repository secret: when it is set, opening an issue also posts one Alertmanager-shaped payload (alertname `RmaNightlyAlert`, `firing`) to that receiver and closing an open issue posts a `resolved` one. A URL that is not a real https URL, or a failed post, is a warning and does not stop the issue. Host-side backup alerts also skip
+per failed, timed-out or cancelled scheduled workflow, close it on recovery, and provide an on-demand
+watchdog (`workflow_dispatch`) for missing or stale successful runs, including the weekly CodeQL scan. A failed
+watchdog run opens or updates its own issue from a step in the same workflow, and a successful run closes it;
+the workflow does not use `workflow_run` for itself, so a failure cannot start a loop. They use only the repository token, plus an optional `RMA_ALERT_WEBHOOK_URL` repository secret: when it is set, opening an issue also posts one Alertmanager-shaped payload (alertname `RmaNightlyAlert`, `firing`) to that receiver and closing an open issue posts a `resolved` one. A URL that is not a real https URL, or a failed post, is a warning and does not stop the issue. Host-side backup alerts also skip
 Alertmanager: the backup, freshness, disk-space, retention-check and reconcile services carry `OnFailure=rma-alert@%n.service`, which runs
 `scripts/alert-webhook.sh` and posts an Alertmanager-shaped payload to the https receiver in
 `/etc/aienabledrma/alert.env` (copy `deploy/alert.env.example`, root:rma mode 640). The freshness timer checks
@@ -539,7 +539,7 @@ $COMPOSE logs proxy --since 720h | grep -iE 'certificate|renew' | tail -10
 Run the same `openssl` command for `$RMA_MCP_HOST`. The RAG host has no certificate: it is
 internal only, and the Caddyfile does not publish it.
 
-The daily `nightly-alert` watchdog also checks the end dates of `RMA_WEB_HOST` and `RMA_MCP_HOST`
+The `nightly-alert` watchdog, when dispatched by hand, also checks the end dates of `RMA_WEB_HOST` and `RMA_MCP_HOST`
 when the repository variables of the same names are set. It runs `scripts/cert-expiry-check.sh` and
 opens one issue, `TLS certificate expiring or unreadable`, when a certificate has 14 days or fewer
 left, is expired or cannot be read. The issue closes when both certificates are valid again. Set
@@ -833,7 +833,7 @@ scripts/alert-webhook.sh rma-route-test.service
 ```
 
 Set the GitHub repository variables `RMA_WEB_HOST` and `RMA_MCP_HOST` to the same two host names
-so the nightly watchdog watches their certificate expiry (see "4. Renew the TLS certificate").
+so the watchdog watches their certificate expiry (see "4. Renew the TLS certificate").
 Optionally set the repository secret `RMA_ALERT_WEBHOOK_URL` so the nightly alert issues also
 reach the alert receiver (see "Route an alert").
 
@@ -1125,7 +1125,7 @@ matching scheduled workflow (`local-rehearsals-scheduled`, `restore-drill-schedu
 drill script, the word `passed` and the run URL, for example
 ``- `scripts/restore-drill.sh` passed in <run-url>.``; `scripts/handover-status.sh` then lists that
 entry as the latest pass. A pass older than 30 days with no green scheduled run is a drill to run
-again. The daily `nightly-alert` watchdog opens an issue when
+again. The `nightly-alert` watchdog, when dispatched by hand, opens an issue when
 a drill pass in `progress.md` is missing or older than 30 days, and closes it when a fresh pass is
 recorded.
 
