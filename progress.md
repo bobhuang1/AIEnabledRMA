@@ -7171,3 +7171,28 @@ work is committed on the local branch and not pushed.
   comparison. The wrapper deleted the download after the run.
 - **Cleanup.** After both runs, no gate or restore containers and no gate lock were left behind.
 
+### 2027-01-01 (review fixes and full gate attempt on fix/mutation-survivors)
+
+- **Review fixes.** `scripts/mutation-summary.sh` now prints "at the pinned Stryker <version>" in its
+  README template and says "1 survivor" when one survivor is allowed. `README.md` shows the
+  optional `[measured-date]` argument. `MutationGateTests` checks the printed survivor keys, the
+  Stryker phrase and the singular wording, and adds
+  `The_summary_readme_template_passes_the_budget_wording_check` to pin the zero-survivor sentence
+  (commit `1e6f49a`).
+- **Focused run.** `MutationGateTests` passed 65 of 65 in a throwaway SDK container against its own
+  PostgreSQL container. The summary script output on `artifacts/mutation-rerun1` and
+  `artifacts/mutation-rerun2` matches the README paragraphs for `domain-webhooks` and
+  `domain-policy`. `scripts/check-line-endings.sh` passed (574 tracked files).
+- **Full gate attempt.** `./scripts/with-age.sh ./scripts/verify-all.sh suite secrets auth images
+  restore` exited 1 in 3,687 s (log `artifacts/verify-all-20270101T215317Z-22157.log`) while other
+  projects' containers kept host CPU near 100% (`ibegames-gate-26971`, `omniretail-e2e-pg-45974`,
+  `omniretail-db`). The suite failed in two shards: shard 1 had 212 passed and 4
+  `BrowserChatTests` timeouts (`/health/ready` did not answer within 90 seconds, or the test
+  exceeded its 300000 ms limit); shard 3 had 350 passed and 11 `PublishLayoutTests` failures
+  because the shared publish of Web, Rag and Mcp did not finish within 20 minutes. Shard 2 passed
+  576 tests and shard 4 passed 351 tests (1,504 total, 1,489 passed, 15 failed). Because the suite
+  failed first, `secrets`, `auth`, `images` and `restore` did not run in this attempt. The earlier
+  full pass on `3afd150` in the entry above remains the last complete pass; the changes after it
+  are a helper template, README wording and tests.
+- **Cleanup.** No gate containers or gate lock were left behind, and the age download was deleted.
+
