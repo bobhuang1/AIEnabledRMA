@@ -598,7 +598,8 @@ public sealed class NightlyAlertWorkflowTests
             // 2026-12-16T07:17:00Z.
             const long now = 1797405420;
             const string fresh = "2026-12-16T03:30:00Z";
-            const string stale = "2026-12-14T03:30:00Z";
+            // Six days old: older than the 120-hour limit the twice-weekly mutation gate gets.
+            const string stale = "2026-12-10T03:30:00Z";
             foreach (var name in ScheduledWorkflows)
             {
                 github.Runs[$"{name}.yml"] = [new FakeRun(fresh, $"https://github.com/owner/repo/actions/runs/{name}")];
