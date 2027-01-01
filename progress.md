@@ -7087,3 +7087,13 @@ work is committed on the local branch and not pushed.
   defaults does not inherit the runner's pull-request values. With those variables set, focused
   `ReleaseEvidenceTests` passed 15 of 15.
 
+### 2026-12-31 (merged main tip gate: suite and secrets)
+
+- Ran `./scripts/verify-all.sh suite secrets` on the merged main tip `5b9edab` ("Merge pull
+  request #28 from follow-ups-9") after the host load from another project's gate dropped.
+- **Result: exit 0 in 798 s** (log `artifacts/verify-all-20261231T234058Z-411.log`). All four
+  test shards passed: 216, 552, 361 and 351 tests (1,480 total, none skipped). The EF model
+  check and dependency audit passed with no vulnerable packages. The secret scan found no
+  leaks after scanning 547 commits. The lock, shard containers, network and copied tree were
+  removed.
+
