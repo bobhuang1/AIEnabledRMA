@@ -7146,3 +7146,28 @@ work is committed on the local branch and not pushed.
   leaks after scanning 547 commits. The lock, shard containers, network and copied tree were
   removed.
 
+### 2027-01-01 (full gate on fix/mutation-survivors)
+
+- **Run.** Ran `./scripts/verify-all.sh suite secrets auth images restore` on branch
+  `fix/mutation-survivors` at `3afd150` with a clean worktree and the local stack healthy. The
+  command exited 1 in 1,607 s (log `artifacts/verify-all-20270101T204802Z-1000.log`).
+- **Steps that passed.**
+  - `suite`: the line-ending and script-mode check passed (574 tracked files); the build had 0
+    warnings; the EF model check found no pending changes; all four test shards passed with 216,
+    575, 361 and 351 tests (1,503 total, none skipped); the dependency audit found no vulnerable
+    packages.
+  - `secrets`: gitleaks scanned 550 commits and found no leaks.
+  - `auth`: the realm import, client-credentials, refusal, operator sign-in, preflight and PKCE
+    checks all passed.
+  - `images`: the three images built and passed their boot checks with the `3afd150` label, the
+    production pack resolved, every alert rule fired, and the proxy check passed both HTTPS routes.
+- **Step that failed: `restore`.** The drill stopped at its first check because `age` and
+  `age-keygen` were not on PATH. This is a missing host tool, not a code defect; the script prints
+  the `scripts/with-age.sh` command that supplies it.
+- **Restore rerun with the wrapper.** `./scripts/with-age.sh ./scripts/verify-all.sh restore`
+  downloaded age v1.4.0 (windows-amd64), verified its SHA-256, and passed (exit 0 in 152 s, log
+  `artifacts/verify-all-20270101T211520Z-891.log`): all 18 restore-drill checks passed, including
+  the encrypted off-host fetch, restore into a scratch database, migration and row-count
+  comparison. The wrapper deleted the download after the run.
+- **Cleanup.** After both runs, no gate or restore containers and no gate lock were left behind.
+
