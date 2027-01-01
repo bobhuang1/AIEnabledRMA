@@ -406,14 +406,52 @@ public sealed class MutationGateTests
         {
             var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
 
+            var stryker = JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement
+                .GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("version").GetString();
+
             Assert.True(exit == 0, $"{output}{error}");
             Assert.Contains("mutants=3", output, StringComparison.Ordinal);
             Assert.Contains("detected=2", output, StringComparison.Ordinal);
             Assert.Contains("survivors=1", output, StringComparison.Ordinal);
             Assert.Contains("noCoverage=0", output, StringComparison.Ordinal);
             Assert.Contains("measured=2026-12-31", output, StringComparison.Ordinal);
+            Assert.Contains("survivingMutants:", output, StringComparison.Ordinal);
+            Assert.Contains("  src/A.cs:2:1:Equality:r1", output, StringComparison.Ordinal);
+            Assert.Contains($"at the pinned Stryker {stryker}", output, StringComparison.Ordinal);
+            Assert.Contains("with 1 survivor allowed", output, StringComparison.Ordinal);
             Assert.Contains(
                 "**3 mutants tested, 2 detected (1 of them by timing out), 1 surviving and none that no test executed**",
+                output,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The README sentence template has to carry every phrase the budget wording check requires, so a
+    /// budget copied from the tool passes the same test a hand-written paragraph does.
+    /// </summary>
+    [Fact]
+    public void The_summary_readme_template_passes_the_budget_wording_check()
+    {
+        var first = LineTree("first", "Killed", "Killed");
+        var second = LineTree("second", "Killed", "Killed");
+        var stryker = JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement
+            .GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("version").GetString();
+
+        try
+        {
+            var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
+
+            Assert.True(exit == 0, $"{output}{error}");
+            Assert.Contains(
+                $"`privacy` is measured on 2026-12-31 from two runs of its own at the pinned Stryker {stryker} "
+                + "whose reports agree mutant for mutant: **2 mutants tested, 2 detected, none surviving and "
+                + "none that no test executed**. Its budget is therefore 2 mutants with no survivors allowed.",
                 output,
                 StringComparison.Ordinal);
         }

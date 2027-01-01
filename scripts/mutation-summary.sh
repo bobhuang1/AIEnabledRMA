@@ -75,9 +75,13 @@ if [ "$survived" -eq 0 ]; then
     allowed_words="no survivors"
 else
     surviving_words="$survived surviving"
-    allowed_words="$survived survivors"
+    if [ "$survived" -eq 1 ]; then
+        allowed_words="1 survivor"
+    else
+        allowed_words="$survived survivors"
+    fi
 fi
 
 printf 'readme:\n'
-printf '`%s` is measured on %s from two runs of its own whose reports agree mutant for mutant: **%s mutants tested, %s detected%s, %s and none that no test executed**. Its budget is therefore %s mutants with %s allowed.\n' \
-    "$PROJECT" "$MEASURED" "$mutants" "$detected" "$timed_out" "$surviving_words" "$mutants" "$allowed_words"
+printf '`%s` is measured on %s from two runs of its own at the pinned Stryker %s whose reports agree mutant for mutant: **%s mutants tested, %s detected%s, %s and none that no test executed**. Its budget is therefore %s mutants with %s allowed.\n' \
+    "$PROJECT" "$MEASURED" "${STRYKER:-unknown}" "$mutants" "$detected" "$timed_out" "$surviving_words" "$mutants" "$allowed_words"

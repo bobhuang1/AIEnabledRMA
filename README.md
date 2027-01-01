@@ -594,9 +594,10 @@ scripts/mutation-report.pl compare <first> <second> <project>` reads two directo
 was detected on one run and survived or went unexecuted on the other; rows Stryker created and never
 ran are counted apart rather than compared, because they are not part of the population a budget
 describes. It exits non-zero on any difference, which is the point a budget may be written from.
-`scripts/mutation-summary.sh <first> <second> <project>` runs that comparison and prints the
-baseline counts, the surviving mutant keys and a README sentence template for the project, so a budget is
-copied from the two reports instead of added up by hand. It reads both reports once through
+`scripts/mutation-summary.sh <first> <second> <project> [measured-date]` runs that comparison and prints
+the baseline counts, the surviving mutant keys and a README sentence template for the project, so a
+budget is copied from the two reports instead of added up by hand. The measured date defaults to today
+in UTC. It reads both reports once through
 `perl scripts/mutation-report.pl summary <first> <second> <project>`, and its timeout count comes
 from the first report because agreement compares detection class, not timeout status.
 
