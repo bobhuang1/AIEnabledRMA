@@ -406,8 +406,7 @@ public sealed class MutationGateTests
         {
             var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
 
-            var stryker = JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement
-                .GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("version").GetString();
+            var stryker = PinnedStrykerVersion();
 
             Assert.True(exit == 0, $"{output}{error}");
             Assert.Contains("mutants=3", output, StringComparison.Ordinal);
@@ -440,20 +439,26 @@ public sealed class MutationGateTests
     {
         var first = LineTree("first", "Killed", "Killed");
         var second = LineTree("second", "Killed", "Killed");
-        var stryker = JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement
-            .GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("version").GetString();
-
         try
         {
             var (exit, output, error) = RunSummary(first, second, "privacy", "2026-12-31");
 
             Assert.True(exit == 0, $"{output}{error}");
-            Assert.Contains(
-                $"`privacy` is measured on 2026-12-31 from two runs of its own at the pinned Stryker {stryker} "
-                + "whose reports agree mutant for mutant: **2 mutants tested, 2 detected, none surviving and "
-                + "none that no test executed**. Its budget is therefore 2 mutants with no survivors allowed.",
-                output,
-                StringComparison.Ordinal);
+
+            var start = output.IndexOf("`privacy` is measured", StringComparison.Ordinal);
+
+            Assert.True(start >= 0, $"the summary printed no README template: {output}");
+
+            // The template goes through the same phrase checks as a hand-written README paragraph,
+            // so a phrase added to those checks fails here until the template carries it too.
+            AssertBudgetWording(
+                Regex.Replace(output[start..], @"\s+", " "),
+                "privacy",
+                mutants: 2,
+                survivors: 0,
+                PinnedStrykerVersion(),
+                "is measured on 2026-12-31",
+                "Its budget is therefore 2 mutants with no survivors allowed.");
         }
         finally
         {
@@ -636,12 +641,11 @@ public sealed class MutationGateTests
     {
         var manifest = JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement;
 
-        var stryker = manifest.GetProperty("tools").GetProperty("dotnet-stryker");
-
         // A floating mutation tool changes the number this gate compares, which would make a red
         // nightly indistinguishable from a tool upgrade.
-        Assert.Matches(@"^\d+\.\d+\.\d+$", stryker.GetProperty("version").GetString()!);
-        Assert.False(stryker.GetProperty("rollForward").GetBoolean());
+        Assert.Matches(@"^\d+\.\d+\.\d+$", PinnedStrykerVersion());
+        Assert.False(
+            manifest.GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("rollForward").GetBoolean());
     }
 
     /// <summary>
@@ -1891,6 +1895,25 @@ public sealed class MutationGateTests
         var end = readme.IndexOf("\n\n", start, StringComparison.Ordinal);
         var paragraph = Regex.Replace(readme[start..(end < 0 ? readme.Length : end)], @"\s+", " ");
 
+        AssertBudgetWording(paragraph, project, mutants, survivors, stryker!, readmePhrases);
+    }
+
+    /// <summary>
+    /// The phrases every measured budget paragraph has to carry, so a README paragraph and the
+    /// summary script's template are held to one check instead of two that can drift apart.
+    /// </summary>
+    private static void AssertBudgetWording(
+        string paragraph,
+        string project,
+        int mutants,
+        int survivors,
+        string stryker,
+        params string[] phrases)
+    {
+        Assert.Contains($"`{project}` is measured", paragraph, StringComparison.Ordinal);
+        Assert.Contains("from two consecutive runs of its own", paragraph, StringComparison.Ordinal);
+        Assert.Contains("whose reports agree mutant for mutant", paragraph, StringComparison.Ordinal);
+        Assert.Contains($"at the pinned Stryker {stryker}", paragraph, StringComparison.Ordinal);
         Assert.Contains(
             $"{mutants} mutants tested, {mutants - survivors} detected",
             paragraph,
@@ -1900,13 +1923,20 @@ public sealed class MutationGateTests
             paragraph,
             StringComparison.Ordinal);
         Assert.Contains("none that no test executed", paragraph, StringComparison.Ordinal);
-        Assert.Contains($"at the pinned Stryker {stryker}", paragraph, StringComparison.Ordinal);
 
-        foreach (var phrase in readmePhrases)
+        foreach (var phrase in phrases)
         {
             Assert.Contains(phrase, paragraph, StringComparison.Ordinal);
         }
     }
+
+    /// <summary>
+    /// The Stryker version the tool manifest pins, read once so the tests that need it cannot
+    /// disagree about where it is stored.
+    /// </summary>
+    private static string PinnedStrykerVersion() =>
+        JsonDocument.Parse(RepositoryText(".config", "dotnet-tools.json")).RootElement
+            .GetProperty("tools").GetProperty("dotnet-stryker").GetProperty("version").GetString()!;
 
     /// <summary>
     /// Reports under a tree of their own, one per project, as a run's copies are laid out.

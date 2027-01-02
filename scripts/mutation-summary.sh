@@ -83,5 +83,5 @@ else
 fi
 
 printf 'readme:\n'
-printf '`%s` is measured on %s from two runs of its own at the pinned Stryker %s whose reports agree mutant for mutant: **%s mutants tested, %s detected%s, %s and none that no test executed**. Its budget is therefore %s mutants with %s allowed.\n' \
+printf '`%s` is measured on %s from two consecutive runs of its own at the pinned Stryker %s whose reports agree mutant for mutant: **%s mutants tested, %s detected%s, %s and none that no test executed**. Its budget is therefore %s mutants with %s allowed.\n' \
     "$PROJECT" "$MEASURED" "${STRYKER:-unknown}" "$mutants" "$detected" "$timed_out" "$surviving_words" "$mutants" "$allowed_words"

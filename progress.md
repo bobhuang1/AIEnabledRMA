@@ -7196,3 +7196,21 @@ work is committed on the local branch and not pushed.
   are a helper template, README wording and tests.
 - **Cleanup.** No gate containers or gate lock were left behind, and the age download was deleted.
 
+### 2027-01-02 (full gate pass on fix/mutation-survivors)
+
+- **Full gate.** `./scripts/with-age.sh ./scripts/verify-all.sh suite secrets auth images
+  restore` exited 0 in 2,489 s (started 2027-01-02T02:33:17Z; log
+  `artifacts/verify-all-20270102T023326Z-68335.log`). The run used the working tree at base commit
+  `1018854` with the uncommitted review fixes to `scripts/mutation-summary.sh` and
+  `tests/AIEnabledRma.Tests/MutationGateTests.cs`. Host CPU load fell from 82% to 58% before the
+  run started, and the other projects' containers were gone.
+- **suite.** All four shards passed: shard 1 passed 216, shard 2 passed 576, shard 3 passed 361,
+  shard 4 passed 351 (1,504 total, 0 failed, 0 skipped). The build, EF model check, line-ending
+  check and dependency audit also passed.
+- **secrets.** gitleaks scanned 553 commits (9.46 MB) and found no leaks.
+- **auth.** All checks passed (realm import, both flows and the refused tokens).
+- **images.** All checks passed (image builds, labels at `1018854`, corpus hosts, production web).
+- **restore.** All 18 restore-drill checks passed, using the age supplied by `scripts/with-age.sh`.
+- **Cleanup.** No gate containers or gate lock were left behind, and the age download was deleted.
+  The local `aienabledrma-keycloak` container was left healthy.
+
