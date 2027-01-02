@@ -718,8 +718,17 @@ public sealed class BrowserChatTests : IAsyncLifetime
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
 
+            // Under CPU contention the host took longer than 90 seconds to answer /health/ready
+            // (2027-01-01 full gate), so the default wait is 180 s and RMA_BROWSER_START_TIMEOUT_SECONDS
+            // overrides it on a slower host.
+            var startSeconds = int.TryParse(
+                Environment.GetEnvironmentVariable("RMA_BROWSER_START_TIMEOUT_SECONDS"),
+                out var configured) && configured > 0
+                ? configured
+                : 180;
+
             using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            var deadline = DateTime.UtcNow.AddSeconds(90);
+            var deadline = DateTime.UtcNow.AddSeconds(startSeconds);
 
             while (DateTime.UtcNow < deadline)
             {
@@ -749,7 +758,7 @@ public sealed class BrowserChatTests : IAsyncLifetime
                 await Task.Delay(250, cancellationToken);
             }
 
-            Assert.Fail($"the Web host did not answer /health/ready within 90 seconds:{Environment.NewLine}{Tail()}");
+            Assert.Fail($"the Web host did not answer /health/ready within {startSeconds} seconds:{Environment.NewLine}{Tail()}");
         }
 
         private void Capture(string? line)

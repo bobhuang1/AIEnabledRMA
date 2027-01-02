@@ -2,6 +2,18 @@
 
 Monitor for [plan.md](plan.md). One row per workstream; the log below records what landed and what proved it.
 
+## Index
+
+- [How the evidence was produced](#how-the-evidence-was-produced)
+- [Status](#status)
+- [Log](#log) — oldest entries first. Newest entries:
+  - [2027-01-02 full gate pass on fix/mutation-survivors](#2027-01-02-full-gate-pass-on-fixmutation-survivors)
+  - [2027-01-02 follow-ups after the full gate](#2027-01-02-follow-ups-after-the-full-gate)
+  - [2027-01-01 full gate on fix/mutation-survivors](#2027-01-01-full-gate-on-fixmutation-survivors)
+  - [2026-12-31 mutation budgets: domain-policy and domain-webhooks](#2026-12-31-mutation-budgets-domain-policy-and-domain-webhooks)
+- Gate logs under `artifacts/` have a cleanup rule: `scripts/prune-artifacts.sh` lists old logs, and
+  `--delete` removes them. It keeps the newest 10 and every log named in this file.
+
 ## How the evidence was produced
 
 Every number below comes from the gate scripts, not from a hand-run `dotnet test`. They are the same
@@ -7213,4 +7225,54 @@ work is committed on the local branch and not pushed.
 - **restore.** All 18 restore-drill checks passed, using the age supplied by `scripts/with-age.sh`.
 - **Cleanup.** No gate containers or gate lock were left behind, and the age download was deleted.
   The local `aienabledrma-keycloak` container was left healthy.
+
+### 2027-01-02 (follow-ups after the full gate)
+
+- **Verified changes committed and pushed.** Commit `d546f37` carries the shared budget wording helper,
+  the consecutive-runs template wording and the recorded full gate pass; pushed to
+  `origin/fix/mutation-survivors`.
+- **Gate tree record.** `scripts/verify-all.sh` now prints the commit, the tree state (clean or
+  dirty with its changed path count) and a checksum of the working-tree files at the start of every
+  run, so a log can no longer name a commit that did not contain the code it tested.
+- **Gate timing and load.** Each step prints the host load (`/proc/loadavg` on Linux, CPU load on
+  Windows) and the time the previous step took; the log ends with the last step time and wall time.
+  `BrowserChatTests` waits 180 s for `/health/ready` by default (was 90 s) and
+  `PublishLayoutFixture` waits 30 minutes by default (was 20); `RMA_BROWSER_START_TIMEOUT_SECONDS` and
+  `RMA_PUBLISH_TIMEOUT_MINUTES` override them. Those two waits were what failed under CPU load on
+  2027-01-01.
+- **Auth gate runs in its own stack.** `scripts/verify-auth.sh` defaults to
+  `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate`, `POSTGRES_DATA_DIR=./data/pgdata-auth-gate` and ports
+  18080/15080/15432, so it no longer recreates or stops the development stack. Verified with
+  `./scripts/verify-auth.sh`: exit 0, 84 checks passed, all in the auth-gate project; the development
+  `aienabledrma-keycloak` container stayed up and healthy. The auth-gate containers and data
+  directory were removed after the run.
+- **Budget wording for every shard.** A new test,
+  `Every_budget_paragraph_matches_its_baseline_counts_and_survivor_wording`, reads the README
+  paragraph of all nine `mutation/baseline.json` projects and checks the mutant count, survivor
+  wording and no-test-executed phrase. The stricter template check remains on `domain-policy` and
+  `domain-webhooks`.
+- **Local compose healthchecks.** `keycloak` now checks the imported realm's discovery document
+  returns 200 instead of only opening TCP port 8080; `mcp-http` has a `/health` healthcheck. Compose
+  config validates, and the Keycloak probe command returned 200 on the running container.
+- **Owner-blocked items still blocked.** The real-provider eval, the Dataverse tenant import and the
+  Stripe test-mode run need owner accounts, keys or tenant data that are not on this host; they were
+  not run.
+- **Name-pass default decided.** `README.md` records the 2027-01-02 decision to keep
+  `Privacy:NamePass:Enabled` off by default, based on the measured 6 of 6 cue-less names masked,
+  zero extra placeholders on seven statements with no person, one extra completion per triage and
+  the 986 MB model the pack does not carry. No live model run was done this round; the local Ollama
+  container has no model pulled.
+- **Fast pre-push check.** `scripts/pre-push.sh [base]` runs line endings, shell syntax,
+  `git diff --check`, a locked SDK build and the tests the diff reaches, using
+  `scripts/mutation-touched.sh` for the mutation mapping; browser, publish-layout, scale and live
+  database tests stay in the full gate. Verified with `bash scripts/pre-push.sh HEAD~1`: exit 0,
+  build succeeded, 99 tests passed.
+- **Progress index and log cleanup.** `progress.md` has an index; `scripts/prune-artifacts.sh` lists
+  old gate logs and removes them with `--delete`, keeping the newest 10 and every log named in
+  `progress.md`. A dry run listed 17 logs to remove and 46 to keep; nothing was deleted.
+- **Checks.** Focused Docker run of `MutationGateTests`, `GateScriptTests`,
+  `DevelopmentComposeTests`, `AuthRunbookTests`, `RealmGateClientTests`,
+  `ProductionPackReadinessTests`, `KeycloakBrowserClientTests` and `ComposeImagePinTests`:
+  127 passed, 0 failed, 0 skipped (exit 0). `scripts/check-line-endings.sh` passed (576 tracked
+  files) and `git diff --check` passed. The full gate was not rerun after these changes.
 

@@ -31,6 +31,28 @@ public sealed class DevelopmentComposeTests
     }
 
     [Fact]
+    public void The_local_identity_provider_and_transport_probe_readiness_not_just_the_port()
+    {
+        var compose = RepositoryFile("docker-compose.yml");
+
+        // Keycloak's healthcheck asks for the imported realm's discovery document, so a healthy
+        // container means the realm answered and not only that the port accepted a connection.
+        var keycloak = ComposeService(compose, "keycloak");
+
+        Assert.Contains("healthcheck:", keycloak, StringComparison.Ordinal);
+        Assert.Contains("/realms/aienabledrma/.well-known/openid-configuration", keycloak, StringComparison.Ordinal);
+        Assert.Contains("grep -q \"^HTTP/1.1 200\"", keycloak, StringComparison.Ordinal);
+
+        // The transport had no healthcheck at all; /health answers 200 without a token.
+        var mcp = ComposeService(compose, "mcp-http");
+
+        Assert.Contains("healthcheck:", mcp, StringComparison.Ordinal);
+        Assert.Contains("GET /health HTTP/1.1", mcp, StringComparison.Ordinal);
+        Assert.Contains("grep -q \"^HTTP/1.1 200\"", mcp, StringComparison.Ordinal);
+        Assert.Contains("start_period: 20s", mcp, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_model_pull_is_documented_for_the_profile()
     {
         var readme = RepositoryFile("README.md");

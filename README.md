@@ -1047,10 +1047,11 @@ rules hold until someone changes the workflow on purpose:
   README line that names `OperatorAuth`'s settings, the base64 placeholder the example settings used to
   ship for `MCP_AUDIT_HASH_KEY`, and the synthetic trial-preflight values in `TrialPreflightTests.cs` - as
   regexes rather than path exclusions, so a real secret in any of them still fails.
-- **The auth gate can run beside a stack that already holds 8080, 5080 and 5432.** The compose container
-  names and the PostgreSQL directory follow `COMPOSE_PROJECT_NAME` and `POSTGRES_DATA_DIR` (defaults
-  unchanged), and `scripts/verify-auth.sh` derives its URLs from `KEYCLOAK_PORT`/`MCP_HTTP_PORT`; a separate
-  project on alternate ports with a fresh directory leaves the running stack alone.
+- **The auth gate runs in its own compose project.** `scripts/verify-auth.sh` defaults to
+  `COMPOSE_PROJECT_NAME=aienabledrma-auth-gate`, PostgreSQL directory `./data/pgdata-auth-gate` and
+  ports 18080/15080/15432, so it never recreates or stops the development stack on 8080/5080/5432.
+  `COMPOSE_PROJECT_NAME`, `POSTGRES_DATA_DIR`, `KEYCLOAK_PORT`, `MCP_HTTP_PORT` and `POSTGRES_PORT`
+  still override the defaults for a stack of your own.
 - **Local first.** `dotnet test` runs the whole suite against a local PostgreSQL in about four
   minutes; CI is a gate for what already passed locally, not the first place a change runs.
 
@@ -1409,6 +1410,13 @@ text without a model — the ingestion path, the detector's own probe — never 
 does not help, it stays out of the way: seven in-scope statements with no person in them (a platform name, the
 product and its serial, a fault code, a weekday, an order number, a place) came through with no extra
 placeholder, which is the measurement that found and removed a masked fault code.
+
+**Decision (2027-01-02): keep the model half off by default.** The measured benefit is 6 of 6
+cue-less names masked with `qwen2.5:1.5b-instruct`, and the measured false-mask result is zero on
+seven statements with no person in them. Each triage spends one more model completion, and the
+production pack carries no chat model, so a deployment must pull a 986 MB model to use it. A
+deployment that has that model and accepts the cost turns `Privacy:NamePass:Enabled` on; the
+switch stays opt-in until a deployment makes that choice.
 
 ## What the corpus is allowed to add
 

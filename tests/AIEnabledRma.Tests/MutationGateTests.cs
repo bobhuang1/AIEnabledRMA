@@ -1869,6 +1869,33 @@ public sealed class MutationGateTests
     }
 
     /// <summary>
+    /// Every budget in the file has a README paragraph that states its numbers, including the shards
+    /// whose older paragraphs do not use the current template. A budget cannot move without its
+    /// sentence moving, whichever form that sentence has.
+    /// </summary>
+    [Fact]
+    public void Every_budget_paragraph_matches_its_baseline_counts_and_survivor_wording()
+    {
+        var baseline = JsonDocument.Parse(RepositoryText("mutation", "baseline.json")).RootElement;
+        var projects = baseline.GetProperty("projects");
+
+        Assert.NotEmpty(projects.EnumerateObject());
+
+        foreach (var project in projects.EnumerateObject())
+        {
+            var entry = project.Value;
+            var mutants = entry.GetProperty("mutants").GetInt32();
+            var survivors = entry.GetProperty("survivors").GetInt32();
+
+            Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
+
+            var paragraph = ReadmeBudgetParagraph(project.Name);
+
+            AssertBudgetCounts(paragraph, project.Name, mutants, survivors);
+        }
+    }
+
+    /// <summary>
     /// Checks one shard's measured counts and its README paragraph together, so a budget update
     /// cannot move the JSON without moving the sentence that describes it.
     /// </summary>
@@ -1886,16 +1913,74 @@ public sealed class MutationGateTests
         Assert.Equal(0, entry.GetProperty("noCoverage").GetInt32());
 
         var stryker = entry.GetProperty("stryker").GetString();
+        var paragraph = ReadmeBudgetParagraph(project);
+
+        AssertBudgetWording(paragraph, project, mutants, survivors, stryker!, readmePhrases);
+    }
+
+    /// <summary>
+    /// The README paragraph that describes one shard's measured budget, whitespace folded to single
+    /// spaces so a line wrap does not change the answer.
+    /// </summary>
+    private static string ReadmeBudgetParagraph(string project)
+    {
         var readme = RepositoryText("README.md").ReplaceLineEndings("\n");
-        var heading = $"`{project}` is measured";
-        var start = readme.IndexOf(heading, StringComparison.Ordinal);
+        var start = -1;
+
+        // The newer paragraphs start "`project` is measured"; the privacy paragraph says
+        // "The privacy project is measured". Accept both forms of the heading.
+        foreach (var heading in new[] { $"`{project}` is measured", $"The {project} project is measured" })
+        {
+            start = readme.IndexOf(heading, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                break;
+            }
+        }
 
         Assert.True(start >= 0, $"README has no measurement paragraph for {project}");
 
         var end = readme.IndexOf("\n\n", start, StringComparison.Ordinal);
-        var paragraph = Regex.Replace(readme[start..(end < 0 ? readme.Length : end)], @"\s+", " ");
 
-        AssertBudgetWording(paragraph, project, mutants, survivors, stryker!, readmePhrases);
+        return Regex.Replace(readme[start..(end < 0 ? readme.Length : end)], @"\s+", " ");
+    }
+
+    /// <summary>
+    /// The counts and survivor wording every budget paragraph has to carry, in the two spellings the
+    /// README uses: digits and the small number words. Shared by the check for every budget and the
+    /// stricter check for the current template.
+    /// </summary>
+    private static void AssertBudgetCounts(string paragraph, string project, int mutants, int survivors)
+    {
+        Assert.True(
+            paragraph.Contains($"`{project}` is measured", StringComparison.Ordinal)
+            || paragraph.Contains($"The {project} project is measured", StringComparison.Ordinal),
+            $"the README paragraph for {project} does not start with its measured heading");
+        Assert.Matches(
+            new Regex(@"\b" + mutants.ToString(CultureInfo.InvariantCulture) + @"\s+(?:mutants tested|killed)\b"),
+            paragraph);
+
+        var word = survivors switch
+        {
+            0 => "none",
+            1 => "one",
+            2 => "two",
+            3 => "three",
+            4 => "four",
+            5 => "five",
+            6 => "six",
+            7 => "seven",
+            8 => "eight",
+            9 => "nine",
+            10 => "ten",
+            _ => survivors.ToString(CultureInfo.InvariantCulture),
+        };
+
+        Assert.True(
+            paragraph.Contains($"{word} surviving", StringComparison.Ordinal)
+            || paragraph.Contains($"{survivors} surviving", StringComparison.Ordinal),
+            $"the README paragraph for {project} does not say how many of {mutants} mutants survive");
+        Assert.Contains("none that no test executed", paragraph, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1910,7 +1995,7 @@ public sealed class MutationGateTests
         string stryker,
         params string[] phrases)
     {
-        Assert.Contains($"`{project}` is measured", paragraph, StringComparison.Ordinal);
+        AssertBudgetCounts(paragraph, project, mutants, survivors);
         Assert.Contains("from two consecutive runs of its own", paragraph, StringComparison.Ordinal);
         Assert.Contains("whose reports agree mutant for mutant", paragraph, StringComparison.Ordinal);
         Assert.Contains($"at the pinned Stryker {stryker}", paragraph, StringComparison.Ordinal);
@@ -1918,11 +2003,6 @@ public sealed class MutationGateTests
             $"{mutants} mutants tested, {mutants - survivors} detected",
             paragraph,
             StringComparison.Ordinal);
-        Assert.Contains(
-            survivors == 0 ? "none surviving" : $"{survivors} surviving",
-            paragraph,
-            StringComparison.Ordinal);
-        Assert.Contains("none that no test executed", paragraph, StringComparison.Ordinal);
 
         foreach (var phrase in phrases)
         {

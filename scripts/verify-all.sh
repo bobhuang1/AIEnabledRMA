@@ -83,7 +83,29 @@ mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null || true
 exec > >(tee "$LOG_PATH") 2>&1
 LOG_TEE_PID=$!
 
-step() { printf '\n== %s\n' "$1"; }
+# Host load is recorded with each step: a browser or publish timeout under CPU contention reads as a
+# code failure in the log, and the load beside it is what tells the two apart.
+host_load() {
+    if [ -r /proc/loadavg ]; then
+        awk '{print $1}' /proc/loadavg
+    elif command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average' 2>/dev/null | tr -d '\r'
+    elif command -v sysctl >/dev/null 2>&1; then
+        sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'
+    else
+        printf 'unknown'
+    fi
+}
+
+STEP_STARTED=""
+step() {
+    if [ -n "$STEP_STARTED" ]; then
+        printf 'previous step time: %s s\n' "$((SECONDS - STEP_STARTED))"
+    fi
+    STEP_STARTED=$SECONDS
+    printf '\n== %s\n' "$1"
+    printf '   host load: %s\n' "$(host_load)"
+}
 
 fail() { printf 'FAIL  %s\n        %s\n' "$1" "${2:-}" >&2; exit 1; }
 
@@ -130,6 +152,9 @@ cleanup() {
     # second run that took it earlier could lose its own containers to this cleanup.
     gate_release_lock "$LOCK_DIR"
 
+    if [ -n "$STEP_STARTED" ]; then
+        printf '\nlast step time: %s s\n' "$((SECONDS - STEP_STARTED))"
+    fi
     printf '\nwall time: %s s; log: %s\n' "$((SECONDS - START_SECONDS))" "$LOG_PATH"
     exec 1>&- 2>&-
     wait "$LOG_TEE_PID" 2>/dev/null || true
@@ -137,6 +162,24 @@ cleanup() {
 }
 
 trap cleanup EXIT
+
+# The commit and the working tree are two different facts: the suite copies the working tree, so a
+# green run on an uncommitted change names the commit it was based on and not the code it tested.
+step "checkout: commit, tree state and working-tree checksum"
+TREE_COMMIT=$(git rev-parse --verify HEAD 2>/dev/null || printf 'none')
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    TREE_STATE="dirty ($(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') changed path(s); the gates check the working tree)"
+else
+    TREE_STATE=clean
+fi
+TREE_CHECKSUM=$(
+    git ls-files -z --cached --others --exclude-standard 2>/dev/null \
+        | xargs -0 sha256sum 2>/dev/null \
+        | LC_ALL=C sort -k2 \
+        | sha256sum \
+        | cut -d' ' -f1
+)
+printf 'commit: %s\nstate: %s\nchecksum: %s\n' "$TREE_COMMIT" "$TREE_STATE" "${TREE_CHECKSUM:-unknown}"
 
 # The CI build-and-test checks, in the same order where both gates run them: restore, build, the
 # EF model check, the tests, the skip and "no tests ran" guards, and the dependency audit. The

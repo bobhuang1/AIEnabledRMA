@@ -109,6 +109,91 @@ public sealed class GateScriptTests
     }
 
     [Fact]
+    public void The_local_gate_records_the_tree_commit_state_and_checksum()
+    {
+        var script = Script("verify-all.sh");
+
+        // A green log named a commit it was based on while the suite ran uncommitted files, so the
+        // log now says both the commit and the state of the tree, with a checksum of its content.
+        Assert.Contains("step \"checkout: commit, tree state and working-tree checksum\"", script, StringComparison.Ordinal);
+        Assert.Contains("git rev-parse --verify HEAD", script, StringComparison.Ordinal);
+        Assert.Contains("git status --porcelain", script, StringComparison.Ordinal);
+        Assert.Contains("git ls-files -z --cached --others --exclude-standard", script, StringComparison.Ordinal);
+        Assert.Contains("commit: %s", script, StringComparison.Ordinal);
+        Assert.Contains("state: %s", script, StringComparison.Ordinal);
+        Assert.Contains("checksum: %s", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_local_gate_logs_step_times_and_host_load()
+    {
+        var script = Script("verify-all.sh");
+
+        // A browser or publish timeout under CPU contention read as a code failure in the log; the
+        // load and the time each step took are now beside the result.
+        Assert.Contains("host load: %s", script, StringComparison.Ordinal);
+        Assert.Contains("previous step time: %s s", script, StringComparison.Ordinal);
+        Assert.Contains("last step time: %s s", script, StringComparison.Ordinal);
+        Assert.Contains("/proc/loadavg", script, StringComparison.Ordinal);
+        Assert.Contains("Win32_Processor", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Old_gate_logs_have_a_cleanup_rule_that_keeps_recorded_evidence()
+    {
+        var script = Script("prune-artifacts.sh");
+
+        Assert.Contains("artifacts/verify-all-*.log", script, StringComparison.Ordinal);
+        Assert.Contains("KEEP=${KEEP:-10}", script, StringComparison.Ordinal);
+        Assert.Contains("grep -qF -- \"$base\" progress.md", script, StringComparison.Ordinal);
+        Assert.Contains("--delete", script, StringComparison.Ordinal);
+        Assert.Contains("use --delete to remove", script, StringComparison.Ordinal);
+
+        var runbook = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "mcp.md"));
+        Assert.Contains("./scripts/prune-artifacts.sh", runbook, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_fast_pre_push_check_runs_the_build_and_the_tests_a_diff_reaches()
+    {
+        var script = Script("pre-push.sh");
+
+        // The full gate is about 40 minutes. This check is not a gate: it runs the cheap rules, the
+        // locked build, and the tests the diff can reach, and says so.
+        Assert.Contains("not a gate", script, StringComparison.Ordinal);
+        Assert.Contains("./scripts/check-line-endings.sh", script, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", script, StringComparison.Ordinal);
+        Assert.Contains("bash -n", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet restore AIEnabledRma.slnx --locked-mode", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet build AIEnabledRma.slnx --no-restore -warnaserror", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet test tests/AIEnabledRma.Tests/AIEnabledRma.Tests.csproj --no-build", script, StringComparison.Ordinal);
+
+        // The mapping is the same one the pull-request mutation gate uses, not a second copy.
+        Assert.Contains("scripts/mutation-touched.sh", script, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName!~HybridScaleTests", script, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName!~BrowserChatTests", script, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName!~PublishLayoutTests", script, StringComparison.Ordinal);
+
+        var runbook = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "mcp.md"));
+        Assert.Contains("./scripts/pre-push.sh", runbook, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_auth_gate_runs_in_its_own_compose_project_and_ports_by_default()
+    {
+        var script = Script("verify-auth.sh");
+
+        // The gate used to reuse a running development stack and recreate its Keycloak container.
+        // Its own project, data directory and ports keep the gate away from that stack.
+        Assert.Contains("export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-aienabledrma-auth-gate}", script, StringComparison.Ordinal);
+        Assert.Contains("export POSTGRES_DATA_DIR=${POSTGRES_DATA_DIR:-./data/pgdata-auth-gate}", script, StringComparison.Ordinal);
+        Assert.Contains("KEYCLOAK_PORT=${KEYCLOAK_PORT:-18080}", script, StringComparison.Ordinal);
+        Assert.Contains("MCP_HTTP_PORT=${MCP_HTTP_PORT:-15080}", script, StringComparison.Ordinal);
+        Assert.Contains("POSTGRES_PORT=${POSTGRES_PORT:-15432}", script, StringComparison.Ordinal);
+        Assert.Contains("export KEYCLOAK_PORT MCP_HTTP_PORT POSTGRES_PORT", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_optional_shard_gate_prints_its_log_and_fails_on_a_failed_shard()
     {
         var script = Script("verify-all.sh");

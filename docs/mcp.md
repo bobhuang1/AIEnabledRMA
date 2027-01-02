@@ -33,6 +33,18 @@ runner and without a token for its logs:
 
 Each run prints its wall time and the path of its log at the end. Set `VERIFY_ALL_LOG` to keep the
 log at a path of your choice; the default is a new dated file under `artifacts/` (ignored by git).
+The log records the commit, whether the working tree was clean, a checksum of the files checked,
+the host load and the time each step took.
+
+`./scripts/pre-push.sh [base]` is a fast local check before a push: line endings, script syntax,
+`git diff --check`, a locked build in the SDK container, and the tests the diff can reach. It is not
+a gate: browser, publish-layout and scale tests are left to the full gate, and no database is
+started, so tests that need PostgreSQL skip.
+
+Old gate logs under `artifacts/` have a cleanup rule: `./scripts/prune-artifacts.sh` lists the
+gate logs it would remove, and `./scripts/prune-artifacts.sh --delete` removes them. It always keeps
+the newest 10 logs (`KEEP` changes the count) and every log named in `progress.md`, so recorded
+evidence is not deleted.
 
 `scripts/verify-linux-checkout.sh` checks a fresh Linux clone of HEAD in the SDK container: line
 endings and script modes, shell syntax, a command script, the locked restore and the build. It is
@@ -53,7 +65,9 @@ The suite step needs docker and no host SDK: it copies the working tree into the
 starts a throwaway PostgreSQL for the live fixtures. The auth step generates a master-realm admin
 password for the run and hands it to compose, so the gate never logs in with the `admin`/`admin` the
 compose file still defaults to for hands-on use; set `KEYCLOAK_ADMIN_PASSWORD` to reuse a stack you
-started yourself.
+started yourself. The auth step runs in its own compose project `aienabledrma-auth-gate` on ports
+18080, 15080 and 15432 by default, with its own PostgreSQL directory `./data/pgdata-auth-gate`, so
+it never recreates or stops the development stack.
 
 The script boots Keycloak with the committed realm and the `mcp-http` profile, waits for both
 discovery documents, then drives the two flows and asserts the answers rather than printing them:
@@ -143,7 +157,8 @@ Discovery is then available at
 If the realm file changed and the stack is already running, recreate Keycloak (`docker compose up -d
 --force-recreate keycloak`) **and restart the tool server**. Keycloak mints new signing keys on every
 import, and the transport caches the old ones, so a machine token answered before the restart gets a
-`401` that reads as a broken realm. `scripts/verify-auth.sh` does both when it reuses a running stack.
+`401` that reads as a broken realm. `scripts/verify-auth.sh` does both on its own auth-gate stack
+when it already exists; it does not touch the development stack on ports 8080/5080/5432.
 
 ## Get a token
 
@@ -301,9 +316,9 @@ changed its metadata endpoint rather than only its keys — the fallback is the 
 docker compose --profile mcp-http restart mcp-http
 ```
 
-That costs seconds and is safe to repeat; `scripts/verify-auth.sh` does it for you when it reuses a
-stack that is already running, because a gate that silently depended on a warm cache would pass on
-a fresh boot and fail on the second run. The browser flow is not a diagnostic here: it usually
+That costs seconds and is safe to repeat; `scripts/verify-auth.sh` does it for you on its own
+auth-gate stack when it is already running, because a gate that silently depended on a warm cache
+would pass on a fresh boot and fail on the second run. The browser flow is not a diagnostic here: it usually
 passes, because a refetch triggered by an earlier machine request has already landed.
 
 ## Browser clients

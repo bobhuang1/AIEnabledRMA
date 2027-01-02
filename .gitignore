@@ -30,6 +30,7 @@ appsettings.*.Local.json
 ## Local data / database volumes
 data/postgres/
 data/pgdata/
+data/pgdata-auth-gate/
 *.db
 *.sqlite
 *.sqlite3

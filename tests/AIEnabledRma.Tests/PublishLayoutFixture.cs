@@ -40,13 +40,14 @@ public sealed class PublishLayoutFixture : IAsyncLifetime, IDisposable
     /// has not finished by then is failing the gate anyway, and it must fail with a message rather
     /// than hold the run open until a leaked child decides to exit.
     /// </summary>
-    /// The default is twenty minutes: four parallel shards on an 8 GB host pushed the publish
-    /// past ten minutes once, while the same publish takes about a minute alone.
+    /// The default is thirty minutes: four parallel shards on an 8 GB host pushed the publish
+    /// past ten minutes once, and under other projects' CPU load on 2027-01-01 it passed twenty
+    /// minutes, while the same publish takes about a minute alone.
     /// RMA_PUBLISH_TIMEOUT_MINUTES sets it for a slower host.
     private static readonly TimeSpan PublishTimeout =
         int.TryParse(Environment.GetEnvironmentVariable("RMA_PUBLISH_TIMEOUT_MINUTES"), out var minutes) && minutes > 0
             ? TimeSpan.FromMinutes(minutes)
-            : TimeSpan.FromMinutes(20);
+            : TimeSpan.FromMinutes(30);
 
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), "rma-publish-" + Guid.NewGuid().ToString("N"));
